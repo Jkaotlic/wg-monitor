@@ -106,15 +106,15 @@ const (
 // свой потолок, плюс общий на всю распаковку. Переменные, а не константы -- по
 // образцу releaseDownloadBase: тест ужимает лимит, не записывая гигабайты.
 var restoreMemberLimits = map[string]int64{
-	"state.db":     1 << 30, // гигабайт с запасом на годы событий
-	"backend.yaml": 1 << 20, // настоящий конфиг -- килобайты
+	"state.db":     32 << 30, // с запасом под многолетнюю БД событий
+	"backend.yaml": 1 << 20,  // настоящий конфиг -- килобайты
 	"agents.csv":   1 << 20,
 	"manifest.txt": 64 << 10,
 }
 
 // maxRestoreTotalBytes -- общий потолок распаковки во временный каталог:
 // сумма четырёх основных членов и зашифрованных хранилищ.
-var maxRestoreTotalBytes int64 = 2 << 30
+var maxRestoreTotalBytes int64 = 34 << 30
 
 var restoreStoreNames = []string{restoreAmneziaStore, restoreSelfHostedStore, restoreAwg3Store, restoreHideMyStore}
 
@@ -928,11 +928,7 @@ func uploadRestoreBackupFiles(s remoteExec, backup *RestoreBackup) (staging stri
 			removeRestoreStaging(s, staging)
 		}
 	}()
-	db, err := os.ReadFile(backup.StateDBPath)
-	if err != nil {
-		return staging, fmt.Errorf("read extracted state.db: %w", err)
-	}
-	if err = stepUploadFile(s, staging+"/state.db", db, "600"); err != nil {
+	if err = stepUploadLocalFile(s, staging+"/state.db", backup.StateDBPath, "600"); err != nil {
 		return staging, err
 	}
 	yamlBytes, err := os.ReadFile(backup.BackendYAMLPath)

@@ -3,7 +3,6 @@ package actions
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,8 +31,8 @@ func (o *OpkgRunner) HrneoUpdate(ctx context.Context) (status, output string) {
 		return "err", "clear stale lock: " + err.Error()
 	}
 	if err := o.takeLock(); err != nil {
-		if errors.Is(err, errOpkgCronBusy) {
-			return "locked", opkgCronBusyText
+		if msg, busy := opkgLockBusyText(err); busy {
+			return "locked", msg
 		}
 		return "err", "acquire lock: " + err.Error()
 	}
@@ -67,7 +66,10 @@ func (o *OpkgRunner) HrneoUpdate(ctx context.Context) (status, output string) {
 		return "err", fmt.Sprintf("Не хватит места на /opt: обновлению нужно %s, свободно %s из %s, а после установки должно остаться не меньше %s.",
 			humanKB(neededKB), humanKB(freeKB), humanKB(totalKB), humanKB(headroomKB))
 	}
-	if out, err := o.Exec(ctx, "opkg", "upgrade", "hrneo"); err != nil {
+	upCtx, cancelUp := context.WithTimeout(context.WithoutCancel(ctx), opkgUpgradeHardCap)
+	out, err := o.Exec(upCtx, "opkg", "upgrade", "hrneo")
+	cancelUp()
+	if err != nil {
 		return "err", fmt.Sprintf("opkg upgrade hrneo: %v\n%s", err, out)
 	}
 	if out, err := o.Exec(ctx, hrneoInitScript, "restart"); err != nil {

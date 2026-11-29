@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,12 @@ func TestRenderExternalProbeFilesContractAndNoSecretState(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("script missing %q", want)
 		}
+	}
+	if !strings.Contains(s, "curl -fsS --max-time 5 --retry 0 -K -") {
+		t.Fatal("notify does not pass Telegram URL via curl -K -")
+	}
+	if strings.Contains(s, `bot${TG_TOKEN}`) || strings.Contains(s, `bot"$TG_TOKEN"`) {
+		t.Fatal("TG_TOKEN leaked into curl argv instead of stdin -K config")
 	}
 	if strings.Contains(s, "tok") || strings.Contains(s, "123") {
 		t.Fatal("notification secrets leaked into script/state logic")
@@ -114,6 +121,9 @@ func TestExternalProbePreviewContainsNoSecrets(t *testing.T) {
 }
 
 func TestExternalProbeScriptDeduplicatesAndRecovers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh probe script test requires Unix")
+	}
 	f, err := renderExternalProbeFiles("https://example.com/readyz", "token", "chat")
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +138,7 @@ func TestExternalProbeScriptDeduplicatesAndRecovers(t *testing.T) {
 	}
 	fakeCurl := `#!/bin/sh
 case "$*" in
+  *" -K -"*) cfg=$(cat); printf '%s %s\n' "$cfg" "$*" >> "$NOTIFICATIONS"; exit 0;;
   *api.telegram.org*) printf '%s\n' "$*" >> "$NOTIFICATIONS"; exit 0;;
 esac
 cat "$RESPONSE"

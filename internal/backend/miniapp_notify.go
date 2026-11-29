@@ -27,6 +27,7 @@ func miniappNotifyHandler(d Deps) http.HandlerFunc {
 		var body struct {
 			Muted bool `json:"muted"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid body")
 			return

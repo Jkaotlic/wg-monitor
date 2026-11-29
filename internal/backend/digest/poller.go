@@ -101,6 +101,14 @@ func (p *Poller) tick(ctx context.Context) {
 	p.mu.Lock()
 	already := p.lastSent == today
 	p.mu.Unlock()
+	if !already && p.d != nil {
+		if saved, err := p.d.KV().Get("digest.last_sent"); err == nil && saved == today {
+			p.mu.Lock()
+			p.lastSent = today
+			p.mu.Unlock()
+			already = true
+		}
+	}
 	if already {
 		return
 	}
@@ -143,6 +151,11 @@ func (p *Poller) tick(ctx context.Context) {
 	p.mu.Lock()
 	p.lastSent = today
 	p.mu.Unlock()
+	if p.d != nil {
+		if err := p.d.KV().Set("digest.last_sent", today); err != nil {
+			slog.Warn("digest: persist digest.last_sent failed", "err", err)
+		}
+	}
 }
 
 // RenderDigest builds the daily digest body. Plain text (no MarkdownV2 — nicknames

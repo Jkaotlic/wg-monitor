@@ -37,6 +37,10 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)"
+	if !existed {
+		// auto_vacuum must be set before page 1 is initialized (before WAL/migrations).
+		dsn = "file:" + path + "?_pragma=auto_vacuum(2)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)"
+	}
 	d, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sql.Open: %w", err)
@@ -50,6 +54,12 @@ func Open(path string) (*DB, error) {
 	if err := d.Ping(); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("ping: %w", err)
+	}
+	if !existed {
+		if _, err := d.Exec(`PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+			d.Close()
+			return nil, fmt.Errorf("enable auto_vacuum: %w", err)
+		}
 	}
 	if _, err := d.Exec(migrationsSQL); err != nil {
 		d.Close()
@@ -110,6 +120,10 @@ func Open(path string) (*DB, error) {
 	if err := migrateUpdateRemindersNotifiedAt(d); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("migrate router_update_reminders.notified_at: %w", err)
+	}
+	if _, err := d.Exec(`DROP INDEX IF EXISTS idx_events_user_check_ts`); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("drop legacy idx_events_user_check_ts: %w", err)
 	}
 	if err := restrictFilePerms(path); err != nil {
 		d.Close()

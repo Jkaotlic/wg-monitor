@@ -223,6 +223,14 @@ func clearFullArchiveTables(ctx context.Context, dbCopy string) error {
 			return fmt.Errorf("clear %s in archive copy: %w", table, err)
 		}
 	}
+	// Активные раскатки после восстановления архива не должны автоматически
+	// продолжаться по старому состоянию — ставим на паузу с требованием ревью.
+	if _, err := db.ExecContext(ctx,
+		`UPDATE rollout_jobs SET state='paused', pause_reason='restore_review_required', observation_started_at=NULL WHERE state IN ('planned','canary_pending','observing','rolling')`); err != nil {
+		if !strings.Contains(err.Error(), "no such table") {
+			return fmt.Errorf("pause rollout_jobs in archive copy: %w", err)
+		}
+	}
 	return nil
 }
 

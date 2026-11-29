@@ -15,7 +15,7 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
   // возвращаются сюда же (returnTo 'park'). Вкладка -- только админу; сервер
   // остальным всё равно ответит 404.
   if (nav.tab === PARK_TAB && isAdmin) {
-    return <LazyScreen>
+    return <LazyScreen key={PARK_TAB}>
       <ParkTab
         routers={routers}
         onPick={(id) => dispatch({ type: 'router', id })}
@@ -98,7 +98,7 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
     // пакеты) -- слои с адресом; закрываются обратно во вкладку. «Ход
     // работы» перенаправления возвращает сюда же (returnTo 'manage').
     case 'manage':
-      return <LazyScreen>
+      return <LazyScreen key={`manage:${key}`}>
         <ManageTab
           key={key}
           routerID={nav.routerID}

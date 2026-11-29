@@ -191,13 +191,27 @@ func (k *KnownHosts) Snapshot() ([]byte, error) {
 func (k *KnownHosts) Restore(data []byte) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	tmp := k.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		os.Remove(tmp)
+	tmpFile, err := os.CreateTemp(filepath.Dir(k.path), ".known_hosts-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := tmpFile.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, k.path); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
@@ -373,8 +387,12 @@ func (s *SSH) UploadSFTP(remotePath string, data []byte) error {
 // UploadSFTPMode — как UploadSFTP, но для файла с секретным режимом (без прав
 // «для прочих») создаёт его сразу закрытым: до chmod он не читается всеми.
 func (s *SSH) UploadSFTPMode(remotePath string, data []byte, mode string) error {
-	// Use scp-equivalent via ssh exec to avoid pulling github.com/pkg/sftp.
-	// Pattern: open session, send `dd of=PATH bs=1M`, write to stdin.
+	return s.UploadSFTPReader(remotePath, bytesReader(data), int64(len(data)), mode)
+}
+
+// UploadSFTPReader streams r into a remote file via dd, capturing bounded stderr
+// without buffering multi-gigabyte files in RAM.
+func (s *SSH) UploadSFTPReader(remotePath string, r io.Reader, totalBytes int64, mode string) error {
 	sess, err := s.client.NewSession()
 	if err != nil {
 		return err
@@ -385,22 +403,59 @@ func (s *SSH) UploadSFTPMode(remotePath string, data []byte, mode string) error 
 	if err != nil {
 		return err
 	}
+	var errBuf cappedBuffer
+	errBuf.limit = 4096
+	sess.Stderr = &errBuf
 	if err := sess.Start(uploadSFTPCommandMode(remotePath, mode)); err != nil {
 		return err
 	}
-	prog := newProgressDots(len(data), os.Stderr)
-	// Tee writes through the progress counter so dots land on stderr only,
-	// never into the SSH stdin stream.
+	dotTotal := 0
+	if totalBytes > 0 {
+		if totalBytes > int64(^uint(0)>>1) {
+			dotTotal = int(^uint(0) >> 1)
+		} else {
+			dotTotal = int(totalBytes)
+		}
+	}
+	prog := newProgressDots(dotTotal, os.Stderr)
 	w := io.MultiWriter(stdin, prog)
-	if _, err := io.Copy(w, bytesReader(data)); err != nil {
+	if _, err := io.Copy(w, r); err != nil {
 		prog.finish()
-		stdin.Close()
+		_ = stdin.Close()
+		_ = sess.Wait()
 		return err
 	}
 	prog.finish()
-	stdin.Close()
-	return sess.Wait()
+	if err := stdin.Close(); err != nil {
+		return err
+	}
+	if err := sess.Wait(); err != nil {
+		if msg := strings.TrimSpace(errBuf.String()); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
 }
+
+type cappedBuffer struct {
+	limit int
+	buf   strings.Builder
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.buf.Len() < b.limit {
+		rem := b.limit - b.buf.Len()
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string { return b.buf.String() }
 
 func uploadStdinCommand(remotePath string) string {
 	return "cat > " + shellSingleQuote(remotePath)

@@ -78,10 +78,15 @@ func ExportSecrets(dst string, statePath string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
 	}
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".operator-vault-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", tmp, err)
+		return fmt.Errorf("create temp in %s: %w", filepath.Dir(dst), err)
+	}
+	tmp := out.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("chmod %s: %w", tmp, err)
 	}
 	gz := gzip.NewWriter(out)
 	tw := tar.NewWriter(gz)

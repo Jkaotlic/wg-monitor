@@ -109,6 +109,7 @@ type StartReq struct {
 	RelayPath     string
 	JobJSON       []byte
 	RawToken      string
+	ExtraSecrets  []string
 	Version       string
 	InstallBudget time.Duration
 	VerifyBudget  time.Duration
@@ -328,7 +329,10 @@ func (d Deps) run(jobID string, req StartReq) {
 // step, so run passes noExitCode there.
 func (d Deps) fail(jobID string, req StartReq, activeStep string, hintErr error, rc int, tail []string) {
 	hint := hintFor(activeStep, hintErr)
-	tailStr := RedactToken(strings.Join(tail, "\n"), req.RawToken)
+	secrets := make([]string, 0, 1+len(req.ExtraSecrets))
+	secrets = append(secrets, req.RawToken)
+	secrets = append(secrets, req.ExtraSecrets...)
+	tailStr := RedactSecrets(strings.Join(tail, "\n"), secrets...)
 
 	d.Store.Update(jobID, func(j *Job) {
 		if idx := stepIndex(j.Steps, activeStep); idx >= 0 {
@@ -347,7 +351,7 @@ func (d Deps) fail(jobID string, req StartReq, activeStep string, hintErr error,
 			// RelayFunc's real error shape is a low-level process error (not
 			// stdout content), there is no structural guarantee of that from
 			// this package's own types — cheap enough to redact regardless.
-			errText = RedactToken(hintErr.Error(), req.RawToken)
+			errText = RedactSecrets(hintErr.Error(), secrets...)
 		}
 		d.Logger.Warn("provision job failed", "job_id", jobID, "nickname", req.Nickname, "kind", req.Kind,
 			"step", activeStep, "hint", hint, "rc", rc, "err", errText)

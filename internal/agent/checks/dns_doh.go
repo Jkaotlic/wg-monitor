@@ -69,6 +69,7 @@ func ProbeDoH(ctx context.Context, url, domain string, client *http.Client, time
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return nil, fmt.Errorf("doh: status %d", resp.StatusCode)
 	}
 

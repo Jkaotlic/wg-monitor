@@ -55,9 +55,15 @@ export function AccessSection({ routerID, openSheet }) {
   function runMutation(call) {
     setBusy(true)
     setActionError(null)
-    call()
-      .then(applyChange)
-      .catch((err) => setActionError(errorText(err)))
+    return call()
+      .then((data) => {
+        applyChange(data)
+        return data
+      })
+      .catch((err) => {
+        setActionError(errorText(err))
+        throw err
+      })
       .finally(() => setBusy(false))
   }
 
@@ -68,7 +74,7 @@ export function AccessSection({ routerID, openSheet }) {
     const apply = () => runMutation(() => unbindOwner(routerID))
     const alone = (access?.operators ?? []).length === 0
     if (!openSheet) {
-      apply()
+      apply().catch(() => {})
       return
     }
     openSheet(
@@ -89,7 +95,7 @@ export function AccessSection({ routerID, openSheet }) {
   const askRemoveOperator = (id) => {
     const apply = () => runMutation(() => removeOperator(routerID, id))
     if (!openSheet) {
-      apply()
+      apply().catch(() => {})
       return
     }
     openSheet(

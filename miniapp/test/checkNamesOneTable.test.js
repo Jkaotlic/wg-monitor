@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import NAMES from '../../internal/backend/alerts/check_names.json'
 import { checkLabel, legendLabel } from '../src/labels.js'
 import { checkRows } from '../src/diag.js'
@@ -36,7 +37,7 @@ describe('B4: одна таблица подписей', () => {
       readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
         e.isDirectory() ? walk(`${dir}/${e.name}`) : /\.jsx?$/.test(e.name) ? [`${dir}/${e.name}`] : [],
       )
-    const files = walk(new URL('../src', import.meta.url).pathname)
+    const files = walk(fileURLToPath(new URL('../src', import.meta.url)))
     expect(files.some((f) => f.endsWith('.jsx'))).toBe(true)
     for (const f of files) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/ROW_TITLES|LEGEND_LABEL/)

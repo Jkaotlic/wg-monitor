@@ -197,18 +197,9 @@ func parsePeerField(peer *awgmgr.PeerConfig, key, val string) error {
 // preferredBackend returns the backend for newly imported provider configs.
 // Amnezia/HideMy configs must be created through NativeWG; inheriting "kernel"
 // from an older tunnel makes fresh imports come up with the wrong engine.
-func preferredBackend(ctx context.Context, client *awgmgr.Client, requested string) string {
+func preferredBackend(_ context.Context, _ *awgmgr.Client, requested string) string {
 	if requested = normalizeImportBackend(requested); requested != "" {
 		return requested
-	}
-	all, err := client.TunnelsAll(ctx)
-	if err != nil || len(all.Tunnels) == 0 {
-		return defaultImportBackend
-	}
-	for _, t := range all.Tunnels {
-		if normalizeImportBackend(t.Backend) == defaultImportBackend {
-			return defaultImportBackend
-		}
 	}
 	return defaultImportBackend
 }

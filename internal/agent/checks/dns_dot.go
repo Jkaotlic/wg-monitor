@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
@@ -62,11 +63,29 @@ func ProbeDoT(ctx context.Context, addr, sni, domain string, cfg *tls.Config, ti
 		tc = cfg.Clone()
 	}
 	tc.ServerName = sni
-	conn, err := (&tls.Dialer{Config: tc}).DialContext(cctx, "tcp", addr)
+	dialer := &tls.Dialer{Config: tc}
+	var conn net.Conn
+	host, _, splitErr := net.SplitHostPort(addr)
+	preferV4 := splitErr == nil
+	if preferV4 {
+		if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.To4() == nil {
+			preferV4 = false
+		}
+	}
+	if preferV4 {
+		conn, err = dialer.DialContext(cctx, "tcp4", addr)
+		if err != nil && cctx.Err() == nil {
+			conn, err = dialer.DialContext(cctx, "tcp", addr)
+		}
+	} else {
+		conn, err = dialer.DialContext(cctx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("dot %s: %w", addr, err)
 	}
 	defer conn.Close()
+	stopDeadline := context.AfterFunc(cctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stopDeadline()
 	if deadline, ok := cctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
@@ -132,9 +151,10 @@ func dotTarget(ep keenetic.DNSEndpoint) (addr, sni string) {
 	if port == 0 {
 		port = 853
 	}
+	host := strings.Trim(ep.Host, "[]")
 	sni = ep.SNI
 	if sni == "" {
-		sni = ep.Host
+		sni = host
 	}
-	return net.JoinHostPort(ep.Host, strconv.Itoa(port)), sni
+	return net.JoinHostPort(host, strconv.Itoa(port)), sni
 }

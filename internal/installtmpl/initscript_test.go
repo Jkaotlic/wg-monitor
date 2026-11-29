@@ -1,6 +1,9 @@
 package installtmpl
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestInitScriptHasShebangAndService(t *testing.T) {
 	s := InitScript()
@@ -14,6 +17,18 @@ func TestInitScriptHasShebangAndService(t *testing.T) {
 	}
 	if s[len(s)-1] == '\n' {
 		t.Fatal("InitScript() must have trailing newline trimmed")
+	}
+}
+
+func TestInitScriptStopDefinedBeforeRcFunc(t *testing.T) {
+	s := InitScript()
+	stopIdx := strings.Index(s, "stop()")
+	rcIdx := strings.Index(s, ". /opt/etc/init.d/rc.func")
+	if stopIdx < 0 || rcIdx < 0 {
+		t.Fatalf("missing stop() or rc.func")
+	}
+	if stopIdx > rcIdx {
+		t.Fatalf("stop() defined after rc.func (%d > %d): rc.func runs action immediately and skips override", stopIdx, rcIdx)
 	}
 }
 

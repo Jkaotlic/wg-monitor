@@ -115,16 +115,24 @@ func (s *Store) saveLocked() {
 		slog.Error("provision: каталог заданий", "path", dir, "err", err)
 		return
 	}
-	tmp := s.path + ".tmp"
-	_ = os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304 -- путь из конфига
+	f, err := os.CreateTemp(dir, ".provision-jobs-*.tmp")
 	if err != nil {
-		slog.Error("provision: запись заданий", "path", tmp, "err", err)
+		slog.Error("provision: запись заданий", "path", dir, "err", err)
+		return
+	}
+	tmp := f.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		slog.Error("provision: права файла заданий", "path", tmp, "err", err)
 		return
 	}
 	_, werr := f.Write(body)
 	if werr == nil {
 		werr = fileown.MatchDir(f, dir)
+	}
+	if werr == nil {
+		werr = f.Sync()
 	}
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
@@ -135,6 +143,7 @@ func (s *Store) saveLocked() {
 		return
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
 		slog.Error("provision: замена файла заданий", "path", s.path, "err", err)
 	}
 }

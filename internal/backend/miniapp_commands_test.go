@@ -148,6 +148,14 @@ func TestMiniappCommandAllowlistContents(t *testing.T) {
 	}
 }
 
+func TestMiniappJournalActionsSubsetOfAllowlist(t *testing.T) {
+	for action := range miniappJournalActions {
+		if !miniappCommandAllowlist[action] {
+			t.Errorf("miniappJournalActions contains %q which is missing from miniappCommandAllowlist", action)
+		}
+	}
+}
+
 // Every allowlisted action must also be a real wire action -- an allowlist entry
 // that the agent would reject is a latent 'nothing happens' bug.
 // «Куда пойдёт сайт» открыт мини-аппу, и до агента доезжает только имя сайта

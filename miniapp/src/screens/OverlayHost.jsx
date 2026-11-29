@@ -116,6 +116,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
       case 'job':
         return (
           <JobProgress
+            key={params.jobId ?? ''}
             jobId={params.jobId}
             title={params.title ?? ''}
             backLabel={returnLabel(returnTo, isAdmin)}
@@ -199,6 +200,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
     case 'cabinetissue':
       return (
         <CabinetScreen
+          key={nav.routerID}
           routerID={nav.routerID}
           routerName={current?.nickname}
           asleep={asleep}
@@ -219,10 +221,11 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
       const routesParams = nav.overlay === 'routes' ? params : params.returnParams ?? {}
       const fromTunnel = routesParams.returnTo === 'tunnel'
       return (
-        <Overlay title="Маршруты" backLabel={fromTunnel ? 'VPN-туннель' : routesParams.returnTo === 'router' ? 'Роутер' : 'VPN-туннели'} onBack={nav.overlay === 'routes' ? () => dispatch({ type: 'back' }) : toParent}>
+        <Overlay key={nav.routerID} title="Маршруты" backLabel={fromTunnel ? 'VPN-туннель' : routesParams.returnTo === 'router' ? 'Роутер' : 'VPN-туннели'} onBack={nav.overlay === 'routes' ? () => dispatch({ type: 'back' }) : toParent}>
           {/* rebindFrom -- VPN-туннель, с экрана которого пришли переносить
               правила: «Маршруты» сами откроют выбор цели. */}
           <RoutesTab
+            key={nav.routerID}
             routerID={nav.routerID}
             asleep={asleep}
             openSheet={openSheet}
@@ -236,11 +239,11 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
       )
     }
     case 'repair':
-      return <RepairScreen routerID={nav.routerID} checkName={params.checkName ?? ''} lineName={params.lineName ?? ''} onClose={close} />
+      return <RepairScreen key={nav.routerID} routerID={nav.routerID} checkName={params.checkName ?? ''} lineName={params.lineName ?? ''} onClose={close} />
     // Настройки агента, подключение агента, сброс DNS и пакеты лежат слоем
     // глубже «Управления»: закрытие возвращает во вкладку, а не на «Сейчас».
     case 'agentcfg':
-      return <AgentConfigScreen routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={toManage} />
+      return <AgentConfigScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={toManage} />
     case 'agentconn':
       // Адрес с open=agentconn может открыть и не-админ: слова вместо пустоты.
       if (!isAdmin) {
@@ -250,9 +253,9 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
           </Overlay>
         )
       }
-      return <AgentConnectionScreen routerID={nav.routerID} routerName={current?.nickname} onClose={toManage} />
+      return <AgentConnectionScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} onClose={toManage} />
     case 'dnsreset':
-      return <DNSResetScreen routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={toManage} />
+      return <DNSResetScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={toManage} />
     case 'packages':
       // Как и подключение агента: адрес может открыть и не-админ.
       if (!isAdmin) {
@@ -262,7 +265,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
           </Overlay>
         )
       }
-      return <PackagesScreen routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={toManage} />
+      return <PackagesScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={toManage} />
     // v0.57: смена порта при блокировке и свободное место -- как пакеты:
     // админские экраны «Обслуживания», адрес может открыть и не-админ.
     case 'porthop':
@@ -276,7 +279,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
         )
       }
       const Screen = nav.overlay === 'porthop' ? PorthopScreen : SpaceScreen
-      return <Screen routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={toManage} />
+      return <Screen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={toManage} />
     }
     default:
       return null
@@ -284,5 +287,6 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
 }
 
 export function OverlayHost(props) {
-  return <LazyScreen><OverlayHostContent {...props} /></LazyScreen>
+  if (!props.nav?.overlay) return null
+  return <LazyScreen key={props.nav.overlay}><OverlayHostContent {...props} /></LazyScreen>
 }

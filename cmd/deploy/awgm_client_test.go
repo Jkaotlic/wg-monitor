@@ -302,6 +302,22 @@ func TestAWGMTerminalMarkerRequiresExactZeroExitCode(t *testing.T) {
 	}
 }
 
+func TestAWGMTerminalMarkerIgnoresCommandEchoAndMatchesSplitChunks(t *testing.T) {
+	const marker = "__WG_MONITOR_DONE__"
+	// Command echo uses printf '__WG_MONITOR_''DONE__%d\n' $rc so raw echo never matches.
+	acc := "printf '__WG_MONITOR_''DONE__%d\\n' $rc\r\n" +
+		"hello\r\n" +
+		"__WG_MONITOR_"
+	if done, err := awgmTerminalDoneFromChunk(acc, marker); done || err != nil {
+		t.Fatalf("partial split marker matched prematurely: done=%v err=%v", done, err)
+	}
+	acc += "DONE__0\r\n"
+	done, err := awgmTerminalDoneFromChunk(acc, marker)
+	if !done || err != nil {
+		t.Fatalf("expected split anchored marker to match rc=0, got done=%v err=%v", done, err)
+	}
+}
+
 func TestNormalizeAWGMURLDefaultsToHTTPS(t *testing.T) {
 	if got := normalizeAWGMURL("awg.test.example/"); got != "https://awg.test.example" {
 		t.Fatalf("normalizeAWGMURL without scheme = %q", got)

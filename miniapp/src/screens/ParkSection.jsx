@@ -194,26 +194,40 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
       })
   }
 
+  const rolloutSeq = useRef(0)
+
   useEffect(() => {
     load()
-    const refreshRollout = () => fetchFleetAgentRollout(rolloutID.current)
-      .then((resp) => {
-        if (!aliveRef.current) return
-        if (!resp?.job) {
-          rolloutID.current = null
-          setRolloutResp(null)
-          return
-        }
-        const result = rolloutSummary(resp)
-        rolloutID.current = result.active ? resp.job.id : null
-        setRolloutResp(resp)
-        setFleetResult(result)
-        if (!result.active) load()
-      })
-      .catch(() => {})
+    const refreshRollout = () => {
+      const seq = ++rolloutSeq.current
+      return fetchFleetAgentRollout(rolloutID.current)
+        .then((resp) => {
+          if (!aliveRef.current || seq !== rolloutSeq.current) return
+          if (!resp?.job) {
+            rolloutID.current = null
+            setRolloutResp(null)
+            return
+          }
+          const result = rolloutSummary(resp)
+          rolloutID.current = result.active ? resp.job.id : null
+          setRolloutResp(resp)
+          setFleetResult(result)
+          if (!result.active) load()
+        })
+        .catch(() => {})
+    }
     refreshRollout()
-    const timer = setInterval(refreshRollout, 10_000)
-    return () => clearInterval(timer)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshRollout()
+    }, 10_000)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') refreshRollout()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [])
 
   // Ссылку выдаёт сервер, он же говорит словами про срок и лимит: своих
@@ -239,11 +253,13 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
 
   function stopRollout() {
     if (!rolloutResp?.job || rolloutBusy) return
+    rolloutSeq.current++
     setRolloutBusy(true)
     setRolloutError('')
     cancelFleetAgentRollout(rolloutResp.job.id)
       .then((resp) => {
         if (!aliveRef.current) return
+        rolloutSeq.current++
         setRolloutResp(resp)
         setFleetResult(rolloutSummary(resp))
       })

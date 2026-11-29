@@ -27,6 +27,7 @@ import (
 var (
 	newBackendUpdatePrimaryHTTPClient = backendUpdatePrimaryHTTPClient
 	newBackendUpdatePinnedHTTPClient  = backendUpdatePinnedHTTPClient
+	verifyBackendChecksumsSignature   = releasesig.VerifyChecksumsSignature
 )
 
 var backendUpdateAllowedRepoBases = []string{
@@ -115,7 +116,7 @@ func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
 	if err != nil {
 		return err
 	}
-	req.RepoBase, err = releaseorigin.ValidateRepoBaseForBackendURL(req.RepoBase, backendUpdateAllowedRepoBases, backendUpdateTrustedURL(opts.ConfigPath, req.TrustedBackendURL))
+	req.RepoBase, err = releaseorigin.ValidateRepoBaseForBackendURL(req.RepoBase, backendUpdateAllowedRepoBases, backendUpdateTrustedURL(opts.ConfigPath))
 	if err != nil {
 		return err
 	}
@@ -132,16 +133,18 @@ func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
 	if err != nil {
 		return err
 	}
-	if releasesig.SignatureRequiredForVersion(req.TargetVersion) {
-		sig, err := httpGetBytesLimitedWithFallback(ctx, primaryClient, fallbackClient, req.RepoBase+"/"+req.TargetVersion+"/checksums.txt.sig", fallbackLabel, maxBackendUpdateSignatureSize)
-		if err != nil {
-			err = fmt.Errorf("download checksums.txt signature: %w", err)
-			return err
-		}
-		if err := releasesig.VerifyChecksumsSignature(checks, sig); err != nil {
-			err = fmt.Errorf("verify checksums.txt signature: %w", err)
-			return err
-		}
+	sig, err := httpGetBytesLimitedWithFallback(ctx, primaryClient, fallbackClient, req.RepoBase+"/"+req.TargetVersion+"/checksums.txt.sig", fallbackLabel, maxBackendUpdateSignatureSize)
+	if err != nil {
+		err = fmt.Errorf("download checksums.txt signature: %w", err)
+		return err
+	}
+	if err := verifyBackendChecksumsSignature(checks, sig); err != nil {
+		err = fmt.Errorf("verify checksums.txt signature: %w", err)
+		return err
+	}
+	if err := releasesig.VerifyVersionBinding(checks, req.TargetVersion); err != nil {
+		err = fmt.Errorf("verify checksums.txt version binding: %w", err)
+		return err
 	}
 	want, err := checksumForAsset(string(checks), asset)
 	if err != nil {
@@ -176,10 +179,7 @@ func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
 	return writeBackendUpdateStatus(opts.PendingFile, req.TargetVersion, "ok", "")
 }
 
-func backendUpdateTrustedURL(configPath, pendingTrustedURL string) string {
-	if trusted := strings.TrimSpace(pendingTrustedURL); trusted != "" {
-		return trusted
-	}
+func backendUpdateTrustedURL(configPath string) string {
 	cfg, err := backend.LoadConfig(configPath)
 	if err != nil || cfg == nil {
 		return ""

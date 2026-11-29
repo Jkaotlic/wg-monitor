@@ -169,7 +169,7 @@ func main() {
 	}
 	loop := cmdloop.New(client, runner, 30)
 	loop.SetResultCachePath(cfg.State.CommandResultPath())
-	go loop.Run(ctx)
+	waitCmdLoop := runLoopBounded(ctx, loop.Run, 15*time.Second, "cmdloop", logger)
 	signals.start(ctx, rep.RequestWake)
 	// Сторож зависаний: своя петля -- лесенка с ожиданиями 60/90 с не
 	// влезает в бюджет проверки репортёра.
@@ -183,6 +183,7 @@ func main() {
 	waitDNSWatchdog := runDNSWatchdog(ctx, dnsWatchdog, dnswatch.SwitchTimeout+10*time.Second, logger)
 
 	rep.Run(ctx)
+	waitCmdLoop()
 	waitDNSWatchdog()
 	waitUnstick()
 	logger.Info("stopped")
@@ -712,7 +713,8 @@ var externalReachHTTPClientForIface = func(iface string) *http.Client {
 	return &http.Client{
 		Timeout: 6 * time.Second,
 		Transport: &http.Transport{
-			DialContext: checks.IfaceDialer(iface).DialContext,
+			DisableKeepAlives: true,
+			DialContext:       checks.IfaceDialer(iface).DialContext,
 		},
 	}
 }

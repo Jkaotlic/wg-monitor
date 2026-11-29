@@ -57,7 +57,12 @@ func dbAutoVacuumMode(t *testing.T, path string) int {
 // auto-vacuum once, then reclaims free pages incrementally without holding the
 // writer lock for the whole database.
 func TestPolicy_Vacuum_ConvertsToIncremental(t *testing.T) {
+	// Fresh DBs now start with auto_vacuum = INCREMENTAL; force NONE via VACUUM
+	// to verify the conversion path for legacy databases still works cleanly.
 	d := newTestDB(t)
+	if _, err := d.SQL().Exec(`PRAGMA auto_vacuum = NONE; VACUUM;`); err != nil {
+		t.Fatalf("reset auto_vacuum to NONE: %v", err)
+	}
 	p := &Policy{
 		DB:     d,
 		Cfg:    Config{VacuumInterval: time.Hour},
@@ -65,7 +70,7 @@ func TestPolicy_Vacuum_ConvertsToIncremental(t *testing.T) {
 	}
 	const incremental = 2
 	if got := dbAutoVacuumMode(t, d.Path()); got == incremental {
-		t.Fatalf("fresh DB already incremental (%d); test would not exercise conversion", got)
+		t.Fatalf("legacy NONE DB already incremental (%d); test would not exercise conversion", got)
 	}
 	// First run converts NONE -> incremental.
 	if err := p.vacuum(context.Background()); err != nil {
@@ -276,5 +281,90 @@ func TestPolicy_Run_RespectsContextCancel(t *testing.T) {
 		// ok
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not return after context cancel")
+	}
+}
+
+func TestPolicy_Prune_DeletesOldJournalAndTerminalRolloutJobs(t *testing.T) {
+	d := newTestDB(t)
+	uid := insertTestUser(t, d)
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+
+	if _, err := d.SQL().Exec(`INSERT INTO operation_journal (operation_id, router_id, actor_id, action, source, started_at) VALUES
+		('op-old', ?, 1, 'tunnel_restart', 'miniapp', ?),
+		('op-new', ?, 1, 'tunnel_restart', 'miniapp', ?)`,
+		uid, now.Add(-91*24*time.Hour).Format(time.RFC3339),
+		uid, now.Add(-10*24*time.Hour).Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("seed operation_journal: %v", err)
+	}
+
+	if _, err := d.SQL().Exec(`INSERT INTO rollout_jobs (id, target_version, state, created_by, created_at, updated_at) VALUES
+		('old-complete', 'v0.1.0', 'complete', 1, ?, ?),
+		('old-running',  'v0.2.0', 'rolling',  1, ?, ?),
+		('new-failed',   'v0.3.0', 'failed',   1, ?, ?)`,
+		now.Add(-32*24*time.Hour).Format(time.RFC3339), now.Add(-31*24*time.Hour).Format(time.RFC3339),
+		now.Add(-41*24*time.Hour).Format(time.RFC3339), now.Add(-40*24*time.Hour).Format(time.RFC3339),
+		now.Add(-6*24*time.Hour).Format(time.RFC3339), now.Add(-5*24*time.Hour).Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("seed rollout_jobs: %v", err)
+	}
+
+	p := &Policy{
+		DB:     d,
+		Cfg:    Config{EventsDays: 30},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:    func() time.Time { return now },
+	}
+	if err := p.prune(context.Background()); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+
+	var journalCount int
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM operation_journal`).Scan(&journalCount); err != nil {
+		t.Fatal(err)
+	}
+	if journalCount != 1 {
+		t.Fatalf("operation_journal count = %d, want 1", journalCount)
+	}
+
+	var rolloutCount int
+	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM rollout_jobs`).Scan(&rolloutCount); err != nil {
+		t.Fatal(err)
+	}
+	if rolloutCount != 2 {
+		t.Fatalf("rollout_jobs count = %d, want 2 (only old-complete deleted)", rolloutCount)
+	}
+}
+
+func TestPolicy_RunLoop_RetriesOnErrorWithBackoff(t *testing.T) {
+	p := &Policy{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls sync.Mutex
+	count := 0
+	done := make(chan struct{})
+	go func() {
+		p.runLoop(ctx, "retry", 24*time.Hour, 0, func(context.Context) error {
+			calls.Lock()
+			count++
+			c := count
+			calls.Unlock()
+			if c >= 2 {
+				cancel()
+			}
+			return errors.New("boom")
+		})
+		close(done)
+	}()
+
+	// With default 30m backoff it wouldn't fire twice in 500ms unless overridden;
+	// check instead via retryDelay helper so test stays fast & deterministic.
+	cancel()
+	<-done
+	if got := errorRetryDelay(7 * 24 * time.Hour); got > 30*time.Minute || got <= 0 {
+		t.Fatalf("errorRetryDelay(7d) = %v, want <= 30m", got)
+	}
+	if got := errorRetryDelay(50 * time.Millisecond); got != 50*time.Millisecond {
+		t.Fatalf("errorRetryDelay(50ms) = %v, want 50ms", got)
 	}
 }

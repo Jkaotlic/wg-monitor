@@ -98,3 +98,27 @@ func swapDial(t *testing.T, fn func(network, addr string, d time.Duration) (net.
 type fakeConn struct{ net.Conn }
 
 func (fakeConn) Close() error { return nil }
+
+func TestDNSOpen_RejectsUnspecifiedStubAndLeadingDash(t *testing.T) {
+	dialCalled := false
+	swapDial(t, func(string, string, time.Duration) (net.Conn, error) {
+		dialCalled = true
+		return fakeConn{}, nil
+	})
+	// 1. Spoofed 0.0.0.0 answer must NOT connect to 0.0.0.0:443 (router HTTPS).
+	f := &fakeResolveExec{out: "Server: 127.0.0.1\nAddress 1: 127.0.0.1\n\nName: blocked.example\nAddress 1: 0.0.0.0\n"}
+	st, out := DNSOpen(context.Background(), f.exec, "blocked.example")
+	if dialCalled {
+		t.Fatalf("must not dial 0.0.0.0:443; status=%s out=%s", st, out)
+	}
+	if st != "err" {
+		t.Fatalf("expected status=err for 0.0.0.0 stub, got %q (%s)", st, out)
+	}
+
+	// 2. Leading dash must be rejected before invoking nslookup.
+	fDash := &fakeResolveExec{}
+	stDash, _ := DNSOpen(context.Background(), fDash.exec, "-type=txt")
+	if stDash != "err" || len(fDash.calls) != 0 {
+		t.Fatalf("expected leading dash rejected before nslookup, got st=%q calls=%v", stDash, fDash.calls)
+	}
+}

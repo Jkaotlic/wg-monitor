@@ -289,6 +289,11 @@ func (e *EventsRepo) PruneBeforeContext(ctx context.Context, cutoff time.Time) (
 		if n < batchSize {
 			return deleted, nil
 		}
+		select {
+		case <-ctx.Done():
+			return deleted, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 
@@ -350,7 +355,9 @@ func (e *EventsRepo) ListAllSinceExcept(userID int64, since time.Time, limit int
 		return nil, nil
 	}
 	rows, err := e.d.db.Query(
-		`SELECT id, user_id, check_name, status, details_json, ts
+		`SELECT id, user_id, check_name, status,
+		        CASE WHEN check_name = 'resolver_guard' THEN details_json ELSE '{}' END,
+		        ts
 		   FROM events
 		  WHERE user_id = ? AND ts >= ? AND check_name <> ?
 		  ORDER BY ts DESC

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/Jkaotlic/wg-monitor/internal/releaseorigin"
 )
 
@@ -353,38 +355,36 @@ const (
 
 var releaseSmallAssets = newReleaseSmallAssetCache(releaseSmallAssetCacheMax)
 
-type releaseSmallFetch struct {
-	done   chan struct{}
+type releaseSmallFetchResult struct {
 	asset  releaseSmallAsset
 	status int
 	msg    string
 }
 
 type releaseSmallAssetCache struct {
-	mu       sync.Mutex
-	max      int
-	order    []string // порядок постановки, старые в начале
-	entries  map[string]releaseSmallAsset
-	inflight map[string]*releaseSmallFetch
+	mu      sync.RWMutex
+	max     int
+	order   []string // порядок постановки, старые в начале
+	entries map[string]releaseSmallAsset
+	group   singleflight.Group
 }
 
 func newReleaseSmallAssetCache(maxEntries int) *releaseSmallAssetCache {
 	return &releaseSmallAssetCache{
-		max:      maxEntries,
-		entries:  make(map[string]releaseSmallAsset),
-		inflight: make(map[string]*releaseSmallFetch),
+		max:     maxEntries,
+		entries: make(map[string]releaseSmallAsset),
 	}
 }
 
 func (c *releaseSmallAssetCache) len() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return len(c.entries)
 }
 
 func (c *releaseSmallAssetCache) get(key string) (releaseSmallAsset, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.getLocked(key, time.Now())
 }
 
@@ -417,51 +417,36 @@ func (c *releaseSmallAssetCache) putLocked(key string, a releaseSmallAsset) {
 // пришёл одновременно. Ошибка не запоминается: следующий вправе попробовать
 // снова.
 func (c *releaseSmallAssetCache) fetch(ctx context.Context, key string, load func(context.Context) (releaseSmallAsset, int, string)) (releaseSmallAsset, int, string) {
-	c.mu.Lock()
-	if a, ok := c.getLocked(key, time.Now()); ok {
-		c.mu.Unlock()
+	if a, ok := c.get(key); ok {
 		return a, http.StatusOK, ""
 	}
-	f, running := c.inflight[key]
-	if !running {
-		f = &releaseSmallFetch{done: make(chan struct{})}
-		c.inflight[key] = f
-	}
-	c.mu.Unlock()
-
-	if !running {
-		// SEC-02: походов на GitHub одновременно не больше, чем бинарных
-		// слотов; лишним -- «занято», как на бинарях. Ждущие того же ключа
-		// получат тот же отказ и вернутся позже.
+	ch := c.group.DoChan(key, func() (any, error) {
+		if a, ok := c.get(key); ok {
+			return releaseSmallFetchResult{asset: a, status: http.StatusOK}, nil
+		}
 		select {
 		case releaseSmallFetchSlots <- struct{}{}:
 			defer func() { <-releaseSmallFetchSlots }()
 		default:
-			c.mu.Lock()
-			delete(c.inflight, key)
-			c.mu.Unlock()
-			f.status = http.StatusServiceUnavailable
-			f.msg = "release proxy busy; retry shortly"
-			close(f.done)
-			return f.asset, f.status, f.msg
+			return releaseSmallFetchResult{
+				status: http.StatusServiceUnavailable,
+				msg:    "release proxy busy; retry shortly",
+			}, nil
 		}
 		// Отвалившийся первый клиент не должен ронять остальных: запрос на
 		// GitHub живёт своим сроком, а не соединением того, кто его начал.
 		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseSmallAssetTimeout)
-		f.asset, f.status, f.msg = load(loadCtx)
-		cancel()
-		c.mu.Lock()
-		if f.status == http.StatusOK {
-			c.putLocked(key, f.asset)
+		defer cancel()
+		asset, status, msg := load(loadCtx)
+		if status == http.StatusOK {
+			c.put(key, asset)
 		}
-		delete(c.inflight, key)
-		c.mu.Unlock()
-		close(f.done)
-		return f.asset, f.status, f.msg
-	}
+		return releaseSmallFetchResult{asset: asset, status: status, msg: msg}, nil
+	})
 	select {
-	case <-f.done:
-		return f.asset, f.status, f.msg
+	case res := <-ch:
+		r := res.Val.(releaseSmallFetchResult)
+		return r.asset, r.status, r.msg
 	case <-ctx.Done():
 		return releaseSmallAsset{}, http.StatusBadGateway, "release fetch: " + ctx.Err().Error()
 	}

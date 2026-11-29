@@ -36,3 +36,15 @@ func TestEntwareCleanupHasSubstitutableKeys(t *testing.T) {
 		t.Fatal("no shebang")
 	}
 }
+
+func TestEmbeddedScriptsHaveLFOnly(t *testing.T) {
+	for name, s := range map[string]string{
+		"EntwareCleanup": EntwareCleanup,
+		"Porthop":        Porthop,
+		"PorthopInit":    PorthopInit,
+	} {
+		if strings.Contains(s, "\r") {
+			t.Fatalf("%s contains CR (\\r) — CRLF breaks router /bin/sh", name)
+		}
+	}
+}

@@ -149,8 +149,8 @@ export function Sheet({ sheet, asleep, onClose, onBusy }) {
         // Выбор листа вариантов -- третьим аргументом; у обычного листа его нет.
         .then(() => (choice === undefined ? sheet.perform(typedNow, submitted) : sheet.perform(typedNow, submitted, choice)))
         .then((resp) => {
-          if (sheet.onDone) sheet.onDone(resp)
           if (alive.current) close()
+          if (sheet.onDone) sheet.onDone(resp)
         })
         .catch((err) => {
           if (!alive.current) return

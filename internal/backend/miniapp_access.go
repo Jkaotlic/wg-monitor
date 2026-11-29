@@ -117,6 +117,7 @@ func miniappAddOperatorHandler(d Deps) http.HandlerFunc {
 		var body struct {
 			TelegramUserID int64 `json:"telegram_user_id"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid body")
 			return
@@ -188,6 +189,7 @@ func miniappSetOwnerHandler(d Deps) http.HandlerFunc {
 			TelegramUserID int64 `json:"telegram_user_id"`
 			Me             bool  `json:"me"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid body")
 			return

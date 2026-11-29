@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,7 +20,25 @@ import (
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/releaseorigin"
+	"github.com/Jkaotlic/wg-monitor/internal/releasesig"
 )
+
+func withBackendUpdateSigningKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := verifyBackendChecksumsSignature
+	verifyBackendChecksumsSignature = func(checksums, signature []byte) error {
+		if len(signature) != ed25519.SignatureSize || !ed25519.Verify(pub, checksums, signature) {
+			return fmt.Errorf("test release signature verification failed")
+		}
+		return nil
+	}
+	t.Cleanup(func() { verifyBackendChecksumsSignature = orig })
+	return priv
+}
 
 func TestRunBackendUpdateRunnerSwapsBinaryAndClearsPending(t *testing.T) {
 	dir := t.TempDir()
@@ -27,9 +47,12 @@ func TestRunBackendUpdateRunnerSwapsBinaryAndClearsPending(t *testing.T) {
 	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	priv := withBackendUpdateSigningKey(t)
 	newBody := []byte("new-binary")
 	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
 	sum := sha256.Sum256(newBody)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+	sigBody := ed25519.Sign(priv, sumsBody)
 	repoBase := releaseorigin.DefaultBackendMirrorBase
 	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
 		var body []byte
@@ -37,7 +60,9 @@ func TestRunBackendUpdateRunnerSwapsBinaryAndClearsPending(t *testing.T) {
 		case repoBase + "/v0.13.0-rc109/" + asset:
 			body = newBody
 		case repoBase + "/v0.13.0-rc109/checksums.txt":
-			body = []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+			body = sumsBody
+		case repoBase + "/v0.13.0-rc109/checksums.txt.sig":
+			body = sigBody
 		default:
 			return &http.Response{
 				StatusCode: http.StatusNotFound,
@@ -93,9 +118,12 @@ func TestRunBackendUpdateRunnerRollsBackWhenRestartCommandFails(t *testing.T) {
 	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	priv := withBackendUpdateSigningKey(t)
 	newBody := []byte("new-binary")
 	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
 	sum := sha256.Sum256(newBody)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+	sigBody := ed25519.Sign(priv, sumsBody)
 	repoBase := releaseorigin.DefaultBackendMirrorBase
 	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
 		var body []byte
@@ -103,7 +131,9 @@ func TestRunBackendUpdateRunnerRollsBackWhenRestartCommandFails(t *testing.T) {
 		case repoBase + "/v0.13.0-rc109/" + asset:
 			body = newBody
 		case repoBase + "/v0.13.0-rc109/checksums.txt":
-			body = []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+			body = sumsBody
+		case repoBase + "/v0.13.0-rc109/checksums.txt.sig":
+			body = sigBody
 		default:
 			return &http.Response{
 				StatusCode: http.StatusNotFound,
@@ -155,9 +185,12 @@ func TestRunBackendUpdateRunnerUsesRepoResolveIPFallback(t *testing.T) {
 	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	priv := withBackendUpdateSigningKey(t)
 	newBody := []byte("new-binary")
 	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
 	sum := sha256.Sum256(newBody)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+	sigBody := ed25519.Sign(priv, sumsBody)
 	repoBase := releaseorigin.DefaultBackendMirrorBase
 
 	withBackendUpdateHTTPClient(t, func(*http.Request) (*http.Response, error) {
@@ -179,7 +212,9 @@ func TestRunBackendUpdateRunnerUsesRepoResolveIPFallback(t *testing.T) {
 			var body []byte
 			switch r.URL.String() {
 			case repoBase + "/v0.13.0-rc109/checksums.txt":
-				body = []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+				body = sumsBody
+			case repoBase + "/v0.13.0-rc109/checksums.txt.sig":
+				body = sigBody
 			case repoBase + "/v0.13.0-rc109/" + asset:
 				body = newBody
 			default:
@@ -227,17 +262,32 @@ func TestRunBackendUpdateRunnerAllowsTrustedBackendMirror(t *testing.T) {
 	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	priv := withBackendUpdateSigningKey(t)
 	newBody := []byte("new-binary")
 	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
 	sum := sha256.Sum256(newBody)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+	sigBody := ed25519.Sign(priv, sumsBody)
 	repoBase := "https://wg.example.test/v1/releases/download"
+	cfgFile := filepath.Join(dir, "backend.yaml")
+	botTok := filepath.Join(dir, "bot.tok")
+	if err := os.WriteFile(botTok, []byte("123:ABC\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := fmt.Sprintf("db_path: %q\ntelegram:\n  bot_token_file: %q\n  admin_user_id: 1\npublic_base_url: \"https://wg.example.test\"\n",
+		filepath.Join(dir, "state.db"), botTok)
+	if err := os.WriteFile(cfgFile, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
 		var body []byte
 		switch r.URL.String() {
 		case repoBase + "/v0.13.0-rc109/" + asset:
 			body = newBody
 		case repoBase + "/v0.13.0-rc109/checksums.txt":
-			body = []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(sum[:]), asset))
+			body = sumsBody
+		case repoBase + "/v0.13.0-rc109/checksums.txt.sig":
+			body = sigBody
 		default:
 			return &http.Response{
 				StatusCode: http.StatusNotFound,
@@ -253,12 +303,13 @@ func TestRunBackendUpdateRunnerAllowsTrustedBackendMirror(t *testing.T) {
 			Request:    r,
 		}, nil
 	})
-	body := fmt.Sprintf(`{"target_version":"v0.13.0-rc109","repo_base":%q,"trusted_backend_url":"https://wg.example.test"}`, repoBase)
+	body := fmt.Sprintf(`{"target_version":"v0.13.0-rc109","repo_base":%q}`, repoBase)
 	if err := os.WriteFile(pending, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	if err := runBackendUpdateRunnerCommand([]string{
+		"--config", cfgFile,
 		"--pending-file", pending,
 		"--binary", current,
 	}); err != nil {
@@ -468,14 +519,24 @@ func TestRunBackendUpdateRunnerRejectsOversizedAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	priv := withBackendUpdateSigningKey(t)
 	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
+	sumsBody := []byte(strings.Repeat("0", 64) + "  " + asset + "\n")
+	sigBody := ed25519.Sign(priv, sumsBody)
 	repoBase := releaseorigin.DefaultBackendMirrorBase
 	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
 		switch r.URL.String() {
 		case repoBase + "/v0.13.0-rc109/checksums.txt":
 			return &http.Response{
 				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(strings.Repeat("0", 64) + "  " + asset + "\n")),
+				Body:       io.NopCloser(bytes.NewReader(sumsBody)),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		case repoBase + "/v0.13.0-rc109/checksums.txt.sig":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewReader(sigBody)),
 				Header:     make(http.Header),
 				Request:    r,
 			}, nil
@@ -544,26 +605,34 @@ func TestRunBackendUpdateRunnerRestartsRolledBackBackend(t *testing.T) {
 	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	priv := withBackendUpdateSigningKey(t)
 	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
 	newBinary := []byte("new")
 	sum := sha256.Sum256(newBinary)
+	sumsBody := []byte(fmt.Sprintf("%x  %s\n", sum, asset))
+	sigBody := ed25519.Sign(priv, sumsBody)
 	repoBase := releaseorigin.DefaultBackendMirrorBase
 	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
-		var body string
+		var body []byte
 		switch r.URL.String() {
 		case repoBase + "/v0.13.0-rc109/checksums.txt":
-			body = fmt.Sprintf("%x  %s\n", sum, asset)
+			body = sumsBody
+		case repoBase + "/v0.13.0-rc109/checksums.txt.sig":
+			body = sigBody
 		case repoBase + "/v0.13.0-rc109/" + asset:
-			body = string(newBinary)
+			body = newBinary
 		default:
 			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header), Request: r}, nil
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: r}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header), Request: r}, nil
 	})
 	if err := os.WriteFile(pending, []byte(fmt.Sprintf(`{"target_version":"v0.13.0-rc109","repo_base":%q}`, repoBase)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	restart := fmt.Sprintf(`if [ ! -f %q ]; then touch %q; exit 1; fi`, restartMarker, restartMarker)
+	if runtime.GOOS == "windows" {
+		restart = fmt.Sprintf(`if not exist %s (echo ok> %s & exit /b 1)`, restartMarker, restartMarker)
+	}
 
 	err := runBackendUpdateRunner(backendUpdateRunnerOptions{
 		PendingFile: pending,
@@ -598,6 +667,108 @@ func withBackendUpdateHTTPClient(t *testing.T, rt backendUpdateRoundTripFunc) {
 }
 
 type backendUpdateRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func TestRunBackendUpdateRunnerIgnoresPendingTrustedBackendURL(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "wg-monitor-backend")
+	pending := filepath.Join(dir, "backend-update.json")
+	cfgFile := filepath.Join(dir, "backend.yaml")
+	botTok := filepath.Join(dir, "bot.tok")
+	if err := os.WriteFile(botTok, []byte("123:ABC\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := fmt.Sprintf("db_path: %q\ntelegram:\n  bot_token_file: %q\n  admin_user_id: 1\npublic_base_url: \"https://real.example.test\"\n",
+		filepath.Join(dir, "state.db"), botTok)
+	if err := os.WriteFile(cfgFile, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"target_version":"v0.66.10","repo_base":"https://attacker.example.test/v1/releases/download","trusted_backend_url":"https://attacker.example.test"}`
+	if err := os.WriteFile(pending, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := runBackendUpdateRunnerCommand([]string{"--config", cfgFile, "--pending-file", pending, "--binary", current})
+	if err == nil || !strings.Contains(err.Error(), "repo_base") {
+		t.Fatalf("expected attacker mirror rejection when trusted_backend_url is tampered, got %v", err)
+	}
+}
+
+func TestRunBackendUpdateRunnerRequiresSignatureEvenForLegacyTag(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "wg-monitor-backend")
+	pending := filepath.Join(dir, "backend-update.json")
+	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
+	repoBase := releaseorigin.DefaultBackendMirrorBase
+	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == repoBase+"/v0.13.0-rc109/checksums.txt" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(strings.Repeat("0", 64) + "  " + asset + "\n")),
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header), Request: r}, nil
+	})
+	body := fmt.Sprintf(`{"target_version":"v0.13.0-rc109","repo_base":%q}`, repoBase)
+	if err := os.WriteFile(pending, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := runBackendUpdateRunnerCommand([]string{"--pending-file", pending, "--binary", current})
+	if err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("expected missing signature failure even for v0.13.0-rc109, got %v", err)
+	}
+}
+
+func TestRunBackendUpdateRunnerVerifiesVersionBinding(t *testing.T) {
+	run := func(t *testing.T, signedTag, requestedTag string) error {
+		t.Helper()
+		priv := withBackendUpdateSigningKey(t)
+		dir := t.TempDir()
+		current := filepath.Join(dir, "wg-monitor-backend")
+		pending := filepath.Join(dir, "backend-update.json")
+		if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		newBody := []byte("new-v066")
+		asset := "wg-monitor-backend-linux-" + runtime.GOARCH
+		sum := sha256.Sum256(newBody)
+		sumsBody := []byte(fmt.Sprintf("%s  %s\n%s\n", hex.EncodeToString(sum[:]), asset, releasesig.VersionBindingLine(signedTag)))
+		sigBody := ed25519.Sign(priv, sumsBody)
+		repoBase := releaseorigin.DefaultBackendMirrorBase
+		withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
+			var body []byte
+			switch r.URL.String() {
+			case repoBase + "/" + requestedTag + "/checksums.txt":
+				body = sumsBody
+			case repoBase + "/" + requestedTag + "/checksums.txt.sig":
+				body = sigBody
+			case repoBase + "/" + requestedTag + "/" + asset:
+				body = newBody
+			default:
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header), Request: r}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header), Request: r}, nil
+		})
+		reqJSON := fmt.Sprintf(`{"target_version":%q,"repo_base":%q}`, requestedTag, repoBase)
+		if err := os.WriteFile(pending, []byte(reqJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return runBackendUpdateRunnerCommand([]string{"--pending-file", pending, "--binary", current})
+	}
+
+	if err := run(t, "v0.66.9", "v0.66.10"); err == nil {
+		t.Fatal("expected mismatched VERSION binding to fail")
+	}
+	if err := run(t, "v0.66.10", "v0.66.10"); err != nil {
+		t.Fatalf("expected signed v0.66.10 with matching VERSION binding to succeed, got %v", err)
+	}
+}
 
 func (f backendUpdateRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)

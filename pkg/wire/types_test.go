@@ -191,6 +191,7 @@ func TestIsValidCommandResultStatus(t *testing.T) {
 		"err":     true,
 		"locked":  true,
 		"timeout": true,
+		"partial": true,
 		"":        false,
 		"failed":  false,
 	}

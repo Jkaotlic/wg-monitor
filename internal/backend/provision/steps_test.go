@@ -177,3 +177,24 @@ func TestRedactToken_NoMatchLeavesStringUnchanged(t *testing.T) {
 		t.Errorf("RedactToken() = %q, want unchanged %q", got, s)
 	}
 }
+
+func TestRedactSecrets_MasksMultipleCredentials(t *testing.T) {
+	raw := "Connecting with tok=secretTok pass=rootPass! awgm=awgmPass key=apiKey99"
+	got := RedactSecrets(raw, "", "secretTok", "rootPass!", "awgmPass", "apiKey99")
+	for _, secret := range []string{"secretTok", "rootPass!", "awgmPass", "apiKey99"} {
+		if got == raw || containsString(got, secret) {
+			t.Fatalf("secret %q leaked in %q", secret, got)
+		}
+	}
+}
+
+func containsString(s, sub string) bool {
+	return len(sub) > 0 && len(s) >= len(sub) && func() bool {
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				return true
+			}
+		}
+		return false
+	}()
+}

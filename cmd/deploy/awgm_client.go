@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -226,11 +227,12 @@ func (c *AWGMClient) RunTerminalScriptWithLogin(ctx context.Context, script, log
 	}
 
 	const marker = "__WG_MONITOR_DONE__"
-	payload := "cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n" +
-		script + "\nWG_MONITOR_BOOTSTRAP\n" +
+	payload := "(umask 077; cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n" +
+		script + "\nWG_MONITOR_BOOTSTRAP\n)\n" +
 		"sh /tmp/wg-monitor-bootstrap.sh\n" +
 		"rc=$?\n" +
-		"echo " + marker + "$rc\n"
+		"rm -f /tmp/wg-monitor-bootstrap.sh\n" +
+		"printf '__WG_MONITOR_''DONE__%d\\n' \"$rc\"\n"
 	if err := awgmTerminalSendInput(ws, payload); err != nil {
 		return TerminalRunResult{}, fmt.Errorf("awgm terminal send: %w", err)
 	}
@@ -246,7 +248,7 @@ func (c *AWGMClient) RunTerminalScriptWithLogin(ctx context.Context, script, log
 			return TerminalRunResult{Output: out.String()}, fmt.Errorf("awgm terminal receive: %w", err)
 		}
 		out.WriteString(text)
-		done, err := awgmTerminalDoneFromChunk(text, marker)
+		done, err := awgmTerminalDoneFromChunk(out.String(), marker)
 		if done {
 			return TerminalRunResult{Output: out.String()}, err
 		}
@@ -265,15 +267,17 @@ func applyAWGMWebsocketTLSConfig(cfg *websocket.Config, host string) {
 }
 
 func awgmTerminalDoneFromChunk(text, marker string) (bool, error) {
-	if i := strings.LastIndex(text, marker); i >= 0 {
-		rcText := strings.TrimSpace(text[i+len(marker):])
-		rcFields := strings.Fields(rcText)
-		if rcText == "" || len(rcFields) > 0 && rcFields[0] == "0" {
-			return true, nil
-		}
-		return true, fmt.Errorf("bootstrap script failed: %s", rcText)
+	re := regexp.MustCompile("(?m)^" + regexp.QuoteMeta(marker) + `(\S+)[^\r\n]*$`)
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	matches := re.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return false, nil
 	}
-	return false, nil
+	rcText := strings.TrimSpace(matches[len(matches)-1][1])
+	if rcText == "0" {
+		return true, nil
+	}
+	return true, fmt.Errorf("bootstrap script failed: %s", rcText)
 }
 
 func awgmLoginTerminalIfPrompt(ctx context.Context, ws *websocket.Conn, loginUser, loginPassword string, out *strings.Builder) error {

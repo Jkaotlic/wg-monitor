@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -221,7 +222,12 @@ func main() {
 		},
 		Logger: logger,
 	}
-	go retentionPolicy.Run(ctx)
+	var retWg sync.WaitGroup
+	retWg.Add(1)
+	go func() {
+		defer retWg.Done()
+		retentionPolicy.Run(ctx)
+	}()
 
 	// Уборщик: раз в 15 минут выметает из очереди в памяти итоги и записи о
 	// выдаче старше часа. Итог забирает опрос мини-аппа, но осиротевший ответ
@@ -280,13 +286,14 @@ func main() {
 	// Dead-man digest: opt-in daily "monitor alive" heartbeat to the primary
 	// chat. Its ABSENCE is the signal — silence from a dead backend becomes
 	// visible. Disabled by default; a real external probe stays recommended.
+	var digestPoller *digest.Poller
 	if cfg.Digest.Enabled {
-		dp := digest.NewPoller(d, tgClient, digest.Config{
+		digestPoller = digest.NewPoller(d, tgClient, digest.Config{
 			AdminUserID:  cfg.Telegram.AdminUserID,
 			HourMSK:      cfg.Digest.HourMSK,
 			OnlineWindow: time.Duration(cfg.Digest.OnlineWindowSec) * time.Second,
 		})
-		go dp.Run(ctx)
+		go digestPoller.Run(ctx)
 		logger.Info("dead-man digest enabled", "hour_msk", cfg.Digest.HourMSK)
 	}
 
@@ -357,6 +364,10 @@ func main() {
 	// d.Close() разом и не дольше общего срока -- их держит Telegram и пробы
 	// панелей.
 	var waits []shutdownWait
+	waits = append(waits, shutdownWait{name: "retention", wait: retWg.Wait})
+	if digestPoller != nil {
+		waits = append(waits, shutdownWait{name: "digest", wait: digestPoller.WaitForExit})
+	}
 	if reviveSvc != nil {
 		waits = append(waits, shutdownWait{name: "оживление: фоновые проверки", wait: reviveSvc.Wait})
 	}

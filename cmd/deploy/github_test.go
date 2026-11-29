@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -11,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Jkaotlic/wg-monitor/internal/releasesig"
 )
 
 func TestParseRelease(t *testing.T) {
@@ -332,4 +336,40 @@ func (zeroReader) Read(p []byte) (int, error) {
 		p[i] = 0
 	}
 	return len(p), nil
+}
+
+func TestGetAssetRejectsPathTraversalTagAndWrongVersionBinding(t *testing.T) {
+	dl := &Downloader{HTTP: http.DefaultClient, CacheDir: t.TempDir()}
+	if _, err := dl.GetAsset("https://example.test/a", "wg-monitor-agent-linux-arm64", "https://example.test/c", "../evil"); err == nil {
+		t.Fatal("expected unsafe tag traversal to fail")
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := verifyDeployChecksumsSignature
+	verifyDeployChecksumsSignature = func(checksums, signature []byte) error {
+		if len(signature) != ed25519.SignatureSize || !ed25519.Verify(pub, checksums, signature) {
+			return fmt.Errorf("bad test sig")
+		}
+		return nil
+	}
+	t.Cleanup(func() { verifyDeployChecksumsSignature = orig })
+
+	sums := []byte(strings.Repeat("a", 64) + "  wg-monitor-agent-linux-arm64\n" + releasesig.VersionBindingLine("v0.66.9") + "\n")
+	sig := ed25519.Sign(priv, sums)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			_, _ = w.Write(sig)
+			return
+		}
+		_, _ = w.Write(sums)
+	}))
+	defer srv.Close()
+
+	dl2 := &Downloader{HTTP: srv.Client(), CacheDir: t.TempDir()}
+	if _, err := dl2.GetAsset(srv.URL+"/asset", "wg-monitor-agent-linux-arm64", srv.URL+"/checksums.txt", "v0.66.10"); err == nil {
+		t.Fatal("expected VERSION binding mismatch to fail")
+	}
 }

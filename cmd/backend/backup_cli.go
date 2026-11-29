@@ -433,6 +433,9 @@ func (e *backupEnv) runKind(ctx context.Context, kind backup.Kind) (res kindResu
 		res.err = fmt.Errorf("архив не записан: %w", err)
 		return res
 	}
+	// Архив уже собран и переименован — удаляем временную копию state.db до
+	// отправки по сети, чтобы не держать две многогигабайтные копии на диске.
+	_ = os.RemoveAll(tmpDir)
 	info, err := os.Stat(outPath)
 	if err != nil {
 		res.err = fmt.Errorf("архив не записан: %w", err)

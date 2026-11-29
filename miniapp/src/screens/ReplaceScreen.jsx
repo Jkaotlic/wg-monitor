@@ -41,7 +41,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
     const poll = () => {
       if (!alive.current) return
       // Пока сервер не подтвердил запуск, опрос может увидеть прежнее состояние.
-      if (startInFlight.current) {
+      if (startInFlight.current || document.visibilityState !== 'visible') {
         timer = setTimeout(poll, POLL_MS)
         return
       }
@@ -55,6 +55,13 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
           if (alive.current) timer = setTimeout(poll, POLL_MS)
         })
     }
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer) clearTimeout(timer)
+        poll()
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
     poll()
     fetchVPNAccounts(routerID)
       .then((data) => {
@@ -65,6 +72,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
       })
     return () => {
       if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVis)
     }
   }, [routerID])
 
@@ -149,7 +157,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
             {view.running ? (
               <p class="hint">
                 Можно закрыть приложение: замена идёт на сервере и договорит сама. Бот напишет в
-                тему роутера, чем кончилось.
+                личку, чем кончилось.
               </p>
             ) : (
               <button type="button" class="btn btn-primary btn-wide" onClick={() => { onDone?.(); onClose() }}>

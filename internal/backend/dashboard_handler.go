@@ -84,12 +84,12 @@ func registerDashboardRoutes(mux *http.ServeMux, d Deps, entrance *remoteRateLim
 	mux.Handle("GET /dashboard/rescue", toRescue)
 	mux.Handle("GET "+dashboardRescuePath+"{$}", requestIDMiddleware()(rescuePageHandler()))
 	entranceLimit := remoteRateLimitMiddleware(entrance, d.Logger)
-	mux.Handle("POST /v1/dashboard/login", requestIDMiddleware()(entranceLimit(dashboardLoginHandler(d))))
+	mux.Handle("POST /v1/dashboard/login", requestIDMiddleware()(entranceLimit(noStoreAuthHeaders(dashboardLoginHandler(d)))))
 	// Обмен личной ссылки на обычную сессию дашборда. Вход публичный по
 	// построению -- гейт у него сам грант, поэтому лимит попыток здесь не
 	// украшение, а часть защиты.
-	mux.Handle("POST /v1/dashboard/web-link/redeem", requestIDMiddleware()(entranceLimit(webLinkRedeemHandler(d))))
-	mux.Handle("POST /v1/dashboard/logout", requestIDMiddleware()(dashboardLogoutHandler()))
+	mux.Handle("POST /v1/dashboard/web-link/redeem", requestIDMiddleware()(entranceLimit(noStoreAuthHeaders(webLinkRedeemHandler(d)))))
+	mux.Handle("POST /v1/dashboard/logout", requestIDMiddleware()(noStoreAuthHeaders(dashboardLogoutHandler())))
 	mux.Handle("GET /v1/dashboard/summary", requestIDMiddleware()(dashAuth(dashboardSummaryHandler(d))))
 	mux.Handle("PUT /v1/dashboard/agents/{nickname}", requestIDMiddleware()(dashAuth(dashboardEditAgentHandler(d))))
 	mux.Handle("POST /v1/dashboard/agents/{nickname}/deploy", requestIDMiddleware()(dashAuth(wizardDeployHandler(d))))

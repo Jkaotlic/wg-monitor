@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { issueVPNConfig, issueAwg3ToRouter, fetchCommandResult, sendVPNConf } from '../api.js'
+import { issueVPNConfig, issueAwg3ToRouter, sendVPNConf } from '../api.js'
+import { waitCommand, firstAgentLine } from '../commandWait.js'
 import { localSheet } from '../sheet.js'
 import { agentReplyText } from '../errorText.js'
-import { firstAgentLine } from '../commandWait.js'
 import {
   CABINET_TEXTS,
   issueExplain,
@@ -24,6 +24,7 @@ export function CabinetIssue({ routerID, asleep, pending, perms, openSheet, onIs
   const [phase, setPhase] = useState('idle')
   // Выпуск не удался: кнопка повтора говорит «попробовать», а не «выпустить ещё».
   const [failed, setFailed] = useState(false)
+  const [pollLost, setPollLost] = useState(false)
   const [outcome, setOutcome] = useState('')
   const [offerRevoke, setOfferRevoke] = useState(false)
   const [sendNotice, setSendNotice] = useState('')
@@ -34,49 +35,60 @@ export function CabinetIssue({ routerID, asleep, pending, perms, openSheet, onIs
     },
     [],
   )
-  // Экран кабинета гасит «назад», пока выпуск идёт.
+  // Экран кабинета гасит «назад», пока выпуск идёт; при размонтировании отпускаем «pin».
   useEffect(() => {
     onBusy?.(phase === 'running')
   }, [phase])
+  useEffect(() => () => onBusy?.(false), [])
 
   async function issue() {
     setPhase('running')
     setOutcome('')
     setFailed(false)
+    setPollLost(false)
     setOfferRevoke(false)
     setSendNotice('')
     const args = issueArgs(pending)
+    let queued = false
     try {
       const { cmd_id: id, tunnel_name: name } =
         pending.provider === 'awg3panel'
           ? await issueAwg3ToRouter(routerID, args.instanceID, args.option)
           : await issueVPNConfig(routerID, args.provider, args.option, args.instanceID)
-      const until = Date.now() + (asleep ? 6 * 60_000 : 90_000)
-      while (alive.current && Date.now() < until) {
-        const res = await fetchCommandResult(routerID, id, 10)
-        if (!alive.current) return
-        if (res) {
-          setPhase('done')
-          // partial: туннель заведён, но не в политике HydraRoute. Это не
-          // отказ -- повторный выпуск потратил бы ещё один конфиг.
-          const imported = res.status === 'ok' || res.status === 'partial'
-          setOutcome(
-            res.status === 'ok'
-              ? `Конфиг выпущен и импортирован как «${name}». Он появится в списке VPN-туннелей.`
-              : res.status === 'partial'
-                ? firstAgentLine(res.output) || `Конфиг импортирован как «${name}», но в политику HydraRoute сам не встал — проверьте «Маршруты».`
-                : agentReplyText(res, 'Роутер не принял конфиг — попробуйте ещё раз через минуту.'),
-          )
-          if (imported) onIssued?.()
-          else setFailed(true)
-          return
-        }
-      }
+      queued = true
+      const res = await waitCommand(routerID, id, {
+        deadlineMs: asleep ? 6 * 60_000 : 90_000,
+        waitSec: 10,
+        alive: () => alive.current,
+      })
       if (!alive.current) return
+      if (res) {
+        setPhase('done')
+        // partial: туннель заведён, но не в политике HydraRoute. Это не
+        // отказ -- повторный выпуск потратил бы ещё один конфиг.
+        const imported = res.status === 'ok' || res.status === 'partial'
+        setOutcome(
+          res.status === 'ok'
+            ? `Конфиг выпущен и импортирован как «${name}». Он появится в списке VPN-туннелей.`
+            : res.status === 'partial'
+              ? firstAgentLine(res.output) || `Конфиг импортирован как «${name}», но в политику HydraRoute сам не встал — проверьте «Маршруты».`
+              : agentReplyText(res, 'Роутер не принял конфиг — попробуйте ещё раз через минуту.'),
+        )
+        if (imported) onIssued?.()
+        else setFailed(true)
+        return
+      }
       setPhase('done')
+      setPollLost(true)
       setOutcome('Конфиг выпущен, но роутер пока не подтвердил импорт. Откройте экран VPN-туннелей позже.')
     } catch (err) {
       if (!alive.current) return
+      if (queued) {
+        setPhase('done')
+        setPollLost(true)
+        setOutcome('Конфиг выпущен, но ответ о проверке потерялся — загляните в «VPN-туннели» позже.')
+        return
+      }
       const failure = issueFailure(err, perms, pending.provider)
       setPhase('done')
       setFailed(true)
@@ -126,7 +138,7 @@ export function CabinetIssue({ routerID, asleep, pending, perms, openSheet, onIs
           {CABINET_TEXTS.backToList}
         </button>
       )}
-      {phase !== 'running' && (
+      {phase !== 'running' && !pollLost && (
         <button type="button" class="btn btn-primary btn-wide" onClick={issue}>
           {phase !== 'done' ? 'Выпустить и положить на роутер' : failed ? 'Попробовать ещё раз' : 'Выпустить ещё раз'}
         </button>

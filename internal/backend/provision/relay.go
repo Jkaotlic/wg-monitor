@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/awgmrelay"
 )
@@ -115,9 +116,20 @@ func DefaultRelay(ctx context.Context, relayPath string, jobJSON []byte, onLine 
 // learns the run failed via cmd.Wait's error/exit code, so staying silent
 // here doesn't hide anything.
 func streamLines(r io.Reader, onLine func(string)) {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		onLine(scanner.Text())
+	const maxLineBytes = 512 * 1024
+	br := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, err := br.ReadString('\n')
+		if len(line) > 0 {
+			line = strings.TrimRight(line, "\r\n")
+			if len(line) > maxLineBytes {
+				line = line[:maxLineBytes]
+			}
+			onLine(line)
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 

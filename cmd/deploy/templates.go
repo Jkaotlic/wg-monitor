@@ -98,11 +98,31 @@ func RenderBackupService(p BackupServiceParams) ([]byte, error) {
 			return nil, fmt.Errorf("backup offsite key must be an absolute path without spaces, got %q", p.OffsiteKey)
 		}
 	}
+	for _, pair := range [][2]string{
+		{"User", p.User}, {"Group", p.Group}, {"BinaryPath", p.BinaryPath},
+		{"ConfigPath", p.ConfigPath}, {"PassphrasePath", p.PassphrasePath},
+		{"OperatorVault", p.OperatorVault}, {"OutDir", p.OutDir},
+		{"LayoutRoot", p.LayoutRoot}, {"ReadWritePath", p.ReadWritePath},
+	} {
+		if strings.HasPrefix(strings.TrimSpace(pair[1]), "-") {
+			return nil, fmt.Errorf("backup service %s must not start with '-': %q", pair[0], pair[1])
+		}
+	}
 	return renderTemplate("wg-monitor-backup.service.tmpl", backupServiceDefaults(p))
 }
 
 // RenderBackupVerifyService -- служба еженедельной проверки восстановления.
 func RenderBackupVerifyService(p BackupServiceParams) ([]byte, error) {
+	for _, pair := range [][2]string{
+		{"User", p.User}, {"Group", p.Group}, {"BinaryPath", p.BinaryPath},
+		{"ConfigPath", p.ConfigPath}, {"PassphrasePath", p.PassphrasePath},
+		{"OperatorVault", p.OperatorVault}, {"OutDir", p.OutDir},
+		{"LayoutRoot", p.LayoutRoot}, {"ReadWritePath", p.ReadWritePath},
+	} {
+		if strings.HasPrefix(strings.TrimSpace(pair[1]), "-") {
+			return nil, fmt.Errorf("backup verify service %s must not start with '-': %q", pair[0], pair[1])
+		}
+	}
 	return renderTemplate("wg-monitor-backup-verify.service.tmpl", backupServiceDefaults(p))
 }
 

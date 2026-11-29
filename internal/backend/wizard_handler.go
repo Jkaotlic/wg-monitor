@@ -386,12 +386,12 @@ func wizardBackendHost(r *http.Request) string {
 }
 
 func wizardDeployBackendURL(r *http.Request, publicBaseURL string) (string, bool) {
+	if configured, ok := configuredPublicBackendURL(publicBaseURL); ok {
+		return configured, true
+	}
 	if host := firstForwardedValue(r.Header.Get("X-WG-Public-Host")); host != "" {
 		if !isNonPublicHost(hostOnly(host)) {
 			return wizardBackendURL(r), true
-		}
-		if configured, ok := configuredPublicBackendURL(publicBaseURL); ok {
-			return configured, true
 		}
 		return "", false
 	}
@@ -411,9 +411,6 @@ func wizardDeployBackendURL(r *http.Request, publicBaseURL string) (string, bool
 			continue
 		}
 		return proto + "://" + rawHost, true
-	}
-	if configured, ok := configuredPublicBackendURL(publicBaseURL); ok {
-		return configured, true
 	}
 	return "", false
 }

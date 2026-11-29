@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -631,6 +632,7 @@ type recordingSink struct {
 	// trackedSilent / repliesSilent -- шла ли каждая отправка без звука.
 	trackedSilent []bool
 	repliesSilent []bool
+	replyErr      error
 }
 
 func (r *recordingSink) Send(_ context.Context, routerUserID int64, _, _ string) (int, error) {
@@ -649,7 +651,7 @@ func (r *recordingSink) ReplyToEach(_ context.Context, routerUserID int64, check
 	r.replies = append(r.replies, routerUserID)
 	r.repliesSilent = append(r.repliesSilent, silent)
 	r.checks = append(r.checks, checkName)
-	return nil
+	return r.replyErr
 }
 
 // Тревога уходит рассылкой по личкам, а не в тему группы.
@@ -963,5 +965,49 @@ func TestMutedHardAndRecoveryKeepIncidentWithoutDelivery(t *testing.T) {
 	}
 	if len(f.sent)+len(f.sentWithKeyboard) != 0 {
 		t.Fatal("delivered recovery for a muted, undelivered alert")
+	}
+}
+
+func TestDispatcher_RecoveryMaybeDeliveredDoesNotQueueOwedReply(t *testing.T) {
+	d := newDB(t)
+	uid, _ := d.Users().Insert("maybe-rec", strings.Repeat("5", 64), "198.51.100.16", "awg0")
+	disp := NewDispatcher(d, &fakeTG{}, Config{})
+	sink := &recordingSink{
+		delivers: 1,
+		replyErr: errors.Join(notify.ErrNoneDelivered, context.DeadlineExceeded),
+	}
+	disp.SetNotifySink(sink)
+
+	now := time.Now().UTC()
+	if err := disp.Handle(context.Background(), uid, "maybe-rec", "dns", state.Transition{
+		Kind: state.Hard,
+		Next: db.IncidentState{CurrentStatus: "hard", HardSince: &now, LastAlertAt: &now},
+	}, chk("dns", "fail", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AlertMessages().Put(uid, "dns", 1001, 55); err != nil {
+		t.Fatal(err)
+	}
+
+	err := disp.Handle(context.Background(), uid, "maybe-rec", "dns", state.Transition{
+		Kind: state.Recovery,
+		Next: db.IncidentState{CurrentStatus: "ok"},
+	}, chk("dns", "ok", nil))
+	if err != nil {
+		t.Fatalf("ambiguous recovery (MaybeDelivered) must not error/retry, got %v", err)
+	}
+	due, dueErr := d.OwedReplies().List()
+	if dueErr != nil {
+		t.Fatal(dueErr)
+	}
+	if len(due) != 0 {
+		t.Fatalf("expected 0 owed replies on MaybeDelivered recovery, got %+v", due)
+	}
+	msgs, msgErr := d.AlertMessages().List(uid, "dns")
+	if msgErr != nil {
+		t.Fatal(msgErr)
+	}
+	if len(msgs) != 0 {
+		t.Fatalf("expected alert_messages cleared on MaybeDelivered recovery, got %+v", msgs)
 	}
 }

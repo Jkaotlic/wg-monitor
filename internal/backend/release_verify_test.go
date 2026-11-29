@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Jkaotlic/wg-monitor/internal/releasesig"
 )
 
 func TestVerifiedReleaseChecksums_RejectsMissingSig(t *testing.T) {
@@ -77,7 +79,7 @@ func TestVerifiedReleaseChecksums_OK(t *testing.T) {
 	}
 	t.Cleanup(func() { verifyChecksumsSignature = origVerify })
 
-	body := []byte("abc123  wg-monitor-agent-linux-arm64\ndef456  wg-monitor-backend-linux-amd64\n")
+	body := []byte("abc123  wg-monitor-agent-linux-arm64\ndef456  wg-monitor-backend-linux-amd64\n" + releasesig.VersionBindingLine("v9.9.9") + "\n")
 	sig := ed25519.Sign(priv, body)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -104,5 +106,35 @@ func TestVerifiedReleaseChecksums_OK(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("got[%q] = %q, want %q", k, got[k], v)
 		}
+	}
+}
+
+func TestVerifiedReleaseChecksums_RejectsWrongVersionBinding(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origVerify := verifyChecksumsSignature
+	verifyChecksumsSignature = func(checksums, signature []byte) error {
+		if len(signature) != ed25519.SignatureSize || !ed25519.Verify(pub, checksums, signature) {
+			return fmt.Errorf("test release signature verification failed")
+		}
+		return nil
+	}
+	t.Cleanup(func() { verifyChecksumsSignature = origVerify })
+
+	body := []byte("abc123  wg-monitor-agent-linux-arm64\n" + releasesig.VersionBindingLine("v0.66.9") + "\n")
+	sig := ed25519.Sign(priv, body)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".sig") {
+			_, _ = w.Write(sig)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	if _, err := verifiedReleaseChecksums(context.Background(), srv.URL, "v0.66.10"); err == nil {
+		t.Fatal("expected version binding mismatch to fail, got nil")
 	}
 }

@@ -661,10 +661,10 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		tid, _ := cmd.Args["tunnel_id"].(string)
 		ndms, _ := cmd.Args["ndms_name"].(string)
 		enable, _ := cmd.Args["enable"].(bool)
-		if tid == "" || ndms == "" {
-			return "err", "pingcheck_toggle: tunnel_id and ndms_name are required", payload
+		if tid == "" {
+			return "err", "pingcheck_toggle: tunnel_id is required", payload
 		}
-		if !safeNDMSName(ndms) {
+		if ndms != "" && !safeNDMSName(ndms) {
 			return "err", "pingcheck_toggle: ndms_name must match ^[A-Za-z0-9_-]{1,32}$", payload
 		}
 		if err := PingCheckToggle(ctx, r.AwgClient, r.Exec, tid, ndms, enable); err != nil {

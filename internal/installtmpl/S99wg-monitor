@@ -18,22 +18,20 @@ PATH=/opt/sbin:/opt/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # but PIDFILE takes precedence inside our explicit stop override below.
 PIDFILE=/opt/var/run/wg-monitor.pid
 
-. /opt/etc/init.d/rc.func
-
-# DEPLOY-15: explicit graceful-shutdown override.
-# rc.func across Entware versions has inconsistent SIGTERM→SIGKILL grace —
-# some `kill -TERM` and immediately `kill -KILL`, racing SQLite WAL checkpoints
-# on flash storage. The agent uses SQLite (state-version, FSM persistence) and
-# a SIGKILL mid-checkpoint can leave a corrupt -wal/-shm pair. Override stop()
-# *after* sourcing rc.func so our function wins, then send TERM, poll up to 10s
-# for the process to exit cleanly, and only then escalate to KILL.
-#
-# Note: this function is invoked for both `S99wg-monitor stop` and during
-# router shutdown (rc.shutdown → rc.func's preshutdown hook calls stop).
+# DEPLOY-15: define stop() and dispatch stop/restart BEFORE sourcing rc.func.
+# Entware rc.func immediately executes `case "$1"` upon sourcing and exits/returns
+# after running its own stop(), so a stop() defined after `. /opt/etc/init.d/rc.func`
+# was never called.
 stop() {
-    pids=$(pidof $PROCS 2>/dev/null)
-    if [ -z "$pids" ] && [ -f "$PIDFILE" ]; then
-        pids=$(cat "$PIDFILE" 2>/dev/null)
+    pids=""
+    if [ -f "$PIDFILE" ]; then
+        cand=$(cat "$PIDFILE" 2>/dev/null)
+        if [ -n "$cand" ] && kill -0 "$cand" 2>/dev/null; then
+            pids="$cand"
+        fi
+    fi
+    if [ -z "$pids" ]; then
+        pids=$(pidof $PROCS 2>/dev/null)
     fi
     if [ -z "$pids" ]; then
         echo "$DESC: not running"
@@ -43,22 +41,39 @@ stop() {
     echo "$DESC: stopping (TERM, up to 10s grace)"
     kill -TERM $pids 2>/dev/null
 
-    # Poll once per second for up to 10s. Break early if all PIDs gone.
     i=0
     while [ $i -lt 10 ]; do
         i=$((i+1))
         sleep 1
-        if [ -z "$(pidof $PROCS 2>/dev/null)" ]; then
+        alive=0
+        for p in $pids; do
+            if kill -0 "$p" 2>/dev/null; then
+                alive=1
+                break
+            fi
+        done
+        if [ "$alive" -eq 0 ]; then
             rm -f "$PIDFILE" 2>/dev/null
             echo "$DESC: stopped cleanly"
             return 0
         fi
     done
 
-    # Still alive — escalate. SQLite WAL may be in inconsistent state if this
-    # path is hit; user should run `sqlite3 state.db 'PRAGMA integrity_check'`
-    # on next start.
     echo "$DESC: did not exit in 10s, sending KILL (DB may need integrity check)"
-    kill -KILL $(pidof $PROCS 2>/dev/null) 2>/dev/null
+    kill -KILL $pids 2>/dev/null
     rm -f "$PIDFILE" 2>/dev/null
 }
+
+case "${1:-}" in
+    stop)
+        stop
+        exit $?
+        ;;
+    restart)
+        stop
+        shift
+        set -- start "$@"
+        ;;
+esac
+
+. /opt/etc/init.d/rc.func

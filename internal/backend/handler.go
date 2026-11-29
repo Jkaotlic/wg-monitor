@@ -1279,8 +1279,8 @@ func reportHandler(d Deps) http.HandlerFunc {
 				continue
 			}
 			if checkUnverified(c) {
-				d.Logger.Info("skip unverified check",
-					"nickname", nick, "check", c.Name, "req_id", RequestIDFromContext(r.Context()))
+				d.Logger.Debug("skip unverified check",
+					"nickname", nick, "check", c.Name, "reason", c.Details["error"], "req_id", RequestIDFromContext(r.Context()))
 				continue
 			}
 			if resolverGuardNotReady(c) {

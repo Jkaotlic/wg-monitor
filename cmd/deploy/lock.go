@@ -54,9 +54,10 @@ func acquirePIDLockFile(path string) (release func(), err error) {
 	}
 
 	release = func() {
+		// Do not remove the flock backing file while other waiters may still hold
+		// an open descriptor to its inode; unlocking and closing suffices.
 		_ = unlockPIDFile(f)
 		_ = f.Close()
-		_ = os.Remove(path)
 	}
 
 	data, err := readLockedPIDFile(f)

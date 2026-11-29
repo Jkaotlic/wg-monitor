@@ -26,8 +26,24 @@ type Client struct {
 	Login    string
 	Password string
 
+	loginMu       sync.Mutex
 	mu            sync.Mutex
 	sessionCookie *http.Cookie
+}
+
+func newLoopbackTransport() *http.Transport {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Transport{
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     65 * time.Second,
+		}
+	}
+	clone := tr.Clone()
+	clone.Proxy = nil
+	clone.MaxIdleConnsPerHost = 8
+	clone.IdleConnTimeout = 65 * time.Second
+	return clone
 }
 
 func New(baseURL string) *Client {
@@ -36,7 +52,10 @@ func New(baseURL string) *Client {
 	}
 	return &Client{
 		BaseURL: baseURL,
-		HTTP:    &http.Client{Timeout: DefaultTimeout},
+		HTTP: &http.Client{
+			Timeout:   DefaultTimeout,
+			Transport: newLoopbackTransport(),
+		},
 	}
 }
 
@@ -103,13 +122,15 @@ func (c *Client) authRetry(ctx context.Context, desc string, send func(ctx conte
 		if err := c.ensureSession(ctx); err != nil {
 			return nil, err
 		}
+		usedCookie := c.cookie()
 		resp, err := send(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if attempt == 0 && awgmgrAuthExpiredStatus(resp.StatusCode) && c.credentialsConfigured() {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 			_ = resp.Body.Close()
-			c.clearSession()
+			c.clearSessionIf(usedCookie)
 			continue
 		}
 		return resp, nil
@@ -127,10 +148,15 @@ func (c *Client) cookie() *http.Cookie {
 	return &cp
 }
 
-func (c *Client) clearSession() {
+func (c *Client) clearSessionIf(stale *http.Cookie) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.sessionCookie = nil
+	if c.sessionCookie == nil {
+		return
+	}
+	if stale == nil || c.sessionCookie.Value == stale.Value {
+		c.sessionCookie = nil
+	}
 }
 
 func (c *Client) credentialsConfigured() bool {
@@ -146,6 +172,14 @@ func awgmgrAuthExpiredStatus(status int) bool {
 func (c *Client) ensureSession(ctx context.Context) error {
 	c.mu.Lock()
 	needLogin := (c.Login != "" || c.Password != "") && c.sessionCookie == nil
+	c.mu.Unlock()
+	if !needLogin {
+		return nil
+	}
+	c.loginMu.Lock()
+	defer c.loginMu.Unlock()
+	c.mu.Lock()
+	needLogin = (c.Login != "" || c.Password != "") && c.sessionCookie == nil
 	login := c.Login
 	password := c.Password
 	c.mu.Unlock()
@@ -499,6 +533,17 @@ func (c *Client) RestartAll(ctx context.Context) error {
 // PingCheckNow triggers /api/pingcheck/check-now.
 func (c *Client) PingCheckNow(ctx context.Context) error {
 	return c.post(ctx, "/api/pingcheck/check-now", nil, nil)
+}
+
+// TogglePingCheck enables or disables per-tunnel pingcheck via awg-manager
+// using authenticated session handling.
+func (c *Client) TogglePingCheck(ctx context.Context, tunnelID string, enable bool) error {
+	path := "/api/tunnels/pingcheck"
+	if !enable {
+		path = "/api/tunnels/pingcheck/remove"
+	}
+	q := url.Values{"id": {tunnelID}}
+	return c.post(ctx, path+"?"+q.Encode(), nil, nil)
 }
 
 // DiagResult returns the raw JSON body of /api/diagnostics/result. The exact

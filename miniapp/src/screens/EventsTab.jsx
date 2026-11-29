@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { fetchTimeline } from '../api.js'
 import { groupByDay } from '../events.js'
 import { incidentLine, groupIncidentsByDay, feedRows, dayTitle } from '../incidents.js'
+import { ErrorLine } from '../ui/ErrorLine.jsx'
 import { Quoted } from '../ui/Q.jsx'
 
 const DAYS = 7
@@ -24,6 +25,7 @@ export function EventsTab({ routerID, routerName }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [raw, setRaw] = useState(false)
+  const [retrySeq, setRetrySeq] = useState(0)
 
   useEffect(() => {
     let current = true
@@ -36,14 +38,20 @@ export function EventsTab({ routerID, routerName }) {
       // Человеку нужен ответ, а не путь и код: техническая строка вида
       // "/routers/1/timeline failed: 404" ничего ему не говорит.
       .catch(() => {
-        if (current) setError('Не удалось загрузить события. Потяните экран вниз и попробуйте ещё раз.')
+        if (current) setError('Не удалось загрузить события. Попробуйте ещё раз.')
       })
     return () => {
       current = false
     }
-  }, [routerID, raw])
+  }, [routerID, raw, retrySeq])
 
-  if (error) return <p class="state state-error">{error}</p>
+  if (error) {
+    return (
+      <div class="screen">
+        <ErrorLine text={error} onRetry={() => setRetrySeq((n) => n + 1)} />
+      </div>
+    )
+  }
   if (data == null) return <p class="state">Загрузка…</p>
 
   return (
@@ -57,6 +65,7 @@ export function EventsTab({ routerID, routerName }) {
         <button
           type="button"
           class={`filter-chip${raw ? '' : ' filter-chip-active'}`}
+          aria-pressed={!raw}
           onClick={() => setRaw(false)}
         >
           Как было
@@ -64,6 +73,7 @@ export function EventsTab({ routerID, routerName }) {
         <button
           type="button"
           class={`filter-chip${raw ? ' filter-chip-active' : ''}`}
+          aria-pressed={raw}
           onClick={() => setRaw(true)}
         >
           Как есть

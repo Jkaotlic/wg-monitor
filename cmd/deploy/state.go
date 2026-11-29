@@ -115,9 +115,14 @@ func SaveState(path string, s *State) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), ".wizard-state-*.tmp")
 	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	enc := toml.NewEncoder(f)
@@ -126,8 +131,15 @@ func SaveState(path string, s *State) error {
 		os.Remove(tmp)
 		return err
 	}
-	f.Close()
-	return os.Rename(tmp, path)
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // DefaultStatePath returns the OS-appropriate config location.

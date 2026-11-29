@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -13,12 +14,20 @@ var (
 )
 
 func readStdinLine() string {
+	line, _ := readStdinLineErr()
+	return line
+}
+
+func readStdinLineErr() (string, error) {
 	if stdinReaderFile != os.Stdin {
 		stdinReaderFile = os.Stdin
 		stdinReader = bufio.NewReader(os.Stdin)
 	}
-	line, _ := stdinReader.ReadString('\n')
-	return line
+	line, err := stdinReader.ReadString('\n')
+	if err != nil && len(line) > 0 && err == io.EOF {
+		return line, nil
+	}
+	return line, err
 }
 
 // ANSI color codes.
@@ -121,7 +130,10 @@ func AskChoice(prompt string, options []ChoiceOption) string {
 	}
 	for {
 		fmt.Print(prompt + " > ")
-		line := readStdinLine()
+		line, err := readStdinLineErr()
+		if err != nil {
+			return ""
+		}
 		line = strings.TrimSpace(strings.ToUpper(line))
 		for _, o := range options {
 			if line == strings.ToUpper(o.Key) {

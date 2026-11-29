@@ -260,11 +260,11 @@ var miniappNDMSRequiredActions = map[string]bool{
 
 var miniappJournalActions = map[string]bool{
 	"tunnel_restart": true, "tunnel_enable": true, "tunnel_disable": true,
-	"tunnel_power": true, "tunnel_delete": true, "tunnel_import": true,
+	"tunnel_power":         true,
 	"route_policy_promote": true, "route_rebind": true, "route_migrate": true,
 	"route_add": true, "route_delete": true, "service_restart": true,
 	"firmware_install": true, "awgm_update": true, "hrneo_update": true,
-	"self_update": true, "agent_config_set": true, "agent_config_restore": true,
+	"update_agent_config": true,
 }
 
 type miniappCommandReq struct {

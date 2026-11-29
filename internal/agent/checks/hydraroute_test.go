@@ -283,3 +283,79 @@ func TestHydraRouteCheckStatusUnreadableIsUnverified(t *testing.T) {
 		t.Fatalf("статус HydraRoute не прочитался: хотим ok+unverified, вышло %+v", got)
 	}
 }
+
+func TestHydraRouteCheck_Endpoint404WithNDMSIsOKAndCollectsPolicies(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"ndms:ru","name":"RU","enabled":true,"backend":"ndms","domains":["gosuslugi.ru"]}]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/system/info", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"activeBackend":"kernel","singbox":{"installed":false}}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	want := []wire.PolicyBrief{{Name: "VPN", ActiveTunnelID: "awg10", ViaVPN: true}}
+	chk := HydraRouteCheck{
+		Client: awgmgr.New(srv.URL),
+		Policies: func(_ context.Context, _ []awgmgr.DNSRoute) ([]wire.PolicyBrief, error) {
+			return want, nil
+		},
+	}
+	got := chk.Run(context.Background(), Deps{})
+	if got.Status != "ok" || got.Details["unverified"] == true {
+		t.Fatalf("404 hydraroute-status without HRNeo rules must be ok, got %+v", got)
+	}
+	if got.Details["hydraroute_endpoint_missing"] != true {
+		t.Fatalf("expected hydraroute_endpoint_missing=true, got %+v", got.Details)
+	}
+	if !reflect.DeepEqual(got.Details["policies"], want) {
+		t.Fatalf("policies not collected on 404 hydraroute-status: %+v", got.Details)
+	}
+}
+
+func TestHydraRouteCheck_StaticRoutesFailBestEffortWhenDNSOK(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"installed":false,"running":false}}`))
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"ndms:ru","name":"RU","enabled":true,"backend":"ndms"}]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/api/system/info", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"activeBackend":"ndms","singbox":{"installed":false}}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	got := (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "ok" || got.Details["unverified"] == true {
+		t.Fatalf("static-routes error must not make hydraroute unverified when dns-routes succeeded: %+v", got)
+	}
+	if got.Details["static_routes_error"] == nil {
+		t.Fatalf("expected static_routes_error recorded, got %+v", got.Details)
+	}
+}
+
+func TestHydraRouteCheck_InstalledStoppedWithUnreadableRulesIsUnverified(t *testing.T) {
+	srv := newHydraRouteCheckServer(t, hydraRouteFixtures{
+		statusJSON: `{"success":true,"data":{"installed":true,"running":false}}`,
+		dnsJSON:    `not json`,
+		staticJSON: `{"success":true,"data":[]}`,
+		systemJSON: `{"success":true,"data":{"activeBackend":"ndms","singbox":{"installed":false}}}`,
+	})
+	defer srv.Close()
+	got := (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "ok" || got.Details["unverified"] != true {
+		t.Fatalf("installed+stopped with unreadable rules must be unverified, got %+v", got)
+	}
+}

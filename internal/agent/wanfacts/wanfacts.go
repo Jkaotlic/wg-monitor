@@ -73,8 +73,14 @@ func (c *Collector) Fact(ctx context.Context) *wire.WANFacts {
 	if every <= 0 {
 		every = defaultEvery
 	}
-	if c.cached != nil && now.Sub(c.at) < every {
-		return c.cached
+	if c.cached != nil {
+		ttl := every
+		if c.cached.Err != "" && ttl > time.Minute {
+			ttl = time.Minute
+		}
+		if now.Sub(c.at) < ttl {
+			return c.cached
+		}
 	}
 	f := &wire.WANFacts{At: now}
 	st, err := c.Client.WANStatus(ctx)

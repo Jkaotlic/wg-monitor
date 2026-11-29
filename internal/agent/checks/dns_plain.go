@@ -28,6 +28,8 @@ func ProbePlainDNS(ctx context.Context, server, domain string, dialer *net.Diale
 		return nil, fmt.Errorf("dial %s: %w", server, err)
 	}
 	defer conn.Close()
+	stopDeadline := context.AfterFunc(cctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stopDeadline()
 	deadline, _ := cctx.Deadline()
 	conn.SetDeadline(deadline)
 

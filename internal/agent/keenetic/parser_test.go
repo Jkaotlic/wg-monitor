@@ -236,10 +236,10 @@ dns-proxy
 	if len(eps) != 2 {
 		t.Fatalf("разобрано %d строк из 2: %+v", len(eps), eps)
 	}
-	if eps[0].Host != "[2001:db8::1]" || eps[0].Port != 853 || eps[0].SNI != "dns.example.com" {
+	if eps[0].Host != "2001:db8::1" || eps[0].Port != 853 || eps[0].SNI != "dns.example.com" {
 		t.Errorf("IPv6 без порта разобран как %+v", eps[0])
 	}
-	if eps[1].Host != "[2001:db8::2]" || eps[1].Port != 853 || eps[1].Zone != "ru" {
+	if eps[1].Host != "2001:db8::2" || eps[1].Port != 853 || eps[1].Zone != "ru" {
 		t.Errorf("IPv6 с портом разобран как %+v", eps[1])
 	}
 }

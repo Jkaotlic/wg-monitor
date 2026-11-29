@@ -1,5 +1,5 @@
 import { agentReplyText } from '../errorText.js'
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 import { placeText } from '../places.js'
 import { useCommand } from '../useCommand.js'
 import { tunnelRows, rebindTargets, tunnelRuleSummary } from '../routes.js'
@@ -43,6 +43,8 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
   const [skipped, setSkipped] = useState(0)
   const [choice, setChoice] = useState(null)
   const [summary, setSummary] = useState(null)
+  const [planError, setPlanError] = useState('')
+  const planSeq = useRef(0)
   const [geoTags, setGeoTags] = useState(null)
   const [geoQuery, setGeoQuery] = useState('')
   const [geoPicked, setGeoPicked] = useState([])
@@ -112,15 +114,18 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
   // пересечения. Экран не угадывает их сам -- угаданное пересечение было бы
   // догадкой, поданной как факт.
   function askPlan(args, picked) {
+    const seq = ++planSeq.current
     setChoice(picked)
     setSummary(null)
+    setPlanError('')
     setStep('preview')
     plan.run('route_add_plan', args, deadline).then((res) => {
-      if (res?.status !== 'ok') return
+      if (seq !== planSeq.current || res?.status !== 'ok') return
       try {
         setSummary({ ...addPlanSummary(JSON.parse(res.output), { hrNeoRunning }), args })
       } catch {
         setSummary(null)
+        setPlanError('Не удалось разобрать ответ роутера.')
       }
     })
   }
@@ -198,6 +203,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               <button
                 type="button"
                 class={`seg-btn${mode === 'catalog' ? ' seg-btn-on' : ''}`}
+                aria-pressed={mode === 'catalog'}
                 onClick={() => setMode('catalog')}
               >
                 Из каталога
@@ -205,6 +211,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               <button
                 type="button"
                 class={`seg-btn${mode === 'manual' ? ' seg-btn-on' : ''}`}
+                aria-pressed={mode === 'manual'}
                 onClick={() => setMode('manual')}
               >
                 Вручную
@@ -212,7 +219,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               {/* Гео-теги разворачивает только HydraRoute Neo: без него
                   вкладка обещала бы правило, которое ничего не ведёт. */}
               {hrNeoRunning && (
-                <button type="button" class={`seg-btn${mode === 'geo' ? ' seg-btn-on' : ''}`} onClick={openGeo}>
+                <button type="button" class={`seg-btn${mode === 'geo' ? ' seg-btn-on' : ''}`} aria-pressed={mode === 'geo'} onClick={openGeo}>
                   Гео
                 </button>
               )}
@@ -222,6 +229,9 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               <>
                 {catalog.busy && <p class="state">Читаем каталог роутера…</p>}
                 {catalog.error && <p class="state state-error">{catalog.error}</p>}
+                {catalog.result && catalog.result.status !== 'ok' && (
+                  <p class="state state-error">{agentReplyText(catalog.result, 'Роутер не отдал каталог — попробуйте ещё раз через минуту.')}</p>
+                )}
                 {templates != null && templates.length === 0 && !catalog.busy && (
                   <p class="state">Каталог роутера пуст — заведите правило вручную.</p>
                 )}
@@ -367,6 +377,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               <p class="traffic-title">{summary?.title ?? choice?.title}</p>
               {plan.busy && <p class="state">Роутер считает, что получится…</p>}
               {plan.error && <p class="state state-error">{plan.error}</p>}
+              {planError && <p class="state state-error">{planError}</p>}
               {plan.result && plan.result.status !== 'ok' && (
                 <p class="state state-error">{agentReplyText(plan.result, 'Роутер не смог собрать превью — попробуйте ещё раз через минуту.')}</p>
               )}

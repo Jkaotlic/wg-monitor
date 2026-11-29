@@ -300,3 +300,36 @@ func TestStoreUpsertRejectsBlankSSHPassword(t *testing.T) {
 		t.Fatal("пароль из одних пробелов должен отклоняться")
 	}
 }
+
+func TestParseServerConfigMarksServerIPUsed(t *testing.T) {
+	raw := `[Interface]
+Address = 10.8.1.1/24
+ListenPort = 51820
+`
+	cfg, err := parseServerConfig(raw)
+	if err != nil {
+		t.Fatalf("parseServerConfig: %v", err)
+	}
+	srvAddr := netip.MustParseAddr("10.8.1.1")
+	if !cfg.Used[srvAddr] {
+		t.Fatalf("server address %s not marked as used in %+v", srvAddr, cfg.Used)
+	}
+}
+
+func TestAllocateAddressReusesFreedHost(t *testing.T) {
+	prefix := mustPrefix(t, "10.8.1.0/29") // hosts: .1 .. .6
+	used := mapAddrSet(t, map[string]bool{
+		"10.8.1.1": true,
+		"10.8.1.2": true,
+		// .3 intentionally freed
+		"10.8.1.4": true,
+		"10.8.1.6": true, // higher than previously allocated tail gap
+	})
+	got, err := allocateAddress(prefix, used)
+	if err != nil {
+		t.Fatalf("allocateAddress: %v", err)
+	}
+	if got != netip.MustParseAddr("10.8.1.3") {
+		t.Fatalf("allocateAddress = %s, want 10.8.1.3", got)
+	}
+}

@@ -113,7 +113,8 @@ func ParseDNSEndpoints(cfg string) []DNSEndpoint {
 				continue
 			}
 			sni, zone := parseQualifiers(m[3])
-			out = append(out, DNSEndpoint{Type: "dot", Host: m[1], Port: port, SNI: sni, Zone: zone})
+			host := strings.Trim(m[1], "[]")
+			out = append(out, DNSEndpoint{Type: "dot", Host: host, Port: port, SNI: sni, Zone: zone})
 		}
 	}
 	return out

@@ -69,11 +69,30 @@ func (s *awgmPinStore) save(pins map[string]string) error {
 	for _, h := range hosts {
 		b.WriteString(h + " " + pins[h] + "\n")
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(s.path), ".awgm-pins-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	tmp := tmpFile.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := tmpFile.WriteString(b.String()); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // verify implements TOFU: accept and record the fingerprint on first sight,

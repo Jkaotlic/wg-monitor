@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -120,7 +121,7 @@ func TestStatusUpdateIsAtomicAndSurvivesGarbage(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Файл читает бэкенд из контейнера под другим пользователем; секретов в нём нет.
-	if info.Mode().Perm() != 0o644 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o644 {
 		t.Fatalf("права файла состояния %o, ждали 644", info.Mode().Perm())
 	}
 	// Каталога нет -- ошибка, а не паника и не файл в другом месте.

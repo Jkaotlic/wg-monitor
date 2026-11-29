@@ -591,7 +591,7 @@ def commit_existing_agent_token_hash(cfg, nick, raw_token):
         "UPDATE users SET token_hash=%s WHERE nickname=%s; SELECT changes();"
         % (sql_quote(hash_deferred_agent_raw_token(raw_token)), sql_quote(nick))
     )
-    res = subprocess.run(["sqlite3", db_path, sql], text=True, capture_output=True)
+    res = subprocess.run(["sqlite3", "-cmd", ".timeout 5000", db_path, sql], text=True, capture_output=True)
     if res.returncode != 0:
         raise RelayError("sqlite3 update token_hash failed rc=%d: %s" % (res.returncode, (res.stderr or res.stdout).strip()))
     if res.stdout.strip() != "1":
@@ -828,13 +828,15 @@ def confirm_shell(sock):
 
 def run_bootstrap(sock, cfg):
     script = cfg.get("bootstrap_script") or ""
+    marker_re = re.compile(r"(?:^|\n)" + re.escape(MARKER) + r"(\d+)(?:\r?\n|$)")
     payload = (
-        "cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n"
+        "(umask 077; cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n"
         + script
-        + "\nWG_MONITOR_BOOTSTRAP\n"
+        + "\nWG_MONITOR_BOOTSTRAP\n)\n"
         + "sh /tmp/wg-monitor-bootstrap.sh\n"
         + "rc=$?\n"
-        + "echo " + MARKER + "$rc\n"
+        + "rm -f /tmp/wg-monitor-bootstrap.sh\n"
+        + "printf '__WG_MONITOR_''DONE__%d\\n' \"$rc\"\n"
     )
     send_input(sock, payload)
     out = ""
@@ -847,15 +849,12 @@ def run_bootstrap(sock, cfg):
         out += text
         sys.stdout.write(text)
         sys.stdout.flush()
-        pos = out.rfind(MARKER)
-        if pos >= 0:
-            tail = out[pos + len(MARKER):]
-            m = re.search(r"(\d+)", tail)
-            if m:
-                rc = int(m.group(1))
-                if rc == 0:
-                    return
-                raise RelayError("bootstrap script failed: %d" % rc)
+        matches = list(marker_re.finditer(out))
+        if matches:
+            rc = int(matches[-1].group(1))
+            if rc == 0:
+                return
+            raise RelayError("bootstrap script failed: %d" % rc)
     raise RelayError("bootstrap script timeout waiting for marker")
 
 def run_entware_recovery(cfg):

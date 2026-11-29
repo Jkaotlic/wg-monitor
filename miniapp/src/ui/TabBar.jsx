@@ -38,7 +38,7 @@ export const TAB_ICONS = {
 
 export function TabBar({ tab, onTab, tabs }) {
   return (
-    <nav class="tabbar">
+    <nav class="tabbar" aria-label="Навигация">
       {tabs.map((key) => (
         <button
           key={key}

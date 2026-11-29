@@ -370,3 +370,18 @@ func TestMiniappActorRole(t *testing.T) {
 		}
 	}
 }
+
+func TestMiniappSilenceAuthzCheckedBeforeBodyDecode(t *testing.T) {
+	d, ownedID, _, _ := seedMiniappFleet(t)
+	seedHardIncident(t, d, ownedID, "tunnel_a")
+	h := NewMux(Deps{DB: d, TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999})
+
+	// Stranger sending invalid/malformed JSON must receive 404 (not 400).
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/v1/miniapp/routers/%d/incidents/tunnel_a/silence", ownedID), bytes.NewReader([]byte(`{not-json`)))
+	req.AddCookie(miniappSessionCookieFor(t, "test-bot-token", 777))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("want 404 for stranger before JSON decode, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}

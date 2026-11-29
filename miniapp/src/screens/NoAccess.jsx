@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks'
 import { fetchRouters } from '../api.js'
+import { errorText } from '../errorText.js'
 import { CopyButton } from '../ui/CopyButton.jsx'
 import { placeText } from '../places.js'
 
@@ -15,9 +16,11 @@ import { placeText } from '../places.js'
 export function NoAccess({ telegramUserID = 0, onRetry }) {
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState(false)
+  const [error, setError] = useState('')
 
   function recheck() {
     setChecking(true)
+    setError('')
     fetchRouters()
       .then((data) => {
         if ((data.routers ?? []).length > 0 && onRetry) {
@@ -26,7 +29,10 @@ export function NoAccess({ telegramUserID = 0, onRetry }) {
         }
         setChecked(true)
       })
-      .catch(() => setChecked(true))
+      .catch((err) => {
+        setChecked(false)
+        setError(errorText(err))
+      })
       .finally(() => setChecking(false))
   }
 
@@ -64,11 +70,17 @@ export function NoAccess({ telegramUserID = 0, onRetry }) {
       <button type="button" class="btn btn-primary btn-wide" disabled={checking} onClick={recheck}>
         {checking ? 'Проверяем…' : 'Проверить снова'}
       </button>
-      <p class="hint">
-        {checked
-          ? 'Пока ничего не изменилось: доступа по-прежнему нет. Это не ошибка приложения.'
-          : 'Кнопка переспрашивает сервер, появился ли доступ. Ничего не меняет.'}
-      </p>
+      {error ? (
+        <p class="state state-error" role="alert">
+          {error}
+        </p>
+      ) : (
+        <p class="hint">
+          {checked
+            ? 'Пока ничего не изменилось: доступа по-прежнему нет. Это не ошибка приложения.'
+            : 'Кнопка переспрашивает сервер, появился ли доступ. Ничего не меняет.'}
+        </p>
+      )}
     </div>
   )
 }

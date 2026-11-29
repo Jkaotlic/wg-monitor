@@ -21,7 +21,7 @@ describe('скрипт раскладки: остановка песочницы
     expect(alive(child.pid)).toBe(false)
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
   })
-  it('процесс, глухой к SIGTERM, добивается SIGKILL по истечении срока', async () => {
+  it.skipIf(process.platform === 'win32')('процесс, глухой к SIGTERM, добивается SIGKILL по истечении срока', async () => {
     const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)"], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
     await new Promise((r) => child.stdout.once('data', r))
     await stopChild(child, { graceMs: 300 })

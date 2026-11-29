@@ -18,7 +18,9 @@ func cmdShowDiscoveredDNS(args []string) {
 
 	runner := osRunner{}
 	ndmc := keenetic.NDMC{Runner: runner, BinaryPath: *ndmcBin}
-	rc, err := ndmc.Show(context.Background(), "running-config")
+	ndmcCtx, ndmcCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer ndmcCancel()
+	rc, err := ndmc.Show(ndmcCtx, "running-config")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ndmc show running-config: %v\n", err)
 		os.Exit(1)

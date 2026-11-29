@@ -1,6 +1,6 @@
 import { useTunnelFreshness } from '../useTunnelFreshness.js'
 import { agentReplyText, agentOwnText } from '../errorText.js'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { useCommand } from '../useCommand.js'
 import { fetchRouter, fetchRouterChecks } from '../api.js'
 import { DIAG_SECTIONS, parseDiag, checkRows, reportHint } from '../diag.js'
@@ -51,13 +51,24 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
   const freshness = useTunnelFreshness(data?.clockOffsetMs)
   const [error, setError] = useState(null)
   const [showRaw, setShowRaw] = useState(false)
+  const aliveRef = useRef(true)
+  const loadSeq = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      aliveRef.current = false
+      loadSeq.current++
+    },
+    [],
+  )
 
   const recheck = useCommand(routerID)
   const report = useCommand(routerID)
 
   function load() {
+    const seq = ++loadSeq.current
     return Promise.all([fetchRouter(routerID), fetchRouterChecks(routerID)])
       .then(([r, c]) => {
+        if (!aliveRef.current || seq !== loadSeq.current) return
         setData({
           router: r.router,
           checks: c.checks ?? [],
@@ -70,7 +81,9 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
         })
         setError(null)
       })
-      .catch(() => setError('Не удалось прочитать состояние проверок.'))
+      .catch(() => {
+        if (aliveRef.current && seq === loadSeq.current) setError('Не удалось прочитать состояние проверок.')
+      })
   }
 
   useEffect(() => {
@@ -78,12 +91,15 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
     setError(null)
     setShowRaw(false)
     load()
+    return () => {
+      loadSeq.current++
+    }
   }, [routerID])
 
   // Полноэкранная ошибка -- только когда показывать нечего (MINI-07);
   // иначе сбой «Обновить» стирал бы вкладку со свежими данными.
   if (data == null) {
-    return error ? <ErrorLine text={error} onRetry={load} /> : <p class="state">Загрузка…</p>
+    return error ? <div class="screen"><ErrorLine text={error} onRetry={load} /></div> : <p class="state">Загрузка…</p>
   }
 
   const age = data.router?.last_seen_age_sec

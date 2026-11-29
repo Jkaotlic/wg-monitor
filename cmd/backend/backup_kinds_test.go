@@ -781,3 +781,37 @@ func TestBackupFullArchiveDropsOwedReplies(t *testing.T) {
 		t.Fatalf("живая база тронута: %d %v", live, err)
 	}
 }
+
+func TestBackupFullArchivePausesActiveRolloutJobs(t *testing.T) {
+	f := newBackupFixture(t)
+	f.exec(t, `INSERT INTO rollout_jobs (id, target_version, state, created_by, created_at, updated_at, observation_started_at, pause_reason) VALUES
+		('active-obs', 'v0.99.0', 'observing', 1, '2026-10-07T01:00:00Z', '2026-10-07T01:00:00Z', '2026-10-07T01:05:00Z', ''),
+		('done-job',   'v0.98.0', 'complete',  1, '2026-10-06T01:00:00Z', '2026-10-06T01:00:00Z', NULL, '')`)
+	if err := runBackup(context.Background(), f.opts("full")); err != nil {
+		t.Fatal(err)
+	}
+	plain := f.decryptArchive(t, fixtureFullName)
+	dbCopy := filepath.Join(t.TempDir(), "archived-rollout.db")
+	mustWrite(t, dbCopy, string(tarMember(t, plain, "state.db")))
+	d, err := openSQLiteForRead(context.Background(), dbCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	var st, reason string
+	var obs any
+	if err := d.QueryRow(`SELECT state, pause_reason, observation_started_at FROM rollout_jobs WHERE id='active-obs'`).Scan(&st, &reason, &obs); err != nil {
+		t.Fatal(err)
+	}
+	if st != "paused" || reason != "restore_review_required" || obs != nil {
+		t.Fatalf("archived active-obs = (state=%q reason=%q obs=%v), want (paused, restore_review_required, nil)", st, reason, obs)
+	}
+	if err := d.QueryRow(`SELECT state FROM rollout_jobs WHERE id='done-job'`).Scan(&st); err != nil || st != "complete" {
+		t.Fatalf("archived done-job = (%q, %v), want complete", st, err)
+	}
+	var liveState string
+	if err := f.live.SQL().QueryRow(`SELECT state FROM rollout_jobs WHERE id='active-obs'`).Scan(&liveState); err != nil || liveState != "observing" {
+		t.Fatalf("live rollout_jobs modified: (%q, %v)", liveState, err)
+	}
+}

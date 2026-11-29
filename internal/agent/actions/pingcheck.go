@@ -5,13 +5,9 @@
 package actions
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
@@ -88,41 +84,5 @@ func PingCheckToggle(ctx context.Context, c *awgmgr.Client, exec ExecFunc, tunne
 }
 
 func primaryPingCheckToggle(ctx context.Context, c *awgmgr.Client, tunnelID string, enable bool) error {
-	// Эндпоинт /api/pingcheck/toggle из awg-manager убран: на 2.17.2 он
-	// отвечает 404. Вместо него пара per-tunnel адресов -- включить и снять.
-	// Пока код бил в старый адрес, включение сторожа держалось на одном лишь
-	// ndmc, а у opkg-туннелей нет ndms_name: для половины туннелей флота
-	// действие было сломано целиком и молча.
-	path := "/api/tunnels/pingcheck"
-	if !enable {
-		path = "/api/tunnels/pingcheck/remove"
-	}
-	q := url.Values{"id": {tunnelID}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.BaseURL+path+"?"+q.Encode(), bytes.NewReader(nil))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return fmt.Errorf("HTTP_REFUSED: %w", err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("HTTP_%d: %s", resp.StatusCode, string(body))
-	}
-	var env struct {
-		Success *bool  `json:"success"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &env); err == nil && env.Success != nil && !*env.Success {
-		msg := strings.TrimSpace(env.Message)
-		if msg == "" {
-			msg = string(body)
-		}
-		return fmt.Errorf("HTTP_SUCCESS_FALSE: %s", msg)
-	}
-	return nil
+	return c.TogglePingCheck(ctx, tunnelID, enable)
 }

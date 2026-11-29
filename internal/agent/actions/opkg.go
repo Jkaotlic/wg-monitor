@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
@@ -603,11 +602,15 @@ func (o *OpkgRunner) takeLock() error {
 	}
 	_, _ = fmt.Fprintf(f, "pid=%d\n", os.Getpid())
 	if cerr := f.Close(); cerr != nil {
+		_ = os.Remove(o.LockPath)
+		o.releaseSharedLock()
 		return cerr
 	}
 	// Touch mtime to "now" — covers the case where the file existed but was stale.
 	now := o.now()
 	if err := os.Chtimes(o.LockPath, now, now); err != nil {
+		_ = os.Remove(o.LockPath)
+		o.releaseSharedLock()
 		return err
 	}
 	return nil
@@ -664,12 +667,6 @@ func opkgLockOwner(dir string) (pid int, alive bool) {
 		return 0, false
 	}
 	return pid, processAlive(pid)
-}
-
-// processAlive -- сигнал 0: процесс существует (EPERM -- тоже существует).
-func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func (o *OpkgRunner) releaseSharedLock() {

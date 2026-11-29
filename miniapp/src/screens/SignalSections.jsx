@@ -1,5 +1,5 @@
 import { agentReplyText } from '../errorText.js'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { fetchRouterFacts } from '../api.js'
 import { useCommand } from '../useCommand.js'
 import { exitLine, wanView, hooksRow, nativeDNSView, logsView, pingFailsLine, SIGNAL_TEXTS } from '../signals.js'
@@ -24,13 +24,31 @@ function sharedFacts(routerID, fresh) {
 
 export function useFacts(routerID) {
   const [facts, setFacts] = useState(null)
-  const load = (fresh = true) =>
-    sharedFacts(routerID, fresh)
-      .then(setFacts)
-      .catch(() => setFacts(null))
+  const aliveRef = useRef(true)
+  const seqRef = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      aliveRef.current = false
+      seqRef.current++
+    },
+    [],
+  )
+  const load = (fresh = true) => {
+    const seq = ++seqRef.current
+    return sharedFacts(routerID, fresh)
+      .then((data) => {
+        if (aliveRef.current && seq === seqRef.current) setFacts(data)
+      })
+      .catch(() => {
+        if (aliveRef.current && seq === seqRef.current) setFacts(null)
+      })
+  }
   useEffect(() => {
     setFacts(null)
     load(false)
+    return () => {
+      seqRef.current++
+    }
   }, [routerID])
   return { facts, reload: () => load(true) }
 }
@@ -56,12 +74,15 @@ export function ExitIPSection({ routerID, tunnels = [], deadline }) {
   const { facts, reload } = useFacts(routerID)
   const probe = useCommand(routerID)
   const [probing, setProbing] = useState('')
+  const aliveRef = useRef(true)
+  useLayoutEffect(() => () => { aliveRef.current = false }, [])
   if (!facts?.supported || !facts.exit) return null
   const list = tunnels.filter((t) => t.run_state === 'running' || facts.exit.tunnels?.[t.tunnel_id])
   if (!list.length) return null
   const run = (id) => {
     setProbing(id)
     probe.run('exit_ip_probe', { tunnel_id: id }, deadline).then(() => {
+      if (!aliveRef.current) return
       setProbing('')
       reload()
     })
@@ -139,7 +160,7 @@ export function AwgmLogsSection({ routerID, deadline }) {
     <Section title="Журнал awg-manager">
       <div class="filter-row">
         {LOG_LEVELS.map(([lv, label]) => (
-          <button key={lv} type="button" class={`filter-chip${level === lv ? ' filter-chip-active' : ''}`} disabled={logs.busy} onClick={() => load(lv)}>
+          <button key={lv} type="button" class={`filter-chip${level === lv ? ' filter-chip-active' : ''}`} aria-pressed={level === lv} disabled={logs.busy} onClick={() => load(lv)}>
             {label}
           </button>
         ))}

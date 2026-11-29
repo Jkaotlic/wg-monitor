@@ -310,3 +310,16 @@ func TestDNSCheck_DoTEndpointDownCountsAsFailed(t *testing.T) {
 		t.Fatalf("failure must come from a real probe, not the old stub: %s", raw)
 	}
 }
+
+func TestDotTarget_IPv6NoDoubleBrackets(t *testing.T) {
+	addr, sni := dotTarget(keenetic.DNSEndpoint{Type: "dot", Host: "[2001:db8::1]", Port: 853, SNI: "dns.example.com"})
+	if addr != "[2001:db8::1]:853" {
+		t.Fatalf("dotTarget double-bracketed IPv6: got %q, want [2001:db8::1]:853", addr)
+	}
+	if sni != "dns.example.com" {
+		t.Fatalf("sni = %q", sni)
+	}
+	if got := epTarget(keenetic.DNSEndpoint{Type: "dot", Host: "[2001:db8::1]", Port: 853}); got != "[2001:db8::1]:853" {
+		t.Fatalf("epTarget = %q, want [2001:db8::1]:853", got)
+	}
+}

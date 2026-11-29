@@ -98,3 +98,9 @@ func encryptedBlobWithHeader(t *testing.T, h encryptedHeader) []byte {
 	out = append(out, header...)
 	return out
 }
+
+func TestEncryptRejectsExcessiveParams(t *testing.T) {
+	if _, err := Encrypt([]byte("secret"), []byte("pass"), Params{Time: 99, MemoryKiB: 1024, Threads: 1}); err == nil {
+		t.Fatal("expected Encrypt to reject excessive KDF time parameter")
+	}
+}

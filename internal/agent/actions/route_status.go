@@ -50,7 +50,15 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 		polIfacesErr error
 	)
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() (err error) { hr, err = c.HydraRouteStatus(gctx); return })
+	g.Go(func() error {
+		var hErr error
+		hr, hErr = c.HydraRouteStatus(gctx)
+		if hErr != nil && awgmgr.IsEndpointMissing(hErr) {
+			hr = nil
+			return nil
+		}
+		return hErr
+	})
 	g.Go(func() (err error) { tunnels, err = c.TunnelsAll(gctx); return })
 	g.Go(func() error {
 		routing, routingErr = c.RoutingTunnels(gctx)

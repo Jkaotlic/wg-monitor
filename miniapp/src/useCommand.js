@@ -42,15 +42,22 @@ export function useCommand(routerID) {
   // async continuation below checks before touching state.
   const aliveRef = useRef(true)
   const sentRef = useRef(false)
+  const runSeqRef = useRef(0)
   useLayoutEffect(
-    () => () => {
-      aliveRef.current = false
+    () => {
+      aliveRef.current = true
+      return () => {
+        aliveRef.current = false
+        runSeqRef.current++
+      }
     },
     [],
   )
 
   async function run(action, args = {}, { deadlineMs = 90_000, waitSec = 10, confirm = '' } = {}) {
     if (!aliveRef.current) return null
+    const seq = ++runSeqRef.current
+    const isCurrent = () => aliveRef.current && seq === runSeqRef.current
     setBusy(true)
     setError(null)
     setErrorCode(null)
@@ -58,42 +65,42 @@ export function useCommand(routerID) {
     setSleepNote('')
     setSent(false)
     sentRef.current = false
+    let sentThisRun = false
     try {
       const posted = await sendCommand(routerID, action, args, confirm)
+      if (!isCurrent()) return null
       const id = posted.cmd_id
+      sentThisRun = true
       sentRef.current = true
-      if (aliveRef.current) {
-        setSent(true)
-        setSleepNote(asleepNote(posted))
-      }
+      setSent(true)
+      setSleepNote(asleepNote(posted))
       // Опрос и повторы после временных сбоев релея -- общий цикл commandWait.
       let lostPoll = false
       const res = await waitCommand(routerID, id, {
         deadlineMs,
         waitSec,
-        alive: () => aliveRef.current,
+        alive: isCurrent,
         onPoll: (failed) => { lostPoll = failed },
       })
+      if (!isCurrent()) return null
       if (res) {
         // Для какого роутера спрашивали: экран мог переключиться, пока ответ шёл.
         const tagged = { ...res, for_router: routerID }
         setResult(tagged)
         return tagged
       }
-      // Экран закрыт -- состояние не трогаем.
-      if (!aliveRef.current) return null
       setError(lostPoll ? SENT_NO_RESULT_TEXT : COMMAND_DEADLINE_TEXT)
     } catch (err) {
-      if (aliveRef.current) {
+      if (isCurrent()) {
         // Фраза для человека, а не «/routers/7/commands failed: 400» (v0.50).
         const text = errorText(err)
         // После cmd_id не-временный сбой опроса (например 500) -- тоже «ушла,
         // итога нет»; своими остаются только «сессия истекла» и «команда исчезла».
-        setError(sentRef.current && text !== SESSION_TEXT && text !== COMMAND_GONE_TEXT ? SENT_NO_RESULT_TEXT : text)
-        setErrorCode(sentRef.current ? null : (err?.code ?? null))
+        setError(sentThisRun && text !== SESSION_TEXT && text !== COMMAND_GONE_TEXT ? SENT_NO_RESULT_TEXT : text)
+        setErrorCode(sentThisRun ? null : (err?.code ?? null))
       }
     } finally {
-      if (aliveRef.current) setBusy(false)
+      if (isCurrent()) setBusy(false)
     }
     return null
   }

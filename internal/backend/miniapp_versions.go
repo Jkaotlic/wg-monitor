@@ -283,6 +283,7 @@ func miniappUpdateReminderHandler(d Deps) http.HandlerFunc {
 			Action string     `json:"action"`
 			Until  *time.Time `json:"until,omitempty"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid body")
 			return

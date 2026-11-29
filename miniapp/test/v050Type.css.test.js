@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 // v0.50, общие правила спеки: смысловой текст не мельче 12 px, коды -- 11 px;
 // один ряд действий на всё приложение; схема в герое не прижата к низу.
-const raw = readFileSync(fileURLToPath(new URL('../src/style.css', import.meta.url)), 'utf8')
+const raw = readFileSync(fileURLToPath(new URL('../src/style.css', import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
 const css = raw.replace(/\/\*[\s\S]*?\*\//g, '')
 const rootBlock = css.match(/:root\s*\{([^}]*)\}/)[1]
 const tokens = Object.fromEntries([...rootBlock.matchAll(/(--fs-[\w-]+):\s*([\d.]+)rem/g)].map(([, k, v]) => [k, Number(v) * 16]))

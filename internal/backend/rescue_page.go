@@ -41,6 +41,11 @@ func rescueCSPHash(b []byte) string {
 // без неё браузер сам запрашивает /favicon.ico, и default-src 'none'
 // записывает нарушение CSP на каждом заходе.
 func buildRescuePage(tmpl, css, js []byte) (rescuePage, error) {
+	crlf := []byte("\r\n")
+	lf := []byte("\n")
+	tmpl = bytes.ReplaceAll(tmpl, crlf, lf)
+	css = bytes.ReplaceAll(css, crlf, lf)
+	js = bytes.ReplaceAll(js, crlf, lf)
 	if bytes.Count(tmpl, []byte(rescueCSSMark)) != 1 || bytes.Count(tmpl, []byte(rescueJSMark)) != 1 {
 		return rescuePage{}, errors.New("rescue: в index.html должно быть ровно по одной метке CSS и JS")
 	}

@@ -140,6 +140,7 @@ func IsValidCommandAction(a string) bool { return validCommandActions[a] }
 // CommandResult is the agent's reply to a Command. Status is one of:
 //   - "ok"      — action completed without error
 //   - "err"     — action failed; Output carries the diagnostic
+//   - "partial" — action partially succeeded or finished with warnings
 //   - "locked"  — another instance of the same action holds the lock-file
 //   - "timeout" — action exceeded its per-action timeout
 //
@@ -157,7 +158,7 @@ type CommandResult struct {
 }
 
 var validCommandResultStatuses = map[string]bool{
-	"ok": true, "err": true, "locked": true, "timeout": true,
+	"ok": true, "err": true, "partial": true, "locked": true, "timeout": true,
 }
 
 func IsValidCommandResultStatus(s string) bool { return validCommandResultStatuses[s] }

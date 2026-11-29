@@ -53,10 +53,14 @@ export function useBoot(mode, { onReady } = {}) {
   // Выход не ждёт удачи запроса: человек нажал «Выйти» и должен оказаться на
   // экране входа, даже если сеть моргнула.
   function logout() {
-    gen.current++
+    const my = ++gen.current
     return dashboardLogout()
       .catch(() => null)
-      .then(() => setState({ status: 'login', isAdmin: false, telegramUserID: 0, routers: [], notice: '', routersAt: null, syncLost: false }))
+      .then(() => {
+        if (my === gen.current) {
+          setState({ status: 'login', isAdmin: false, telegramUserID: 0, routers: [], notice: '', routersAt: null, syncLost: false })
+        }
+      })
   }
 
   function setRouters(list) {

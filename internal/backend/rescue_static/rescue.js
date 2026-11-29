@@ -4,10 +4,49 @@
 // textContent -- никакой разметки из ответов.
 const POLL_MS = 3000
 const WAIT_MS = 5 * 60 * 1000
+const HEALTHZ_TIMEOUT_MS = 5000
 
 const el = (id) => document.getElementById(id)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const bare = (v) => String(v || '').trim().replace(/^v/i, '')
 let deploying = false
+let loadSeq = 0
+let waitCtrl = null
+
+function abortableSleep(ms, signal) {
+  if (signal && signal.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const t = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    function onAbort() {
+      clearTimeout(t)
+      resolve(false)
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function fetchHealthz(outerSignal) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), HEALTHZ_TIMEOUT_MS)
+  const onOuter = () => ctrl.abort()
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      clearTimeout(timer)
+      ctrl.abort()
+    } else {
+      outerSignal.addEventListener('abort', onOuter, { once: true })
+    }
+  }
+  try {
+    return await fetch('/healthz', { cache: 'no-store', signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+    if (outerSignal) outerSignal.removeEventListener('abort', onOuter)
+  }
+}
 
 function setText(id, text) {
   el(id).textContent = text
@@ -86,14 +125,17 @@ function render(s) {
 }
 
 async function load(afterLogin) {
+  const seq = ++loadSeq
   setState('Загрузка сводки…')
   let res
   try {
     res = await fetch('/v1/dashboard/summary', { credentials: 'same-origin', cache: 'no-store' })
   } catch (e) {
+    if (seq !== loadSeq) return
     setState('Сервер не ответил. Обновите страницу чуть позже.', true)
     return
   }
+  if (seq !== loadSeq) return
   if (res.status === 401) {
     setState('')
     // Вход только что принят, а сводка -- 401: кука не легла (запрещены куки).
@@ -104,15 +146,21 @@ async function load(afterLogin) {
     // Сводка сломана, но раскатка от неё не зависит -- аварийная страница
     // нужна именно тогда, когда что-то сломано.
     const body = await readJSON(res)
+    if (seq !== loadSeq) return
     setState(`Сводка не получена: код ${res.status}${body && body.code ? ` ${body.code}` : ''}. Раскатка доступна.`, true)
     showApp()
     syncDeploy()
     return
   }
   const summary = await readJSON(res)
+  if (seq !== loadSeq) return
   setState('')
   showApp()
   render(summary || {})
+}
+
+if (el('refresh')) {
+  el('refresh').addEventListener('click', () => load())
 }
 
 el('login-form').addEventListener('submit', async (e) => {
@@ -154,6 +202,12 @@ el('login-form').addEventListener('submit', async (e) => {
 })
 
 el('logout').addEventListener('click', async () => {
+  loadSeq++
+  if (waitCtrl) {
+    waitCtrl.abort()
+    waitCtrl = null
+  }
+  deploying = false
   try {
     await fetch('/v1/dashboard/logout', { method: 'POST', credentials: 'same-origin' })
   } catch (e) {
@@ -164,6 +218,8 @@ el('logout').addEventListener('click', async () => {
   el('d-confirm').value = ''
   el('d-downgrade').checked = false
   setNote('d-status', '')
+  setState('')
+  syncDeploy()
   showLogin('')
 })
 
@@ -199,7 +255,7 @@ el('deploy-form').addEventListener('submit', async (e) => {
   // Та же версия, что работает: старый процесс сразу ответит ею на /healthz,
   // и «Готово» появилось бы до перезапуска. Такую заявку не отправляем.
   const running = await runningVersion()
-  if (running && running === target) {
+  if (running && bare(running) === bare(target)) {
     deploying = false
     syncDeploy()
     setNote('d-status', 'Эта версия уже работает', 'warn')
@@ -234,16 +290,21 @@ el('deploy-form').addEventListener('submit', async (e) => {
 })
 
 async function runningVersion() {
-  const res = await fetch('/healthz', { cache: 'no-store' }).catch(() => null)
+  const res = await fetchHealthz().catch(() => null)
   const health = res && res.ok ? await readJSON(res) : null
   return (health && health.version) || ''
 }
 
 async function waitFor(target) {
+  if (waitCtrl) waitCtrl.abort()
+  const ctrl = new AbortController()
+  waitCtrl = ctrl
+  const signal = ctrl.signal
   const started = Date.now()
   setNote('d-status', `Заявка принята. Бэкенд перезапускается на ${target}…`, 'warn')
   for (;;) {
-    await sleep(POLL_MS)
+    const okSleep = await abortableSleep(POLL_MS, signal)
+    if (!okSleep || signal.aborted) return
     if (Date.now() - started > WAIT_MS) {
       deploying = false
       syncDeploy()
@@ -251,17 +312,20 @@ async function waitFor(target) {
       return
     }
     try {
-      const res = await fetch('/healthz', { cache: 'no-store' })
+      const res = await fetchHealthz(signal)
       const health = res.ok ? await readJSON(res) : null
-      if (health && health.version === target) {
+      if (health && bare(health.version) === bare(target)) {
         setNote('d-status', `Готово, бэкенд ${target}`, 'ok')
-        await sleep(1500)
+        const doneSleep = await abortableSleep(1500, signal)
+        if (!doneSleep || signal.aborted) return
         window.location.reload()
         return
       }
     } catch (err) {
+      if (signal.aborted) return
       // Пока бэкенд перезапускается, запрос падает -- это и есть ожидание.
     }
+    if (signal.aborted) return
     setNote('d-status', `Бэкенд перезапускается… прошло ${Math.round((Date.now() - started) / 1000)} с`, 'warn')
   }
 }

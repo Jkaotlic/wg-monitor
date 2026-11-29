@@ -13,8 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jkaotlic/wg-monitor/internal/releaseorigin"
 	"github.com/Jkaotlic/wg-monitor/internal/releasesig"
 )
+
+var verifyDeployChecksumsSignature = releasesig.VerifyChecksumsSignature
 
 // RepoOwner and RepoName point at the GitHub repository the wizard pulls
 // release artefacts from. CI sets these via -ldflags at build time:
@@ -220,6 +223,11 @@ func (d *Downloader) getReleaseByTag(tag string) (*Release, error) {
 	if rel.TagName == "" {
 		return nil, fmt.Errorf("release %s has empty tag_name", tag)
 	}
+	validated, err := releaseorigin.ValidateReleaseTag(rel.TagName)
+	if err != nil {
+		return nil, fmt.Errorf("release %s invalid tag_name: %w", tag, err)
+	}
+	rel.TagName = validated
 	return &rel, nil
 }
 
@@ -305,6 +313,11 @@ func parseReleaseRankNumber(s string) (int, bool) {
 // GetAsset downloads and caches an asset, verifying its sha256 against checksumsURL.
 // Returns the local cache path. Re-downloads if cached file's sha doesn't match.
 func (d *Downloader) GetAsset(assetURL, assetName, checksumsURL, tag string) (string, error) {
+	validTag, err := releaseorigin.ValidateReleaseTag(tag)
+	if err != nil {
+		return "", fmt.Errorf("invalid release tag %q: %w", tag, err)
+	}
+	tag = validTag
 	tagDir := filepath.Join(d.CacheDir, tag)
 	if err := os.MkdirAll(tagDir, 0o755); err != nil {
 		return "", err
@@ -324,7 +337,12 @@ func (d *Downloader) GetAsset(assetURL, assetName, checksumsURL, tag string) (st
 		os.Remove(target)
 	}
 
-	tmp := target + ".tmp"
+	tmpFile, err := os.CreateTemp(tagDir, assetName+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmp := tmpFile.Name()
+	_ = tmpFile.Close()
 	if err := d.downloadTo(assetURL, tmp); err != nil {
 		os.Remove(tmp)
 		return "", err
@@ -374,8 +392,11 @@ func (d *Downloader) fetchExpectedSha(checksumsURL, assetName, tag string) (stri
 		if err != nil {
 			return "", fmt.Errorf("signature: %w", err)
 		}
-		if err := releasesig.VerifyChecksumsSignature(body, sig); err != nil {
+		if err := verifyDeployChecksumsSignature(body, sig); err != nil {
 			return "", fmt.Errorf("signature: %w", err)
+		}
+		if err := releasesig.VerifyVersionBinding(body, tag); err != nil {
+			return "", fmt.Errorf("signature version binding: %w", err)
 		}
 	}
 	for _, line := range strings.Split(string(body), "\n") {

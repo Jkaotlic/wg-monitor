@@ -216,13 +216,17 @@ func applyTunnelConfirmation(c *wire.Check, _ awgmgr.Tunnel, results []TunnelPro
 		c.Details["failure_kind"] = "data_path"
 		c.Details["error"] = "две независимые HTTPS-цели не ответили через VPN-туннель"
 	case "unknown":
-		if c.Details["failure_kind"] == "probe_target" {
-			c.Details["unverified_problems"] = c.Details["error"]
+		if c.Details["failure_kind"] == "probe_target" || c.Details["unverified"] == true {
+			if c.Details["unverified_problems"] == nil {
+				c.Details["unverified_problems"] = c.Details["error"]
+			}
 			delete(c.Details, "error")
 			c.Status = "ok"
 			c.Details["unverified"] = true
-			c.Details["unverified_reason"] = "не удалось подтвердить отказ контрольной пробы независимым замером"
-			c.Details["failure_kind"] = "confirmation_unavailable"
+			if c.Details["failure_kind"] == "probe_target" {
+				c.Details["unverified_reason"] = "не удалось подтвердить отказ контрольной пробы независимым замером"
+				c.Details["failure_kind"] = "confirmation_unavailable"
+			}
 		}
 	}
 }

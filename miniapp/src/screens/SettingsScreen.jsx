@@ -49,7 +49,7 @@ import { manageAnchors, manageSection, manageSummaries, manageTones, versionsKno
 // Обслуживание · Люди и уведомления · Роутер и агент · Опасное. Админские
 // куски вкладка вставляет слотами (serviceSlot, peopleSlot, agentSlot,
 // dangerSlot) -- так они стоят рядом с родственными, а не хвостом после справки.
-export function SettingsSections({ routerID, routerName, asleep, openSheet, openLayer, isAdmin = false, focusGroup = null, focusNonce = 0, serviceSlot = null, peopleSlot = null, agentSlot = null, dangerSlot = null }) {
+export function SettingsSections({ routerID, routerName = '', asleep, openSheet, openLayer, isAdmin = false, focusGroup = null, focusNonce = 0, serviceSlot = null, peopleSlot = null, agentSlot = null, dangerSlot = null }) {
   const deadline = { deadlineMs: asleep ? 6 * 60_000 : 90_000 }
   const [settings, setSettings] = useState(null)
   const [error, setError] = useState(null)
@@ -166,18 +166,22 @@ export function SettingsSections({ routerID, routerName, asleep, openSheet, open
       setNotifyError(null)
       return setRouterNotify(routerID, nextMuted)
         .then(() => load())
-        .catch(() => setNotifyError('Не удалось сохранить. Попробуйте ещё раз.'))
+        .catch((err) => {
+          setNotifyError('Не удалось сохранить. Попробуйте ещё раз.')
+          throw err
+        })
         .finally(() => setNotifyBusy(false))
     }
     if (!nextMuted || !openSheet) {
-      apply()
+      apply().catch(() => {})
       return
     }
+    const label = routerName ? `«${routerName}»` : 'этот роутер'
     openSheet(
       localSheet({
         title: 'Выключить уведомления об этом роутере?',
         body:
-          `Бот перестанет писать вам про «${routerName}». О поломке вы узнаете, ` +
+          `Бот перестанет писать вам про ${label}. О поломке вы узнаете, ` +
           'только сами открыв приложение. Остальные получатели этого роутера ' +
           'продолжат получать уведомления.',
         buttonLabel: 'Выключить',
@@ -199,7 +203,12 @@ export function SettingsSections({ routerID, routerName, asleep, openSheet, open
       return next
     })
   // Прокрутка -- после перерисовки: раскрытая группа должна успеть вырасти.
-  const scrollToAnchor = (id) => setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0)
+  const scrollTimer = useRef(null)
+  useEffect(() => () => { if (scrollTimer.current) clearTimeout(scrollTimer.current) }, [])
+  const scrollToAnchor = (id) => {
+    if (scrollTimer.current) clearTimeout(scrollTimer.current)
+    scrollTimer.current = setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 0)
+  }
   useEffect(() => {
     if (!focusGroup) return
     setGroup(focusGroup, true)

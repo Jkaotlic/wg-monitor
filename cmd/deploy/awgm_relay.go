@@ -39,7 +39,9 @@ type awgmRelayConfig struct {
 }
 
 func runAWGMBootstrapDirect(awgm *AWGMClient, script, terminalUser, terminalPass string) (TerminalRunResult, error) {
-	st, err := awgm.TerminalStatus(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	st, err := awgm.TerminalStatus(ctx)
 	if err != nil {
 		return TerminalRunResult{}, err
 	}
@@ -47,21 +49,23 @@ func runAWGMBootstrapDirect(awgm *AWGMClient, script, terminalUser, terminalPass
 		return TerminalRunResult{}, fmt.Errorf("AWG Manager terminal already has an active session; close it in the web UI and retry")
 	}
 	if !st.Installed {
-		if err := awgm.TerminalInstall(context.Background()); err != nil {
+		if err := awgm.TerminalInstall(ctx); err != nil {
 			return TerminalRunResult{}, err
 		}
 	}
 	if !st.Running {
-		if err := awgm.TerminalStart(context.Background()); err != nil {
+		if err := awgm.TerminalStart(ctx); err != nil {
 			return TerminalRunResult{}, err
 		}
 	}
 	defer func() {
-		if err := awgm.TerminalStop(context.Background()); err != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stopCancel()
+		if err := awgm.TerminalStop(stopCtx); err != nil {
 			PrintWarn("AWG Manager terminal stop: " + err.Error())
 		}
 	}()
-	return awgm.RunTerminalScriptWithLogin(context.Background(), script, terminalUser, terminalPass)
+	return awgm.RunTerminalScriptWithLogin(ctx, script, terminalUser, terminalPass)
 }
 
 func runAWGMBootstrapViaVPS(state *State, secrets *SecretStore, ag *AgentState, apiKey, login, pass, terminalUser, terminalPass, script string) (TerminalRunResult, error) {
@@ -108,7 +112,7 @@ func runAWGMBootstrapViaVPS(state *State, secrets *SecretStore, ag *AgentState, 
 	if err := bs.UploadStdin(scriptPath, []byte(awgmVPSRelayPython)); err != nil {
 		return TerminalRunResult{}, fmt.Errorf("upload awgm relay script: %w", err)
 	}
-	if err := bs.UploadStdin(configPath, cfgBytes); err != nil {
+	if err := bs.UploadSFTPMode(configPath, cfgBytes, "600"); err != nil {
 		return TerminalRunResult{}, fmt.Errorf("upload awgm relay config: %w", err)
 	}
 	cmd := "chmod 700 " + shellSingleQuote(scriptPath) + " && chmod 600 " + shellSingleQuote(configPath) +
@@ -167,7 +171,7 @@ func fetchAWGMSystemInfoViaVPS(state *State, secrets *SecretStore, ag *AgentStat
 	if err := bs.UploadStdin(scriptPath, []byte(awgmVPSRelayPython)); err != nil {
 		return nil, fmt.Errorf("upload awgm relay script: %w", err)
 	}
-	if err := bs.UploadStdin(configPath, cfgBytes); err != nil {
+	if err := bs.UploadSFTPMode(configPath, cfgBytes, "600"); err != nil {
 		return nil, fmt.Errorf("upload awgm relay config: %w", err)
 	}
 	cmd := "chmod 700 " + shellSingleQuote(scriptPath) + " && chmod 600 " + shellSingleQuote(configPath) +

@@ -361,11 +361,7 @@ func piStageArchive(s remoteExec, tmp string, backup *RestoreBackup, stores []Re
 	if _, err := s.MustRun("rm -rf " + q + " && install -d -m 700 " + q); err != nil {
 		return err
 	}
-	db, err := os.ReadFile(backup.StateDBPath)
-	if err != nil {
-		return fmt.Errorf("read extracted state.db: %w", err)
-	}
-	if err := stepUploadFile(s, tmp+"/state.db", db, "600"); err != nil {
+	if err := stepUploadLocalFile(s, tmp+"/state.db", backup.StateDBPath, "600"); err != nil {
 		return err
 	}
 	for _, e := range stores {

@@ -219,9 +219,14 @@ func writeSecretsFile(path string, data map[string]string) error {
 		return err
 	}
 	firstCreate := !fileExistsAt(path)
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), ".secrets-*.tmp")
 	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	keys := make([]string, 0, len(data))

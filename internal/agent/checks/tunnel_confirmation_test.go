@@ -197,3 +197,20 @@ func TestConfirmationCannotEraseStructuralUnknownProblems(t *testing.T) {
 		t.Fatalf("structural unknown was cleared: %+v", out[0])
 	}
 }
+
+func TestConfirmationHandshakeUnverifiedUnknownStaysOKNotFail(t *testing.T) {
+	c := Unverified("tunnel_a", time.Now(), "shared target failed", map[string]any{
+		"matrix_ok":           false,
+		"unverified_problems": "handshake stale (200s > 180s)",
+	})
+	out := []wire.Check{c}
+	confirmSuspectTunnels(context.Background(), out, []awgmgr.Tunnel{{ID: "a", Enabled: true, Status: "running"}}, func(context.Context, awgmgr.Tunnel) []TunnelProbeResult {
+		return []TunnelProbeResult{{State: "unknown"}, {State: "unknown"}}
+	})
+	if out[0].Status != "ok" || out[0].Details["unverified"] != true {
+		t.Fatalf("unknown confirmation for unverified handshake must stay ok+unverified, got %+v", out[0])
+	}
+	if _, hasErr := out[0].Details["error"]; hasErr {
+		t.Fatalf("contradictory error field left on unverified check: %+v", out[0])
+	}
+}

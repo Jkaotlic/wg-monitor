@@ -27,7 +27,8 @@ func registerMiniappRoutes(mux *http.ServeMux, d Deps, entrance *remoteRateLimit
 	// The app shell (HTML/JS/CSS) carries no sensitive data — only the JSON
 	// API calls it makes are auth-gated, same principle as any SPA's public
 	// login page. Telegram must be able to load it before a session exists.
-	staticHandler := staticCacheHeaders(http.StripPrefix("/miniapp/", http.FileServer(http.FS(staticFS))))
+	const miniappCSP = "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'"
+	staticHandler := withSecurityHeaders("", miniappCSP, staticCacheHeaders(http.StripPrefix("/miniapp/", http.FileServer(http.FS(staticFS)))))
 	mux.Handle("GET /miniapp/", reqID(staticHandler))
 
 	// The bare domain has no handler of its own, so Go's mux answers a plain
@@ -37,10 +38,10 @@ func registerMiniappRoutes(mux *http.ServeMux, d Deps, entrance *remoteRateLimit
 	// into a catch-all and swallow every genuine 404.
 	mux.Handle("GET /{$}", reqID(http.RedirectHandler("/miniapp/", http.StatusFound)))
 
-	mux.Handle("POST /v1/miniapp/session", reqID(entranceLimit(miniappSessionHandler(d))))
+	mux.Handle("POST /v1/miniapp/session", reqID(entranceLimit(noStoreAuthHeaders(miniappSessionHandler(d)))))
 	// Кто я -- для браузерного входа: там нет initData, и сессия уже есть
 	// (кука дашборда). Telegram-клиент этим маршрутом не пользуется.
-	mux.Handle("GET /v1/miniapp/session", reqID(auth(miniappWhoAmIHandler(d))))
+	mux.Handle("GET /v1/miniapp/session", reqID(auth(noStoreAuthHeaders(miniappWhoAmIHandler(d)))))
 	// Ссылка на веб-управление -- только админу; гейт внутри хендлера, отказ
 	// 404, как у остальных поверхностей мини-аппа.
 	mux.Handle("POST /v1/miniapp/web-link", reqID(auth(webLinkIssueHandler(d))))

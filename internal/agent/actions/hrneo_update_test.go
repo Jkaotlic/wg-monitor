@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -220,5 +221,18 @@ func TestHrneoUpdate_SleepCancelledIsInterrupted(t *testing.T) {
 	status, out := o.HrneoUpdate(context.Background())
 	if status != "err" || !strings.Contains(out, "прервана") {
 		t.Errorf("status=%q out=%q", status, out)
+	}
+}
+
+func TestHrneoUpdate_UnknownLockOwnerReturnsLocked(t *testing.T) {
+	f := &fakeHrneoOpkg{installed: "3.18.3-1"}
+	o := hrneoRunner(t, f)
+	o.SharedLockDir = filepath.Join(t.TempDir(), "shared.lock")
+	if err := os.MkdirAll(o.SharedLockDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status, out := o.HrneoUpdate(context.Background())
+	if status != "locked" {
+		t.Fatalf("expected locked on unknown shared lock owner, got %q (%s)", status, out)
 	}
 }

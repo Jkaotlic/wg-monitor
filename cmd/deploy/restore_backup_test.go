@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,52 @@ func TestInspectRestoreBackupRejectsOversizedStateDB(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("want oversized member error, got %v", err)
 	}
+}
+
+func TestRestoreLimitsSupportMultigigabyteStateDB(t *testing.T) {
+	if got := restoreMemberLimits["state.db"]; got < 32<<30 {
+		t.Fatalf("restoreMemberLimits[state.db] = %d, want >= 32 GiB", got)
+	}
+	if maxRestoreTotalBytes < 34<<30 {
+		t.Fatalf("maxRestoreTotalBytes = %d, want >= 34 GiB", maxRestoreTotalBytes)
+	}
+}
+
+func TestStepUploadLocalFileStreamsWithoutLoadingFullBuffer(t *testing.T) {
+	f := &fakeStreamingRemote{}
+	local := filepath.Join(t.TempDir(), "state.db")
+	want := "streamed-sqlite-bytes"
+	if err := os.WriteFile(local, []byte(want), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := stepUploadLocalFile(f, "/tmp/staging/state.db", local, "600"); err != nil {
+		t.Fatalf("stepUploadLocalFile: %v", err)
+	}
+	if f.streamedPath != "/tmp/staging/state.db" || f.streamedBody != want || f.streamedSize != int64(len(want)) {
+		t.Fatalf("streamed = (%q, %q, %d), want want-match", f.streamedPath, f.streamedBody, f.streamedSize)
+	}
+}
+
+type fakeStreamingRemote struct {
+	streamedPath string
+	streamedBody string
+	streamedSize int64
+}
+
+func (f *fakeStreamingRemote) Run(string) (string, string, int, error)   { return "", "", 1, nil }
+func (f *fakeStreamingRemote) MustRun(string) (string, error)            { return "", nil }
+func (f *fakeStreamingRemote) UploadSFTPMode(string, []byte, string) error {
+	return errors.New("byte slice UploadSFTPMode must not be called when reader uploader is implemented")
+}
+func (f *fakeStreamingRemote) UploadSFTPReader(remotePath string, r io.Reader, totalBytes int64, mode string) error {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	f.streamedPath = remotePath
+	f.streamedBody = string(b)
+	f.streamedSize = totalBytes
+	return nil
 }
 
 func TestInspectRestoreBackupRejectsOversizedBackendYAML(t *testing.T) {

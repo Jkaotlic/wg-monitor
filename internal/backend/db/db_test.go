@@ -280,3 +280,38 @@ INSERT INTO router_update_reminders (user_id, component, version, first_seen_at)
 		t.Fatalf("после миграции к рассылке %+v", got)
 	}
 }
+
+func TestOpenSetsIncrementalAutoVacuumAndDropsRedundantIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fresh.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("open fresh db: %v", err)
+	}
+	var autoVacuum int
+	if err := d.SQL().QueryRow(`PRAGMA auto_vacuum`).Scan(&autoVacuum); err != nil {
+		d.Close()
+		t.Fatalf("pragma auto_vacuum: %v", err)
+	}
+	if autoVacuum != 2 {
+		d.Close()
+		t.Fatalf("auto_vacuum = %d, want 2 (INCREMENTAL)", autoVacuum)
+	}
+	if _, err := d.SQL().Exec(`CREATE INDEX idx_events_user_check_ts ON events(user_id, check_name, ts DESC)`); err != nil {
+		d.Close()
+		t.Fatalf("seed legacy index: %v", err)
+	}
+	d.Close()
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen db: %v", err)
+	}
+	defer reopened.Close()
+	var idxCount int
+	if err := reopened.SQL().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_events_user_check_ts'`).Scan(&idxCount); err != nil {
+		t.Fatalf("query index: %v", err)
+	}
+	if idxCount != 0 {
+		t.Fatalf("idx_events_user_check_ts still present (%d)", idxCount)
+	}
+}

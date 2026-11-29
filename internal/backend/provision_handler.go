@@ -435,6 +435,7 @@ func startProvisionInstall(ctx context.Context, d Deps, p provisionInstallCorePa
 		RelayPath:     resolvedRelayPath(d),
 		JobJSON:       jobJSON,
 		RawToken:      rawToken,
+		ExtraSecrets:  []string{p.RootPassword, p.AWGMPassword, strings.TrimSpace(p.AWGMAPIKey)},
 		Version:       version,
 		InstallBudget: provisionInstallBudget,
 		VerifyBudget:  provisionVerifyBudget,
@@ -598,6 +599,7 @@ func startRepairRepoint(d Deps, nickname string, user *db.User, in repointInput)
 		Nickname:      nickname,
 		RelayPath:     resolvedRelayPath(d),
 		JobJSON:       jobJSON,
+		ExtraSecrets:  []string{in.RootPassword, in.AWGMPassword, strings.TrimSpace(in.AWGMAPIKey)},
 		InstallBudget: provisionInstallBudget,
 		VerifyBudget:  provisionVerifyBudget,
 	})
@@ -773,6 +775,7 @@ func startRepairReinstall(ctx context.Context, d Deps, nickname string, user *db
 		RelayPath:     resolvedRelayPath(d),
 		JobJSON:       jobJSON,
 		RawToken:      rawToken,
+		ExtraSecrets:  []string{in.RootPassword, in.AWGMPassword, strings.TrimSpace(in.AWGMAPIKey)},
 		Version:       version,
 		InstallBudget: provisionInstallBudget,
 		VerifyBudget:  provisionVerifyBudget,

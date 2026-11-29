@@ -140,6 +140,30 @@ func TestHRNeoInventoryJSON_FetchesStatusAndDNSRoutes(t *testing.T) {
 	}
 }
 
+func TestHRNeoInventoryJSON_HydraRouteStatus404NonFatal(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	out, err := HRNeoInventoryJSON(context.Background(), awgmgr.New(srv.URL))
+	if err != nil {
+		t.Fatalf("expected non-fatal 404 on hydraroute-status, got %v", err)
+	}
+	var inv wire.HRNeoInventory
+	if err := json.Unmarshal([]byte(out), &inv); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if inv.Status.Installed || inv.Status.Running {
+		t.Fatalf("expected false status when endpoint missing, got %+v", inv.Status)
+	}
+}
+
 func stringSlicesEqual(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

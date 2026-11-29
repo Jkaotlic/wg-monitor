@@ -110,6 +110,8 @@ export function ProvisionWizard({ backLabel = 'Назад', onClose, onStarted, 
     }
     if (!ready) return
     const body = provisionRequestBody(values, typed)
+    const reqKind = body.kind
+    const reqNick = body.nickname
     const path = values.path
     setBusy(true)
     onBusy?.(true)
@@ -117,9 +119,13 @@ export function ProvisionWizard({ backLabel = 'Назад', onClose, onStarted, 
     const fresh = clearSecrets(values)
     valuesRef.current = fresh
     setValues(fresh)
-    startProvision(body)
+    const req = startProvision(body)
+    delete body.root_password
+    delete body.awgm_password
+    delete body.awgm_api_key
+    req
       .then((resp) => {
-        if (body.kind === 'register') {
+        if (reqKind === 'register') {
           if (alive.current) setToken(tokenResultView(resp))
           onBusy?.(false)
           onRegistered?.()
@@ -135,7 +141,7 @@ export function ProvisionWizard({ backLabel = 'Назад', onClose, onStarted, 
         }
         // Номер задания уходит и с размонтированного экрана: задание уже
         // запущено, и «Ход работы» -- единственное место, где виден итог.
-        onStarted({ jobId: resp.job_id, nickname: resp?.nickname || body.nickname })
+        onStarted({ jobId: resp.job_id, nickname: resp?.nickname || reqNick })
       })
       .catch((err) => {
         onBusy?.(false)

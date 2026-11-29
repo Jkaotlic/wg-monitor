@@ -101,6 +101,7 @@ func checkScreenFixture(t *testing.T, name string, s Screen) {
 	if err != nil {
 		t.Fatalf("снимка нет (E2E_WRITE=1 go test ./internal/e2e -run TestScreenFixtures): %v", err)
 	}
+	want = bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, want) {
 		t.Fatalf("%s разошёлся с контуром (E2E_WRITE=1 перепишет, сперва понять почему):\n%s", path, got)
 	}

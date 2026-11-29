@@ -29,11 +29,18 @@ export function paintChrome(palette) {
 // открывается снаружи приложения, когда приложение недоступно.
 export function openExternal(url) {
   if (!url) return
-  if (inTelegram && tg?.openLink) {
-    tg.openLink(url)
+  let parsed
+  try {
+    parsed = new URL(url, window.location?.origin)
+  } catch {
     return
   }
-  window.open(url, '_blank', 'noopener')
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return
+  if (inTelegram && tg?.openLink) {
+    tg.openLink(parsed.href)
+    return
+  }
+  window.open(parsed.href, '_blank', 'noopener,noreferrer')
 }
 
 export function onBackButtonClick(handler) {

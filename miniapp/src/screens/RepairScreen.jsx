@@ -52,33 +52,60 @@ export function RepairScreen({ routerID, checkName, lineName, onClose }) {
   // иначе кнопка «Починить» вернулась бы поверх идущей починки (MINI-08).
   const epoch = useRef(0)
 
+  const aliveRef = useRef(true)
+
   // Последовательный цикл (await → пауза), а не setInterval: медленный ответ
   // не наслаивается на следующий запрос.
   useEffect(() => {
+    aliveRef.current = true
     let alive = true
     let timer = null
+    let wake = null
+    const pollOnce = async () => {
+      const asked = epoch.current
+      try {
+        const j = await fetchRepairStatus(routerID)
+        if (alive && asked === epoch.current) {
+          setJob(j)
+          setPollError('')
+        }
+      } catch (e) {
+        if (alive && asked === epoch.current) setPollError(errorText(e))
+      }
+    }
     const loop = async () => {
       while (alive) {
-        const asked = epoch.current
-        try {
-          const j = await fetchRepairStatus(routerID)
-          if (alive && asked === epoch.current) {
-            setJob(j)
-            setPollError('')
-          }
-        } catch (e) {
-          if (alive && asked === epoch.current) setPollError(errorText(e))
-        }
+        if (document.visibilityState === 'visible') await pollOnce()
         if (!alive) return
         await new Promise((resolve) => {
-          timer = setTimeout(resolve, POLL_MS)
+          wake = resolve
+          timer = setTimeout(() => {
+            wake = null
+            resolve()
+          }, POLL_MS)
         })
       }
     }
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && wake) {
+        clearTimeout(timer)
+        const fn = wake
+        wake = null
+        fn()
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
     loop()
     return () => {
       alive = false
+      aliveRef.current = false
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVis)
+      if (wake) {
+        const fn = wake
+        wake = null
+        fn()
+      }
     }
   }, [routerID])
 
@@ -91,13 +118,18 @@ export function RepairScreen({ routerID, checkName, lineName, onClose }) {
     epoch.current++
     startRepair(routerID, checkName)
       .then((j) => {
+        if (!aliveRef.current) return
         // Опрос, ушедший во время запуска, мог не увидеть новое задание.
         epoch.current++
         setJob(j)
         setOwnJobID(j?.job_id ?? '')
       })
-      .catch((e) => setError(errorText(e) || 'Починку начать не удалось.'))
-      .finally(() => setStarting(false))
+      .catch((e) => {
+        if (aliveRef.current) setError(errorText(e) || 'Починку начать не удалось.')
+      })
+      .finally(() => {
+        if (aliveRef.current) setStarting(false)
+      })
   }
 
   return (

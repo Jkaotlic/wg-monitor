@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 func TestPingCheckStatus_PassesThroughJSON(t *testing.T) {
@@ -219,5 +220,41 @@ func TestPingCheckStatus_TunnelsAllFailNonFatal(t *testing.T) {
 	}
 	if !strings.Contains(out, `"tunnelId":"awg10"`) {
 		t.Errorf("expected status passthrough even with empty NDMSName, got: %s", out)
+	}
+}
+
+func TestRunner_PingCheckToggle_AllowsEmptyNDMSForOpkgWithAuth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			http.SetCookie(w, &http.Cookie{Name: "awg_session", Value: "s1"})
+			_, _ = w.Write([]byte(`{"success":true}`))
+			return
+		}
+		if ck, err := r.Cookie("awg_session"); err != nil || ck.Value != "s1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != "/api/tunnels/pingcheck" || r.URL.RawQuery != "id=opkg1" {
+			t.Fatalf("unexpected request %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	defer srv.Close()
+
+	c := awgmgr.New(srv.URL)
+	c.SetCredentials("admin", "pw")
+	r := &Runner{
+		AwgClient: c,
+		Exec: func(context.Context, string, ...string) ([]byte, error) {
+			return nil, errors.New("ndmc should not be called for opkg tunnel")
+		},
+	}
+	res := r.Execute(context.Background(), wire.Command{
+		ID:     "pc1",
+		Action: "pingcheck_toggle",
+		Args:   map[string]any{"tunnel_id": "opkg1", "ndms_name": "", "enable": true},
+	})
+	if res.Status != "ok" {
+		t.Fatalf("expected ok for opkg pingcheck_toggle with auth, got %+v", res)
 	}
 }

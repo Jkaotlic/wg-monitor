@@ -27,7 +27,7 @@ export function PhoneLayout({ nav, dispatch, routers, isAdmin, onLogout, refresh
         <TabBody nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} />
       </div>
       {tabs.length > 1 && !home && <TabBar tabs={tabs} tab={nav.tab} onTab={(tab) => dispatch({ type: 'tab', tab })} />}
-      <OverlayHost nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} refreshRouters={refreshRouters} />
+      {nav.overlay && <OverlayHost nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} refreshRouters={refreshRouters} />}
       <SheetHost nav={nav} dispatch={dispatch} />
     </>
   )

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useState } from 'preact/hooks'
 import { initTelegram, onBackButtonClick, paintChrome, setBackButtonVisible } from './telegram.js'
 import { applyPalette } from './theme.js'
 import { setUnauthorizedHandler } from './api.js'
@@ -149,8 +149,10 @@ export function App() {
       </p>
     ) : null
 
+  const ctxValue = useMemo(() => ({ mode, wide }), [mode, wide])
+
   return (
-    <AppContext.Provider value={{ mode, wide }}>
+    <AppContext.Provider value={ctxValue}>
       {syncBanner}
       {body}
     </AppContext.Provider>

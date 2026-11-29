@@ -73,3 +73,18 @@ func TestUnsupportedWAN(t *testing.T) {
 		t.Fatalf("f = %+v", f)
 	}
 }
+
+func TestCollectorRetriesTransientErrorBeforeDefaultEvery(t *testing.T) {
+	cli, calls := wanServer(t, 502, "bad gateway")
+	now := time.Date(2026, 9, 28, 7, 0, 0, 0, time.UTC)
+	c := &Collector{Client: cli, Now: func() time.Time { return now }}
+	f1 := c.Fact(context.Background())
+	if f1.Err == "" {
+		t.Fatalf("expected error on 502, got %+v", f1)
+	}
+	now = now.Add(2 * time.Minute)
+	_ = c.Fact(context.Background())
+	if calls.Load() != 2 {
+		t.Fatalf("expected transient error to retry after 2m (<10m defaultEvery), calls=%d", calls.Load())
+	}
+}

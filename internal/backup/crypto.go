@@ -52,6 +52,9 @@ func Encrypt(plain, passphrase []byte, params Params) ([]byte, error) {
 		return nil, errors.New("passphrase is required")
 	}
 	params = normalizeParams(params)
+	if err := validateDecryptParams(params); err != nil {
+		return nil, err
+	}
 	salt := make([]byte, 16)
 	nonce := make([]byte, chacha20poly1305.NonceSizeX)
 	if _, err := io.ReadFull(rand.Reader, salt); err != nil {
@@ -62,6 +65,7 @@ func Encrypt(plain, passphrase []byte, params Params) ([]byte, error) {
 	}
 	key := argon2.IDKey(passphrase, salt, params.Time, params.MemoryKiB, params.Threads, chacha20poly1305.KeySize)
 	aead, err := chacha20poly1305.NewX(key)
+	clear(key)
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +147,7 @@ func Decrypt(blob, passphrase []byte) ([]byte, error) {
 	}
 	key := argon2.IDKey(passphrase, salt, params.Time, params.MemoryKiB, params.Threads, chacha20poly1305.KeySize)
 	aead, err := chacha20poly1305.NewX(key)
+	clear(key)
 	if err != nil {
 		return nil, err
 	}

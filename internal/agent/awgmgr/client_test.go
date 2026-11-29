@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -460,5 +462,82 @@ func TestTunnelsAllRequiresExplicitInventory(t *testing.T) {
 				t.Fatalf("incomplete inventory could erase known tunnels: %+v", got)
 			}
 		})
+	}
+}
+
+func TestClient_ConcurrentLoginAndNoCookieClobber(t *testing.T) {
+	var loginCalls atomic.Int32
+	var seq atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/login":
+			n := loginCalls.Add(1)
+			time.Sleep(20 * time.Millisecond)
+			http.SetCookie(w, &http.Cookie{Name: "awg_session", Value: fmt.Sprintf("sess-%d", n)})
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/tunnels/all":
+			ck, err := r.Cookie("awg_session")
+			if err != nil || ck.Value == "stale" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			seq.Add(1)
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[]}}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	c.SetCredentials("admin", "secret")
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := c.TunnelsAll(context.Background())
+			if err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent TunnelsAll failed: %v", err)
+	}
+	if got := loginCalls.Load(); got != 1 {
+		t.Fatalf("expected serialized single login, got %d login calls", got)
+	}
+}
+
+func TestClient_TogglePingCheck_WithAuth(t *testing.T) {
+	var authed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			http.SetCookie(w, &http.Cookie{Name: "awg_session", Value: "tok123"})
+			_, _ = w.Write([]byte(`{"success":true}`))
+			return
+		}
+		if ck, err := r.Cookie("awg_session"); err != nil || ck.Value != "tok123" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		authed.Store(true)
+		if r.URL.Path != "/api/tunnels/pingcheck" || r.URL.RawQuery != "id=awg10" {
+			t.Fatalf("unexpected request: %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	c.SetCredentials("admin", "pass")
+	if err := c.TogglePingCheck(context.Background(), "awg10", true); err != nil {
+		t.Fatalf("TogglePingCheck failed: %v", err)
+	}
+	if !authed.Load() {
+		t.Fatal("expected authenticated session cookie on TogglePingCheck")
 	}
 }

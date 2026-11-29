@@ -20,23 +20,31 @@ export function SelfhostedScreen({ part = 'all', backLabel = 'Назад', onClo
   const showPanels = Boolean(onOpenAwg3) && part !== 'vps'
   const title = part === 'vps' ? 'Свои VPS' : part === 'awg3' ? AWG3_TEXTS.group : SELFHOSTED_TEXTS.title
   useEffect(() => {
-    alive.current = true
-    fetchSelfhosted()
-      .then((resp) => {
-        if (alive.current) setRows(instanceRows(resp?.instances))
-      })
-      .catch(() => {
-        if (alive.current) setError(SELFHOSTED_TEXTS.loadError)
-      })
+    let cancelled = false
+    if (showVps) {
+      fetchSelfhosted()
+        .then((resp) => {
+          if (!cancelled && alive.current) setRows(instanceRows(resp?.instances))
+        })
+        .catch(() => {
+          if (!cancelled && alive.current) setError(SELFHOSTED_TEXTS.loadError)
+        })
+    }
     if (showPanels) {
       fetchAwg3Panels()
         .then((resp) => {
-          if (alive.current) setPanels(panelRows(resp?.panels))
+          if (!cancelled && alive.current) setPanels(panelRows(resp?.panels))
         })
         .catch((err) => {
-          if (alive.current) setPanelsError(err?.code === 'awg3_not_configured' ? AWG3_TEXTS.notConfigured : AWG3_TEXTS.loadError)
+          if (!cancelled && alive.current) setPanelsError(err?.code === 'awg3_not_configured' ? AWG3_TEXTS.notConfigured : AWG3_TEXTS.loadError)
         })
     }
+    return () => {
+      cancelled = true
+    }
+  }, [showVps, showPanels])
+  useEffect(() => {
+    alive.current = true
     return () => {
       alive.current = false
     }

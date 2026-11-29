@@ -531,6 +531,8 @@ func (r RemoteDockerRunner) Run(ctx context.Context, args []string, stdin []byte
 	if err != nil {
 		return nil, fmt.Errorf("ssh dial %s: %w", addr, err)
 	}
+	stopRaw := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
+	_ = rawConn.SetDeadline(time.Now().Add(20 * time.Second))
 	hk := &hostKeyCheck{policy: r.HostKey}
 	cfg := &ssh.ClientConfig{
 		User:            user,
@@ -539,6 +541,7 @@ func (r RemoteDockerRunner) Run(ctx context.Context, args []string, stdin []byte
 		Timeout:         15 * time.Second,
 	}
 	conn, chans, reqs, err := ssh.NewClientConn(rawConn, addr, cfg)
+	stopRaw()
 	if err != nil {
 		_ = rawConn.Close()
 		switch {
@@ -554,7 +557,10 @@ func (r RemoteDockerRunner) Run(ctx context.Context, args []string, stdin []byte
 		}
 		return nil, fmt.Errorf("ssh auth %s: %w", addr, err)
 	}
+	_ = rawConn.SetDeadline(time.Time{})
 	client := ssh.NewClient(conn, chans, reqs)
+	stopClient := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stopClient()
 	defer client.Close()
 	// Вход удался -- первый ключ запоминается до любой команды. Не записался --
 	// команды нет: иначе следующий вход снова поверил бы любому ключу.
@@ -705,6 +711,7 @@ func parseServerConfig(conf string) (serverParams, error) {
 				return out, fmt.Errorf("parse server Address: %w", err)
 			}
 			out.Prefix = p
+			out.Used[p.Addr()] = true
 		case "AllowedIPs":
 			for _, part := range strings.Split(val, ",") {
 				p, err := netip.ParsePrefix(strings.TrimSpace(part))
@@ -746,6 +753,12 @@ func allocateAddress(prefix netip.Prefix, used map[netip.Addr]bool) (netip.Addr,
 		}
 	}
 	for i := max + 1; i < broadcast; i++ {
+		candidate := uint32ToIPv4(i)
+		if prefix.Contains(candidate) && !used[candidate] {
+			return candidate, nil
+		}
+	}
+	for i := base + 1; i <= max && i < broadcast; i++ {
 		candidate := uint32ToIPv4(i)
 		if prefix.Contains(candidate) && !used[candidate] {
 			return candidate, nil

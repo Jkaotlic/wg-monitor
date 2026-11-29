@@ -153,9 +153,14 @@ func rewriteKnownHosts(path, alias, add string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, err
 	}
-	tmp := path + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	out, err := os.CreateTemp(filepath.Dir(path), ".known_hosts-*.tmp")
 	if err != nil {
+		return 0, err
+	}
+	tmp := out.Name()
+	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = out.Close()
+		_ = os.Remove(tmp)
 		return 0, err
 	}
 	w := bufio.NewWriter(out)

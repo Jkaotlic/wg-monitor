@@ -62,7 +62,17 @@ var backendURLHealthCheck = func(ctx context.Context, rawURL string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	hc := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("too many redirects")
+			}
+			_, err := validateBackendURL(req.URL.String())
+			return err
+		},
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -144,7 +145,8 @@ func miniappSyncAlertMessage(d Deps, r *http.Request, routerID int64, checkName,
 		}
 		return
 	}
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
 	breadcrumb := statusLine + " (через приложение)"
 	for chatID, msgID := range msgs {
 		if muted[chatID] {
@@ -168,9 +170,17 @@ func miniappSyncAlertMessage(d Deps, r *http.Request, routerID int64, checkName,
 
 func miniappSilenceHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		telegramUserID, _ := miniappUserFromContext(r.Context())
+		routerID, ok := parseMiniappRouterID(r)
+		check := r.PathValue("check")
+		if !ok || check == "" || !miniappRouterAllowed(d, telegramUserID, routerID) {
+			writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
+			return
+		}
 		var body struct {
 			TTL string `json:"ttl"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "bad_request", "invalid body")
 			return

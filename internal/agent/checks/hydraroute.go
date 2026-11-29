@@ -25,16 +25,24 @@ func (h HydraRouteCheck) Name() string { return "hydraroute" }
 func (h HydraRouteCheck) Run(ctx context.Context, _ Deps) wire.Check {
 	start := time.Now()
 	st, err := h.Client.HydraRouteStatus(ctx)
+	endpointMissing := false
 	if err != nil {
-		// Статус не прочитался: об установке и запуске проверка ничего не узнала.
-		// Fail здесь превращался в тревогу «HydraRoute не установлен» при молчащем
-		// awg-manager (контур S11); о самом демоне говорит проверка awg_manager.
-		return Unverified("hydraroute", start, "HydraRoute status unreadable: "+err.Error(), nil)
+		if !awgmgr.IsEndpointMissing(err) {
+			// Статус не прочитался: об установке и запуске проверка ничего не узнала.
+			// Fail здесь превращался в тревогу «HydraRoute не установлен» при молчащем
+			// awg-manager (контур S11); о самом демоне говорит проверка awg_manager.
+			return Unverified("hydraroute", start, "HydraRoute status unreadable: "+err.Error(), nil)
+		}
+		endpointMissing = true
+		st = &awgmgr.HydraRouteStatus{}
 	}
 	mechs, mechErr := h.detectRouteMechanisms(ctx)
 	details := map[string]any{
 		"installed": st.Installed,
 		"running":   st.Running,
+	}
+	if endpointMissing {
+		details["hydraroute_endpoint_missing"] = true
 	}
 	mechs.addDetails(details)
 	if mechErr != nil {
@@ -49,6 +57,15 @@ func (h HydraRouteCheck) Run(ctx context.Context, _ Deps) wire.Check {
 		return OK("hydraroute", start, details)
 	}
 	h.addPolicies(ctx, mechs, details)
+	if endpointMissing {
+		if mechErr != nil {
+			return Unverified("hydraroute", start, "routing rules unreadable: cannot tell whether HydraRoute is needed", details)
+		}
+		if mechs.hrneoRequired() {
+			return Unverified("hydraroute", start, "HydraRoute status endpoint missing while HR-Neo routes are active", details)
+		}
+		return OK("hydraroute", start, details)
+	}
 	if !st.Installed {
 		if mechs.hrneoRequired() {
 			return Fail("hydraroute", start, "required by active HR-Neo routes but not installed", details)
@@ -68,7 +85,7 @@ func (h HydraRouteCheck) Run(ctx context.Context, _ Deps) wire.Check {
 			details["ignored_not_running"] = true
 			return OK("hydraroute", start, details)
 		}
-		return Fail("hydraroute", start, "installed but not running", details)
+		return Unverified("hydraroute", start, "routing rules unreadable: cannot tell whether installed HydraRoute is needed", details)
 	}
 	return OK("hydraroute", start, details)
 }
@@ -81,6 +98,7 @@ type routeMechanisms struct {
 	HRNeoRoutes         int
 	NDMSRoutes          int
 	StaticRoutes        int
+	StaticRoutesError   string
 	SingboxInstalled    bool
 	SingboxRouterActive bool
 	SingboxVersion      string
@@ -90,6 +108,11 @@ type routeMechanisms struct {
 
 func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechanisms, error) {
 	var out routeMechanisms
+	// Best-effort: check Settings first so active sing-box routers don't depend
+	// on multi-MB route lists succeeding just to report ignored_singbox_router.
+	if settings, err := h.Client.Settings(ctx); err == nil {
+		out.SingboxRouterActive = settings.SingboxRouterActive()
+	}
 	dns, err := h.Client.ListDNSRoutes(ctx)
 	if err != nil {
 		return out, err
@@ -108,19 +131,16 @@ func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechan
 	}
 	statics, err := h.Client.ListStaticRoutes(ctx)
 	if err != nil {
-		return out, err
-	}
-	for _, route := range statics {
-		if route.Enabled {
-			out.StaticRoutes++
+		// hrneoRequired() depends only on HRNeoRoutes from ListDNSRoutes; keep
+		// ListStaticRoutes best-effort so a static-route timeout doesn't turn
+		// healthy NDMS/kernel routers into chronic "unverified" spam.
+		out.StaticRoutesError = err.Error()
+	} else {
+		for _, route := range statics {
+			if route.Enabled {
+				out.StaticRoutes++
+			}
 		}
-	}
-	// Best-effort: when the sing-box router is active it is the authoritative
-	// routing method, so HR-Neo/HydraRoute is inert. Older awg-manager builds
-	// 404 /api/settings/get (Settings errors) → SingboxRouterActive stays false
-	// and the mechanism-count logic below decides.
-	if settings, err := h.Client.Settings(ctx); err == nil {
-		out.SingboxRouterActive = settings.SingboxRouterActive()
 	}
 	info, err := h.Client.SystemInfo(ctx)
 	if err != nil {
@@ -172,5 +192,8 @@ func (m routeMechanisms) addDetails(details map[string]any) {
 	}
 	if m.SystemInfoError != "" {
 		details["system_info_error"] = m.SystemInfoError
+	}
+	if m.StaticRoutesError != "" {
+		details["static_routes_error"] = m.StaticRoutesError
 	}
 }

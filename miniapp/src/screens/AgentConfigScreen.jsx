@@ -6,6 +6,7 @@ import { confirmSheet } from '../sheet.js'
 import { Overlay } from '../ui/Overlay.jsx'
 import { Section } from '../ui/Section.jsx'
 import { DataRow } from '../ui/DataRow.jsx'
+import { ErrorLine } from '../ui/ErrorLine.jsx'
 import {
   AGENT_CONFIG_TEXTS,
   agentConfigArgs,
@@ -39,12 +40,19 @@ export function AgentConfigScreen({ routerID, routerName, asleep, openSheet, onC
   const read = useCommand(routerID)
 
   useEffect(() => {
+    let alive = true
     fetchRouterSettings(routerID)
       .then((s) => {
+        if (!alive) return
         setSettings(s)
         setLoadError(null)
       })
-      .catch(() => setLoadError('Не удалось прочитать настройки роутера.'))
+      .catch(() => {
+        if (alive) setLoadError('Не удалось прочитать настройки роутера.')
+      })
+    return () => {
+      alive = false
+    }
   }, [routerID])
 
   const available = agentConfigAvailable(settings)
@@ -127,12 +135,12 @@ export function AgentConfigScreen({ routerID, routerName, asleep, openSheet, onC
         {available && (
           <>
             <Section title="Что сейчас на роутере">
-              {read.error && <p class="state state-error">{read.error}</p>}
+              {read.error && <ErrorLine text={read.error} busy={read.busy} onRetry={() => read.run('agent_config_get', {}, deadline)} />}
               {read.result && read.result.status !== 'ok' && (
-                <p class="state state-error">{agentReplyText(read.result, 'Роутер не ответил — попробуйте ещё раз через минуту.')}</p>
+                <ErrorLine text={agentReplyText(read.result, 'Роутер не ответил — попробуйте ещё раз через минуту.')} busy={read.busy} onRetry={() => read.run('agent_config_get', {}, deadline)} />
               )}
               {!view ? (
-                <p class="state">Спрашиваем роутер…</p>
+                !read.error && !(read.result && read.result.status !== 'ok') && <p class="state">Спрашиваем роутер…</p>
               ) : (
                 <div class="card card-rows settings-card">
                   {agentConfigRows(view).map((r) => (

@@ -1,11 +1,12 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { PLACES, placeParts, placeText } from '../src/places.js'
 import { TABS, PARK_TAB, tabLabel } from '../src/nav.js'
 import { MANAGE_SECTIONS } from '../src/manage.js'
 import { DIAG_SECTIONS } from '../src/diag.js'
 
-const SRC = new URL('../src/', import.meta.url).pathname
+const SRC = fileURLToPath(new URL('../src/', import.meta.url))
 const SECTIONS = { manage: MANAGE_SECTIONS, diag: DIAG_SECTIONS }
 
 describe('places.js: все места существуют', () => {

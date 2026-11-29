@@ -365,8 +365,10 @@ func (w *Watcher) scan(ctx context.Context) {
 			w.mu.Unlock()
 			w.clearOfflineStateIfHard(ctx, u)
 			if u.IsMobile() && w.cfg.MobileLifecycle {
-				if err := w.d.KV().ClearMobileSleepNotified(u.ID); err != nil {
-					slog.Warn("heartbeat: clear mobile sleep state failed", "user_id", u.ID, "nickname", u.Nickname, "err", err)
+				if _, notified, gErr := w.d.KV().GetMobileSleepNotifiedAt(u.ID); gErr == nil && notified {
+					if err := w.d.KV().ClearMobileSleepNotified(u.ID); err != nil {
+						slog.Warn("heartbeat: clear mobile sleep state failed", "user_id", u.ID, "nickname", u.Nickname, "err", err)
+					}
 				}
 			}
 			continue

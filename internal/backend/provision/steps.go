@@ -120,6 +120,18 @@ func ParseStepLine(line string) (name, detail string, ok bool) {
 	return name, detail, true
 }
 
+// RedactSecrets masks all non-empty credentials from text before it enters
+// logs, job tail output, or persisted job state.
+func RedactSecrets(s string, secrets ...string) string {
+	for _, sec := range secrets {
+		if sec == "" {
+			continue
+		}
+		s = strings.ReplaceAll(s, sec, redactedMarker)
+	}
+	return s
+}
+
 // RedactToken removes the raw token from any text before it leaves the
 // backend (e.g. a Job's failure Tail, which echoes recent relay stdout/
 // stderr lines that may otherwise contain the auth/enrollment token this
@@ -127,10 +139,7 @@ func ParseStepLine(line string) (name, detail string, ok bool) {
 // with no credential in play (e.g. KindRepairRepoint's non-token repoint
 // flow) must not have this turn every occurrence of "" in s into noise.
 func RedactToken(s, rawToken string) string {
-	if rawToken == "" {
-		return s
-	}
-	return strings.ReplaceAll(s, rawToken, redactedMarker)
+	return RedactSecrets(s, rawToken)
 }
 
 // ErrMarker prefixes the relay's structured failure line on stdout, e.g.

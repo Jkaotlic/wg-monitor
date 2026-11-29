@@ -209,3 +209,46 @@ func TestRouteStatus_PolicyReadErrorDoesNotInventDefaultBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteStatus_HydraRouteStatus404NonFatal(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/tunnels/all", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+			{"id":"awg11","name":"work","interfaceName":"opkgtun11","enabled":true,"defaultRoute":true,"status":"running"}
+		],"external":[],"system":[]}}`))
+	})
+	mux.HandleFunc("/api/routing/tunnels", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[
+			{"id":"awg11","name":"work","iface":"opkgtun11","type":"managed","status":"running","available":true}
+		]}`))
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[
+			{"id":"ndms:ru","name":"RU","enabled":true,"backend":"ndms","routes":[{"interface":"opkgtun11","tunnelId":"awg11"}]}
+		]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/routing/access-policies", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[
+			{"name":"VPN","interfaces":[{"name":"OpkgTun11","label":"work","order":0}]}
+		]}`))
+	})
+	mux.HandleFunc("/api/routing/policy-interfaces", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"OpkgTun11","label":"work","up":true}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	snap := routeStatusSnapshot(t, srv)
+	if len(snap.Tunnels) == 0 || len(snap.Policies) != 1 || snap.Policies[0].ActiveTunnelID != "awg11" {
+		t.Fatalf("expected tunnels and policies despite hydraroute-status 404: %+v", snap)
+	}
+	if snap.HRNeo.Installed || snap.HRNeo.Running {
+		t.Fatalf("expected HRNeo zero when endpoint missing, got %+v", snap.HRNeo)
+	}
+}

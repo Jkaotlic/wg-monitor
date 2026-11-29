@@ -139,6 +139,9 @@ func (p *Prober) ProbeNow(ctx context.Context, tunnelID string) (wire.ExitProbe,
 			p.results = map[string]wire.ExitProbe{}
 		}
 		p.results[t.ID] = res
+		if p.current != nil {
+			p.current[t.ID] = true
+		}
 		p.mu.Unlock()
 		return res, nil
 	}

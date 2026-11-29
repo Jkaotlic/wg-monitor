@@ -107,6 +107,7 @@ func (c *Client) SendReport(ctx context.Context, report wire.Report) (string, er
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		preview, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		// Отказом (метка report-rejected -> откат свежего обновления) считается
 		// только ответ самого бэкенда: он всегда отвечает JSON. HTML-страница
 		// прокси перед лежащим бэкендом -- отвал, а не отказ.
@@ -164,6 +165,7 @@ func (c *Client) PollCommand(ctx context.Context, waitSec int) (*wire.Command, e
 	}
 	if resp.StatusCode/100 != 2 {
 		preview, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		if e := authFailed(resp.StatusCode, preview, req.URL.Path); e != nil {
 			return nil, e
 		}
@@ -201,6 +203,7 @@ func (c *Client) PostResult(ctx context.Context, result wire.CommandResult) erro
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		preview, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		if e := authFailed(resp.StatusCode, preview, req.URL.Path); e != nil {
 			return e
 		}

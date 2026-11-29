@@ -31,9 +31,6 @@ CREATE TABLE IF NOT EXISTS events (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_events_user_ts ON events(user_id, ts DESC);
--- LatestEventsByPrefix and per-user-per-check lookups need check_name in the
--- key — the user_id-only prefix index above can't satisfy them efficiently.
-CREATE INDEX IF NOT EXISTS idx_events_user_check_ts ON events(user_id, check_name, ts DESC);
 -- retention.PruneBefore and event aggregations across all users.
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 

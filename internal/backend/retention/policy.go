@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
@@ -42,16 +43,34 @@ func (p *Policy) now() time.Time {
 func (p *Policy) Run(ctx context.Context) {
 	startupDelay := 5 * time.Second
 	pruneEvery := 24 * time.Hour
+	var wg sync.WaitGroup
+	start := func(name string, every, delay time.Duration, fn func(context.Context) error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.runLoop(ctx, name, every, delay, fn)
+		}()
+	}
 	if p.Cfg.EventsDays > 0 {
-		go p.runLoop(ctx, "prune", pruneEvery, startupDelay, p.prune)
+		start("prune", pruneEvery, startupDelay, p.prune)
 	}
 	if p.Cfg.VacuumInterval > 0 {
-		go p.runLoop(ctx, "vacuum", p.Cfg.VacuumInterval, startupDelay+1*time.Second, p.vacuum)
+		// Stagger vacuum away from daily prune so it does not collide immediately on SQLite locks.
+		start("vacuum", p.Cfg.VacuumInterval, startupDelay+10*time.Second, p.vacuum)
 	}
 	if p.Cfg.WALCheckpointEvery > 0 {
-		go p.runLoop(ctx, "wal_checkpoint", p.Cfg.WALCheckpointEvery, startupDelay+2*time.Second, p.checkpoint)
+		start("wal_checkpoint", p.Cfg.WALCheckpointEvery, startupDelay+2*time.Second, p.checkpoint)
 	}
 	<-ctx.Done()
+	wg.Wait()
+}
+
+func errorRetryDelay(every time.Duration) time.Duration {
+	const maxBackoff = 30 * time.Minute
+	if every <= 0 || every < maxBackoff {
+		return every
+	}
+	return maxBackoff
 }
 
 // runLoop fires fn every `every`, first after `initialDelay`. Scheduling is
@@ -83,12 +102,13 @@ func (p *Policy) runLoop(ctx context.Context, name string, every, initialDelay t
 		}
 		if err := fn(ctx); err != nil {
 			p.Logger.Warn("retention: operation failed", "op", name, "err", err)
+			next = next.Add(errorRetryDelay(every))
 		} else {
 			// Отметка ставится только на удачном проходе: неудачный должен
 			// повториться, а не считаться сделанным на неделю вперёд.
 			p.saveLastRun(name, p.now())
+			next = next.Add(every)
 		}
-		next = next.Add(every)
 		delay := time.Until(next)
 		if delay < 0 {
 			delay = 0
@@ -171,14 +191,51 @@ func (p *Policy) prune(ctx context.Context) error {
 		p.Logger.Warn("retention: update reminders prune failed", "err", remErr)
 		remindersDeleted = 0
 	}
+	journalCutoff := p.now().Add(-90 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	journalDeleted := p.pruneTableInBatches(ctx, "operation_journal", `started_at < ?`, journalCutoff)
+	rolloutCutoff := p.now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	rolloutDeleted := p.pruneTableInBatches(ctx, "rollout_jobs", `state IN ('complete','failed','cancelled') AND updated_at < ?`, rolloutCutoff)
+	// Free a small slice of pages right after prune using the primary pool if incremental mode is active.
+	var avMode int
+	if err := p.DB.SQL().QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&avMode); err == nil && avMode == 2 {
+		_, _ = p.DB.SQL().ExecContext(ctx, "PRAGMA incremental_vacuum(1000)")
+	}
 	p.Logger.Info("retention: pruned",
 		"before", cutoff.UTC(),
 		"events_deleted", deleted,
 		"daily_flaps_deleted", flapsDeleted,
 		"incident_orphans_deleted", orphanDeleted,
 		"web_links_deleted", webLinksDeleted,
-		"update_reminders_deleted", remindersDeleted)
+		"update_reminders_deleted", remindersDeleted,
+		"journal_deleted", journalDeleted,
+		"rollout_deleted", rolloutDeleted)
 	return nil
+}
+
+func (p *Policy) pruneTableInBatches(ctx context.Context, table, whereClause string, arg any) int64 {
+	const batchSize = 256
+	query := fmt.Sprintf(`DELETE FROM %s WHERE rowid IN (SELECT rowid FROM %s WHERE %s LIMIT %d)`, table, table, whereClause, batchSize)
+	var total int64
+	for {
+		if ctx.Err() != nil {
+			return total
+		}
+		res, err := p.DB.SQL().ExecContext(ctx, query, arg)
+		if err != nil {
+			p.Logger.Warn("retention: prune batch failed", "table", table, "err", err)
+			return total
+		}
+		n, _ := res.RowsAffected()
+		total += n
+		if n < batchSize {
+			return total
+		}
+		select {
+		case <-ctx.Done():
+			return total
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // vacuum reclaims free pages. In-place full VACUUM holds an exclusive lock on
@@ -214,9 +271,23 @@ func (p *Policy) vacuum(ctx context.Context) error {
 		p.Logger.Info("retention: converted DB to incremental auto-vacuum", "duration_ms", p.now().Sub(start).Milliseconds())
 		return nil
 	}
-	if _, err := maint.ExecContext(ctx, "PRAGMA incremental_vacuum"); err != nil {
-		p.Logger.Warn("retention: incremental_vacuum failed", "duration_ms", p.now().Sub(start).Milliseconds(), "err", err)
-		return err
+	for chunk := 0; chunk < 64; chunk++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err := maint.ExecContext(ctx, "PRAGMA incremental_vacuum(1000)"); err != nil {
+			p.Logger.Warn("retention: incremental_vacuum failed", "duration_ms", p.now().Sub(start).Milliseconds(), "err", err)
+			return err
+		}
+		var afterFree int64
+		if err := maint.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&afterFree); err != nil || afterFree == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 	p.Logger.Info("retention: incremental_vacuum done", "duration_ms", p.now().Sub(start).Milliseconds())
 	return nil

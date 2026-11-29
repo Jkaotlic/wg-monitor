@@ -72,8 +72,9 @@ write_state() {
 }
 
 notify() {
-  curl -fsS --max-time 5 --retry 0 "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
-    --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" >/dev/null
+  printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_TOKEN" | \
+    curl -fsS --max-time 5 --retry 0 -K - \
+      --data-urlencode "chat_id=${TG_CHAT}" --data-urlencode "text=$1" >/dev/null
 }
 
 mkdir -p "$(dirname "$STATE")"
@@ -160,6 +161,7 @@ func installExternalProbe(r remoteExec, files externalProbeFiles) error {
 	if !regexp.MustCompile(`^/tmp/wg-monitor-probe\.[A-Za-z0-9]+$`).MatchString(tmpDir) {
 		return fmt.Errorf("remote mktemp returned an unsafe path")
 	}
+	defer func() { _, _, _, _ = r.Run("rm -rf " + tmpDir) }()
 	uploads := []struct {
 		path, mode string
 		data       []byte

@@ -386,6 +386,7 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
+      loadSeq.current++
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }

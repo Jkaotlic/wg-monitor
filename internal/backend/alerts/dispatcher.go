@@ -299,20 +299,24 @@ func (di *Dispatcher) deliverRecovery(ctx context.Context, userID int64, nicknam
 	} else if prev.CurrentStatus == "hard" && di.hardNeverDelivered(userID, checkName, prev, prevErr) {
 		slog.Info("первая тревога не доставлена: восстановление без сообщения", "user_id", userID, "check", checkName)
 	} else if err := di.notify.ReplyToEach(ctx, userID, checkName, text, "", Silenced(next, di.now())); err != nil {
-		// Не дошло никому: автомат уже в ok, напоминаний не будет.
-		// Долг повторит обход напоминаний (realert) ответом на ту же
-		// тревогу -- поэтому переписку не забываем. Саму тревогу
-		// человек не получал -- долга нет (M-7).
-		if !di.hardNeverDelivered(userID, checkName, prev, prevErr) {
-			if putErr := di.d.OwedReplies().Put(userID, checkName, text, di.now()); putErr != nil {
-				slog.Error("не удалось запомнить недоставленное «восстановилось»",
-					"user_id", userID, "check", checkName, "err", putErr)
-			}
+		if notify.MaybeDelivered(err) {
+			slog.Warn("«восстановилось» могло дойти: долг не ставим", "user_id", userID, "check", checkName, "err", err)
 		} else {
-			slog.Info("«восстановилось» не дошло, тревога тоже не доходила: долга нет",
-				"user_id", userID, "check", checkName)
+			// Не дошло никому: автомат уже в ok, напоминаний не будет.
+			// Долг повторит обход напоминаний (realert) ответом на ту же
+			// тревогу -- поэтому переписку не забываем. Саму тревогу
+			// человек не получал -- долга нет (M-7).
+			if !di.hardNeverDelivered(userID, checkName, prev, prevErr) {
+				if putErr := di.d.OwedReplies().Put(userID, checkName, text, di.now()); putErr != nil {
+					slog.Error("не удалось запомнить недоставленное «восстановилось»",
+						"user_id", userID, "check", checkName, "err", putErr)
+				}
+			} else {
+				slog.Info("«восстановилось» не дошло, тревога тоже не доходила: долга нет",
+					"user_id", userID, "check", checkName)
+			}
+			return fmt.Errorf("recovery tg send %s/%s: %w", nickname, checkName, err)
 		}
-		return fmt.Errorf("recovery tg send %s/%s: %w", nickname, checkName, err)
 	}
 	// Переписка по этой проверке закончилась: следующая поломка начнёт
 	// свою ветку с чистого листа.

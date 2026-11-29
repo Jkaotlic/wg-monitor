@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -98,36 +99,41 @@ func stepUploadAndSwap(s *SSH, localPath, remotePath, service string) error {
 		}
 	}
 
+	qRemote := shellSingleQuote(remotePath)
+	qBak := shellSingleQuote(bak)
+	qTmp := shellSingleQuote(tmp)
+
 	// Backup current binary (best-effort: missing remotePath on first install
 	// → cp returns rc=1, that's fine, we just won't have rollback capability).
-	s.Run(fmt.Sprintf("cp -p %s %s 2>/dev/null", remotePath, bak))
+	s.Run(fmt.Sprintf("cp -p %s %s 2>/dev/null", qRemote, qBak))
 
-	cmd := fmt.Sprintf("mv %s %s && chmod 755 %s", tmp, remotePath, remotePath)
+	cmd := fmt.Sprintf("mv %s %s && chmod 755 %s", qTmp, qRemote, qRemote)
 	if _, err := s.MustRun(cmd); err != nil {
 		PrintFail("atomic swap: " + err.Error())
 		// tmp may or may not exist after a partial mv; clean up best-effort.
-		s.Run("rm -f " + tmp)
+		s.Run("rm -f " + qTmp)
 		// Swap failed — old binary still in place; just restart.
 		if service != "" {
-			s.Run("systemctl start " + service)
+			s.Run("systemctl start " + shellSingleQuote(service))
 		}
 		return err
 	}
 	PrintOK("бинарь обновлён")
 
 	if service != "" {
+		qSvc := shellSingleQuote(service)
 		PrintInfo("systemctl start " + service)
-		if _, startErr := s.MustRun("systemctl start " + service); startErr != nil {
+		if _, startErr := s.MustRun("systemctl start " + qSvc); startErr != nil {
 			PrintFail("новый бинарь не запустился: " + startErr.Error())
 			// Auto-rollback to .bak if it exists.
-			if _, _, rc, _ := s.Run("test -f " + bak); rc == 0 {
+			if _, _, rc, _ := s.Run("test -f " + qBak); rc == 0 {
 				PrintWarn("автоматический откат на " + bak)
-				s.Run("systemctl stop " + service)
-				if _, rbErr := s.MustRun(fmt.Sprintf("mv %s %s && chmod 755 %s", bak, remotePath, remotePath)); rbErr != nil {
+				s.Run("systemctl stop " + qSvc)
+				if _, rbErr := s.MustRun(fmt.Sprintf("mv %s %s && chmod 755 %s", qBak, qRemote, qRemote)); rbErr != nil {
 					PrintFail("откат не удался: " + rbErr.Error())
 					return startErr
 				}
-				if _, rbErr := s.MustRun("systemctl start " + service); rbErr != nil {
+				if _, rbErr := s.MustRun("systemctl start " + qSvc); rbErr != nil {
 					PrintFail("старый бинарь тоже не стартует: " + rbErr.Error())
 					return startErr
 				}
@@ -263,6 +269,55 @@ func stepEnsureDir(s *SSH, path, owner string) error {
 		s.MustRun("chown " + owner + " " + path)
 	}
 	PrintOK(path)
+	return nil
+}
+
+type remoteReaderUploader interface {
+	UploadSFTPReader(remotePath string, r io.Reader, totalBytes int64, mode string) error
+}
+
+// stepUploadLocalFile streams a large local file (such as a multi-GB state.db)
+// via UploadSFTPReader when supported, falling back to UploadSFTPMode for small mocks.
+func stepUploadLocalFile(s remoteExec, remotePath, localPath, mode string) error {
+	existed := true
+	if isSecretMode(mode) {
+		if _, _, rc, err := s.Run(existsBeforeUploadCommand(remotePath)); err == nil && rc != 0 {
+			existed = false
+		}
+	}
+	if ru, ok := s.(remoteReaderUploader); ok {
+		st, err := os.Stat(localPath)
+		if err != nil {
+			PrintFail("stat local file: " + err.Error())
+			return err
+		}
+		f, err := os.Open(localPath)
+		if err != nil {
+			PrintFail("open local file: " + err.Error())
+			return err
+		}
+		uerr := ru.UploadSFTPReader(remotePath, f, st.Size(), mode)
+		_ = f.Close()
+		if uerr != nil {
+			PrintFail("upload: " + uerr.Error())
+			return uerr
+		}
+	} else {
+		data, err := os.ReadFile(localPath)
+		if err != nil {
+			PrintFail("read local file: " + err.Error())
+			return err
+		}
+		if err := s.UploadSFTPMode(remotePath, data, mode); err != nil {
+			PrintFail("upload: " + err.Error())
+			return err
+		}
+	}
+	if _, err := s.MustRun(chmodUploadedCommand(remotePath, mode, existed)); err != nil {
+		PrintFail(err.Error())
+		return err
+	}
+	PrintOK(remotePath)
 	return nil
 }
 
@@ -420,17 +475,25 @@ func stepUploadAgentBinary(s *SSH, localPath, remotePath string) error {
 	}
 	PrintOK("sha256 совпадает")
 
+	qRemote := shellSingleQuote(remotePath)
+	qBak := shellSingleQuote(bak)
+	qTmp := shellSingleQuote(tmp)
+
 	// Backup ДО kill — иначе если cp упадёт, у нас нет .bak для отката.
-	s.Run(fmt.Sprintf("cp -p %s %s 2>/dev/null", remotePath, bak))
+	s.Run(fmt.Sprintf("cp -p %s %s 2>/dev/null", qRemote, qBak))
 
 	PrintInfo("остановка агента")
 	s.Run("/opt/etc/init.d/S99wg-monitor stop 2>/dev/null; killall -9 wg-monitor 2>/dev/null; sleep 1; true")
 
-	if _, err := s.MustRun("mv " + tmp + " " + remotePath); err != nil {
+	if _, err := s.MustRun("mv " + qTmp + " " + qRemote); err != nil {
 		PrintFail("atomic swap: " + err.Error())
 		// mv упал, агент остановлен — пытаемся восстановить старый.
-		s.Run("rm -f " + tmp)
-		s.Run(fmt.Sprintf("cp -p %s %s && /opt/etc/init.d/S99wg-monitor start", bak, remotePath))
+		s.Run("rm -f " + qTmp)
+		if _, rbErr := s.MustRun(fmt.Sprintf("cp -p %s %s", qBak, qRemote)); rbErr != nil {
+			PrintFail("откат после ошибки mv не удался: " + rbErr.Error())
+		} else {
+			s.Run("/opt/etc/init.d/S99wg-monitor start")
+		}
 		return err
 	}
 	PrintOK("бинарь обновлён")
@@ -456,13 +519,15 @@ func stepUploadAgentBinary(s *SSH, localPath, remotePath string) error {
 // or the rollback itself fails, surface the original startErr unchanged so
 // the caller doesn't see misleading "rollback failed" noise.
 func tryRestoreAgentBak(s *SSH, remotePath, bak string, startErr error) error {
-	if _, _, rc, _ := s.Run("test -f " + bak); rc != 0 {
+	qRemote := shellSingleQuote(remotePath)
+	qBak := shellSingleQuote(bak)
+	if _, _, rc, _ := s.Run("test -f " + qBak); rc != 0 {
 		PrintWarn(".bak отсутствует, откатывать нечего (первый install?)")
 		return startErr
 	}
 	PrintWarn("автоматический откат на " + bak)
 	s.Run("killall -9 wg-monitor 2>/dev/null; sleep 1; true")
-	if _, err := s.MustRun(fmt.Sprintf("cp -p %s %s && chmod 755 %s", bak, remotePath, remotePath)); err != nil {
+	if _, err := s.MustRun(fmt.Sprintf("cp -p %s %s && chmod 755 %s", qBak, qRemote, qRemote)); err != nil {
 		PrintFail("откат не удался: " + err.Error())
 		return startErr
 	}

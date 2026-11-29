@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -292,7 +294,7 @@ func dedupEndpoints(eps []keenetic.DNSEndpoint) []keenetic.DNSEndpoint {
 func epTarget(ep keenetic.DNSEndpoint) string {
 	switch ep.Type {
 	case "plain", "dot":
-		return fmt.Sprintf("%s:%d", ep.Host, ep.Port)
+		return net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port))
 	case "doh":
 		return ep.URL
 	}
@@ -345,7 +347,7 @@ func (c DNS) probeOne(ctx context.Context, ep keenetic.DNSEndpoint, domain strin
 		if linuxIface := c.resolveIface(ep.NDMSName); linuxIface != "" && c.IfaceDialFn != nil {
 			dialer = c.IfaceDialFn(linuxIface)
 		}
-		_, err := ProbePlainDNS(ctx, fmt.Sprintf("%s:%d", ep.Host, ep.Port), domain+".", dialer, c.PerProbeTimeout)
+		_, err := ProbePlainDNS(ctx, net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port)), dnsFQDN(domain), dialer, c.PerProbeTimeout)
 		return err
 	case "doh":
 		_, err := ProbeDoH(ctx, ep.URL, domain, httpc, c.PerProbeTimeout)
@@ -368,7 +370,7 @@ func (c DNS) resolveIPs(ctx context.Context, ep keenetic.DNSEndpoint, domain str
 		if linuxIface := c.resolveIface(ep.NDMSName); linuxIface != "" && c.IfaceDialFn != nil {
 			dialer = c.IfaceDialFn(linuxIface)
 		}
-		ips, err := ProbePlainDNS(ctx, fmt.Sprintf("%s:%d", ep.Host, ep.Port), domain+".", dialer, c.PerProbeTimeout)
+		ips, err := ProbePlainDNS(ctx, net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port)), dnsFQDN(domain), dialer, c.PerProbeTimeout)
 		if err != nil {
 			return nil, err
 		}

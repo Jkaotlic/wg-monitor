@@ -113,11 +113,15 @@ func GetAgentConfig(configPath string) (string, error) {
 	if err := yaml.Unmarshal(raw, &f); err != nil {
 		return "", fmt.Errorf("agent_config_get: parse config: %w", err)
 	}
+	baseURL := f.AwgManager.BaseURL
+	if baseURL == "" {
+		baseURL = f.AwgManager.URLAlias
+	}
 	view := AgentConfigView{
 		ConfigKind:                 "agent",
 		IntervalSec:                f.Agent.IntervalSec,
 		WakeHooksOff:               f.Agent.WakeHooksOff,
-		AWGMBaseURL:                f.AwgManager.BaseURL,
+		AWGMBaseURL:                baseURL,
 		AWGMLogin:                  f.AwgManager.Login,
 		ExternalReachEnabled:       f.ExternalReach.Enabled,
 		ExternalReachFailThreshold: f.ExternalReach.FailThreshold,

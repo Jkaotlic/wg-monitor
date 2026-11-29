@@ -85,14 +85,28 @@ func parseAWGMURLPatchArgs(args []string) (awgmURLPatchOptions, error) {
 }
 
 func renderAWGMURLPatchScript(nickname, oldURL, newURL string) string {
+	esc := func(s string) string {
+		s = strings.TrimRight(strings.TrimSpace(s), "/")
+		return strings.NewReplacer(`\`, `\\`, `|`, `\|`, `&`, `\&`, `/`, `\/`).Replace(s)
+	}
+	oldLit := strings.TrimRight(strings.TrimSpace(oldURL), "/")
+	newLit := strings.TrimRight(strings.TrimSpace(newURL), "/")
 	return "#!/bin/sh\nset -eu\n" +
 		"CFG=/opt/etc/wg-monitor/config.yaml\n" +
 		"INIT=/opt/etc/init.d/S99wg-monitor\n" +
-		"OLD=" + shellQuote(strings.TrimRight(strings.TrimSpace(oldURL), "/")) + "\n" +
-		"NEW=" + shellQuote(strings.TrimRight(strings.TrimSpace(newURL), "/")) + "\n" +
+		"NICK=" + shellQuote(strings.TrimSpace(nickname)) + "\n" +
+		"OLD=" + shellQuote(oldLit) + "\n" +
+		"NEW=" + shellQuote(newLit) + "\n" +
+		"OLD_SED=" + shellQuote(esc(oldLit)) + "\n" +
+		"NEW_SED=" + shellQuote(esc(newLit)) + "\n" +
 		"test -f \"$CFG\"\n" +
+		"existing_nick=$(sed -n 's/^[[:space:]]*nickname:[[:space:]]*//p' \"$CFG\" | head -n 1 | tr -d '\"'\"'\" | xargs || true)\n" +
+		"if [ -n \"$existing_nick\" ] && [ \"$existing_nick\" != \"$NICK\" ]; then\n" +
+		"  echo \"nickname mismatch: $existing_nick != $NICK\"\n" +
+		"  exit 3\n" +
+		"fi\n" +
 		"if grep -Fq \"$OLD\" \"$CFG\"; then\n" +
-		"  sed -i \"s|$OLD|$NEW|g\" \"$CFG\"\n" +
+		"  sed -i \"s|$OLD_SED|$NEW_SED|g\" \"$CFG\"\n" +
 		"fi\n" +
 		"if ! grep -Fq \"$NEW\" \"$CFG\"; then\n" +
 		"  echo \"backend url not patched in $CFG\"\n" +

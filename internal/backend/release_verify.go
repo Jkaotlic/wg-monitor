@@ -124,8 +124,16 @@ func verifiedReleaseChecksums(ctx context.Context, base, version string) (map[st
 	if err := verifyChecksumsSignature(body, sig); err != nil {
 		return nil, fmt.Errorf("checksums signature: %w", err)
 	}
+	if err := releasesig.VerifyVersionBinding(body, v); err != nil {
+		return nil, fmt.Errorf("checksums version binding: %w", err)
+	}
 
 	sums := parseReleaseChecksums(string(body))
+	for k := range sums {
+		if strings.HasPrefix(k, releasesig.VersionBindingPrefix) {
+			delete(sums, k)
+		}
+	}
 	if len(sums) == 0 {
 		return nil, fmt.Errorf("checksums.txt for %s parsed to zero entries", v)
 	}

@@ -184,3 +184,28 @@ func TestBuildRescuePageRejectsBrokenInput(t *testing.T) {
 		t.Fatalf("csp: %s", page.csp)
 	}
 }
+
+func TestBuildRescuePageNormalizesCRLF(t *testing.T) {
+	lfTmpl := []byte("<style>{{RESCUE_CSS}}</style>\n<script>{{RESCUE_JS}}</script>")
+	lfCSS := []byte("body {\n  color: #fff;\n}")
+	lfJS := []byte("console.log(1);\nconsole.log(2);\n")
+
+	crlfTmpl := []byte("<style>{{RESCUE_CSS}}</style>\r\n<script>{{RESCUE_JS}}</script>")
+	crlfCSS := []byte("body {\r\n  color: #fff;\r\n}")
+	crlfJS := []byte("console.log(1);\r\nconsole.log(2);\r\n")
+
+	pLF, err := buildRescuePage(lfTmpl, lfCSS, lfJS)
+	if err != nil {
+		t.Fatalf("LF build: %v", err)
+	}
+	pCRLF, err := buildRescuePage(crlfTmpl, crlfCSS, crlfJS)
+	if err != nil {
+		t.Fatalf("CRLF build: %v", err)
+	}
+	if string(pCRLF.body) != string(pLF.body) {
+		t.Fatalf("CRLF body differs from LF body:\nCRLF=%q\nLF=%q", pCRLF.body, pLF.body)
+	}
+	if pCRLF.csp != pLF.csp {
+		t.Fatalf("CRLF CSP %q != LF CSP %q", pCRLF.csp, pLF.csp)
+	}
+}

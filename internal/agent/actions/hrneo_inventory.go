@@ -20,7 +20,15 @@ func HRNeoInventoryJSON(ctx context.Context, c *awgmgr.Client) (string, error) {
 		dns []awgmgr.DNSRoute
 	)
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() (err error) { hr, err = c.HydraRouteStatus(gctx); return })
+	g.Go(func() error {
+		var hErr error
+		hr, hErr = c.HydraRouteStatus(gctx)
+		if hErr != nil && awgmgr.IsEndpointMissing(hErr) {
+			hr = nil
+			return nil
+		}
+		return hErr
+	})
 	g.Go(func() (err error) { dns, err = c.ListDNSRoutes(gctx); return })
 	if err := g.Wait(); err != nil {
 		return "", err

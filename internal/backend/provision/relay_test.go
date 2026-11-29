@@ -23,6 +23,19 @@ func TestStreamLines(t *testing.T) {
 	}
 }
 
+func TestStreamLines_HandlesLongLinesOver64KiB(t *testing.T) {
+	huge := strings.Repeat("A", 100*1024)
+	input := huge + "\n__WG_STEP__ arch_detected arm64\n"
+	var got []string
+	streamLines(strings.NewReader(input), func(s string) { got = append(got, s) })
+	if len(got) != 2 {
+		t.Fatalf("got %d lines, want 2", len(got))
+	}
+	if got[1] != "__WG_STEP__ arch_detected arm64" {
+		t.Fatalf("second line = %q, want step marker", got[1])
+	}
+}
+
 // bufio.Scanner's default ScanLines split strips a trailing '\r', so a
 // CRLF-emitting script (e.g. one that ends up running through a Windows
 // python3, or a router shell that echoes CRLF) behaves identically to an

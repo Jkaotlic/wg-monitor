@@ -1,6 +1,6 @@
 import { useTunnelFreshness } from '../useTunnelFreshness.js'
 import { agentReplyText } from '../errorText.js'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { useCommand } from '../useCommand.js'
 import { fetchRouterSettings, fetchRouterChecksWithIncidents, fetchAwg3Issuable, listAutorepair } from '../api.js'
 import { autorepairBadge } from '../autorepair.js'
@@ -91,6 +91,15 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   // и панели прежнего роутера переехали бы на новый (финальное ревью, п. 6).
   const routerRef = useRef(routerID)
   routerRef.current = routerID
+  const aliveRef = useRef(true)
+  const retryTimerRef = useRef(null)
+  useLayoutEffect(
+    () => () => {
+      aliveRef.current = false
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+    },
+    [],
+  )
   const loads = useRef({ awg3: null, role: null })
   const loadAwg3 = () => {
     const rid = routerID
@@ -147,7 +156,12 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
           return null
         },
         onDone: (resp) => {
-          if (resp?.retried && routerRef.current === resp.rid) setTimeout(() => askSource(resp.over), 0)
+          if (resp?.retried && aliveRef.current && routerRef.current === resp.rid) {
+            if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+            retryTimerRef.current = setTimeout(() => {
+              if (aliveRef.current) askSource(resp.over)
+            }, 0)
+          }
         },
       }),
     )
@@ -172,6 +186,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
       }),
     ])
     clearTimeout(timer)
+    if (!aliveRef.current) return
     setOpening(false)
     if (routerRef.current !== rid) return
     const now = latest.current

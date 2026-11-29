@@ -10,7 +10,28 @@ import (
 
 // dnsOpenDial -- точка подмены для тестов: дозвон до сайта без сети проверить
 // иначе нечем, а подпись DNSOpen менять ради этого не хочется.
-var dnsOpenDial = net.DialTimeout
+var dnsOpenDial func(network, addr string, timeout time.Duration) (net.Conn, error)
+
+func dialDNSOpen(ctx context.Context, addr string) (net.Conn, error) {
+	if dnsOpenDial != nil {
+		return dnsOpenDial("tcp", addr, dnsOpenTimeout)
+	}
+	return (&net.Dialer{Timeout: dnsOpenTimeout}).DialContext(ctx, "tcp", addr)
+}
+
+func isValidDNSOpenDomain(d string) bool {
+	if d == "" || len(d) > 253 || strings.HasPrefix(d, "-") {
+		return false
+	}
+	for i := 0; i < len(d); i++ {
+		c := d[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
 
 // dnsOpenTimeout -- бюджет на дозвон. Проверка отвечает человеку, который
 // нажал кнопку и ждёт, поэтому лучше сказать «не открылся» быстро, чем висеть.
@@ -33,8 +54,8 @@ const dnsOpenTimeout = 4 * time.Second
 // Слить два первых исхода в один значило бы послать человека чинить не то.
 func DNSOpen(ctx context.Context, exec ExecFunc, domain string) (status, output string) {
 	domain = strings.TrimSpace(domain)
-	if domain == "" {
-		return "err", "имя сайта не задано"
+	if !isValidDNSOpenDomain(domain) {
+		return "err", "некорректное имя сайта"
 	}
 
 	out, err := exec(ctx, "nslookup", domain, "127.0.0.1")
@@ -53,7 +74,7 @@ func DNSOpen(ctx context.Context, exec ExecFunc, domain string) (status, output 
 	}
 
 	addr := addrs[0]
-	conn, dialErr := dnsOpenDial("tcp", net.JoinHostPort(addr, "443"), dnsOpenTimeout)
+	conn, dialErr := dialDNSOpen(ctx, net.JoinHostPort(addr, "443"))
 	if dialErr != nil {
 		return "partial", fmt.Sprintf(
 			"Имя %s разрешилось в %s, но сайт не открыл соединение на 443.\nОшибка: %v\n\n"+
@@ -80,7 +101,7 @@ func parseNslookupAddrs(out string) []string {
 		}
 		for _, f := range strings.Fields(line[i+1:]) {
 			ip := net.ParseIP(f)
-			if ip == nil || ip.IsLoopback() {
+			if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
 				continue
 			}
 			addrs = append(addrs, ip.String())

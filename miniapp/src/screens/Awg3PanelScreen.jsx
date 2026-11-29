@@ -35,6 +35,8 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
   const [routerOutcome, setRouterOutcome] = useState(null)
   const alive = useRef(true)
   const seq = useRef(0)
+  const followSeq = useRef(0)
+  const ifaceRef = useRef('')
 
   useLayoutEffect(
     () => () => {
@@ -85,9 +87,11 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
   }
 
   const iface = page?.iface ?? ''
+  ifaceRef.current = iface
 
   function switchIface(id) {
     if (id === iface) return
+    followSeq.current++
     setQr(null)
     setRouterOutcome(null)
     load(id)
@@ -131,8 +135,10 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
         },
         onDone: (resp) => {
           if (!alive.current || !resp) return
-          setQr({ src: `data:image/png;base64,${resp.qr_png_base64}`, name: resp.name, dm: dmText(resp.dm) })
-          load(iface)
+          if (typeof resp.qr_png_base64 === 'string' && resp.qr_png_base64.length > 0) {
+            setQr({ src: `data:image/png;base64,${resp.qr_png_base64}`, name: resp.name, dm: dmText(resp.dm) })
+          }
+          load(ifaceRef.current)
         },
       }),
     )
@@ -178,15 +184,19 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
 
   async function followRouter(row, resp) {
     if (!alive.current || !resp?.cmd_id) return
+    const fseq = ++followSeq.current
     setRouterOutcome({ tone: 'warn', text: AWG3_TEXTS.routerWaiting })
     const router = routers.find((r) => r.id === row.id)
     let res = null
     try {
-      res = await waitCommand(row.id, resp.cmd_id, { deadlineMs: waitDeadlineMs(isStale(router)), alive: () => alive.current })
+      res = await waitCommand(row.id, resp.cmd_id, {
+        deadlineMs: waitDeadlineMs(isStale(router)),
+        alive: () => alive.current && fseq === followSeq.current,
+      })
     } catch {
       res = null
     }
-    if (!alive.current) return
+    if (!alive.current || fseq !== followSeq.current) return
     const outcome = commandOutcome(res, {
       ok: `Конфиг встал на «${row.title}» VPN-туннелем «${resp.tunnel_name}».`,
       fail: 'Роутер не принял конфиг',
@@ -197,7 +207,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
     // partial: заведён, но не в политике); при отказе или ожидании открывать
     // пока нечего.
     setRouterOutcome(outcome.done ? { ...outcome, routerID: row.id, routerName: row.title } : outcome)
-    load(iface)
+    load(ifaceRef.current)
   }
 
   const title = page?.panel ? `Панель VPN-сервера «${page.panel.label || page.panel.id}»` : 'Панель VPN-сервера'
