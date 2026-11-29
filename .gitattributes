@@ -11,6 +11,8 @@ internal/installtmpl/S99wg-monitor text eol=lf
 internal/agent/routerscripts/S99* text eol=lf
 internal/agent/actions/testdata/entware-cleanup.v056.golden text eol=lf
 internal/backend/rescue_static/* text eol=lf
+miniapp/index.html text eol=lf
+internal/backend/miniapp_static/** text eol=lf
 
 # Python relay: always LF (embedded into the backend + run on the Linux VPS)
 *.py text eol=lf

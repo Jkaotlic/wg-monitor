@@ -27,6 +27,7 @@ var SkipTables = []string{"events", "daily_soft_flaps", "awgm_ping_runs", "alert
 // из двух списков, иначе тест красный.
 var CopyTables = []string{
 	"users",
+	"latest_events",
 	"incident_state",
 	"tg_state",
 	"router_operators",

@@ -135,7 +135,7 @@ func TestDigestRetriesUnknownStateInsteadOfReportingOffline(t *testing.T) {
 	if _, err := d.SQL().Exec("UPDATE users SET last_seen_at = ? WHERE id = ?", fixedNow, uid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.SQL().Exec("ALTER TABLE events RENAME TO saved_events"); err != nil {
+	if _, err := d.SQL().Exec("ALTER TABLE latest_events RENAME TO saved_latest_events"); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeTG{}
@@ -145,7 +145,7 @@ func TestDigestRetriesUnknownStateInsteadOfReportingOffline(t *testing.T) {
 	if f.count() != 0 {
 		t.Fatal("sent a fleet verdict without a snapshot")
 	}
-	if _, err := d.SQL().Exec("ALTER TABLE saved_events RENAME TO events"); err != nil {
+	if _, err := d.SQL().Exec("ALTER TABLE saved_latest_events RENAME TO latest_events"); err != nil {
 		t.Fatal(err)
 	}
 	p.TickForTest(context.Background())
