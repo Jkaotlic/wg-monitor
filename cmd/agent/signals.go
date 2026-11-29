@@ -30,7 +30,7 @@ type agentSignals struct {
 func buildSignals(cfg *agent.Config, awgClient *awgmgr.Client, hookDir, wakeFile string) agentSignals {
 	s := agentSignals{
 		prober:  &exitprobe.Prober{Client: awgClient},
-		tracker: &pingruns.Tracker{Src: awgClient},
+		tracker: &pingruns.Tracker{Src: awgClient, MinInterval: 3 * time.Minute},
 		wan:     &wanfacts.Collector{Client: awgClient},
 	}
 	// Ping-Check профиль на линии провайдера (Task 15a, сверка С3): running-

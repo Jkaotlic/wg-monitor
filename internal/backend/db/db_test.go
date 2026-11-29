@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -313,5 +314,42 @@ func TestOpenSetsIncrementalAutoVacuumAndDropsRedundantIndex(t *testing.T) {
 	}
 	if idxCount != 0 {
 		t.Fatalf("idx_events_user_check_ts still present (%d)", idxCount)
+	}
+}
+
+func TestReaderPoolAndDBStats(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ro.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.Close()
+
+	if d.Reader() == d.SQL() {
+		t.Fatal("expected distinct read-only pool for file-backed DB")
+	}
+	// Verify read-only pool rejects writes (query_only / mode=ro) while allowing concurrent reads.
+	if _, err := d.Reader().Exec(`INSERT INTO users (nickname, token_hash, expected_exit_ip, awg_iface) VALUES ('ro-fail', 'h', '198.51.100.1', 'awg0')`); err == nil {
+		t.Fatal("expected read-only pool to reject write")
+	}
+	uid, err := d.Users().Insert("r1", "tok", "198.51.100.2", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := d.Events().Insert(uid, "dns", "ok", "{}", now); err != nil {
+		t.Fatal(err)
+	}
+	ev, ok, err := d.Events().LatestEvent(uid, "dns")
+	if err != nil || !ok || ev.Status != "ok" {
+		t.Fatalf("LatestEvent via Reader(): ok=%v ev=%+v err=%v", ok, ev, err)
+	}
+
+	st, err := d.Stats(context.Background())
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if st.SizeBytes <= 0 || st.PageCount <= 0 || st.AutoVacuum != 2 {
+		t.Fatalf("unexpected DBStats: %+v", st)
 	}
 }

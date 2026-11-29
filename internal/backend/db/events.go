@@ -25,7 +25,7 @@ func (e *EventsRepo) Insert(userID int64, checkName, status, detailsJSON string,
 // Returns zero time and nil error if the user has no events yet.
 func (e *EventsRepo) LatestPerUser(userID int64) (time.Time, error) {
 	var tsStr sql.NullString
-	err := e.d.db.QueryRow(`SELECT MAX(ts) FROM events WHERE user_id = ?`, userID).Scan(&tsStr)
+	err := e.d.Reader().QueryRow(`SELECT MAX(ts) FROM events WHERE user_id = ?`, userID).Scan(&tsStr)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return time.Time{}, nil
@@ -43,7 +43,7 @@ func (e *EventsRepo) LatestPerUser(userID int64) (time.Time, error) {
 func (e *EventsRepo) LatestReportContact(ctx context.Context, userID int64) (time.Time, error) {
 	var lastSeen sql.NullTime
 	var event sql.NullString
-	err := e.d.db.QueryRowContext(ctx, `SELECT last_seen_at,
+	err := e.d.Reader().QueryRowContext(ctx, `SELECT last_seen_at,
 		(SELECT MAX(ts) FROM events WHERE user_id = users.id)
 		FROM users WHERE id = ?`, userID).Scan(&lastSeen, &event)
 	if err != nil {
@@ -73,7 +73,7 @@ func (e *EventsRepo) LatestReportContact(ctx context.Context, userID int64) (tim
 const latestPerUserAllQuery = `SELECT u.id, (SELECT MAX(e.ts) FROM events e WHERE e.user_id = u.id) FROM users u`
 
 func (e *EventsRepo) LatestPerUserAll() (map[int64]time.Time, error) {
-	rows, err := e.d.db.Query(latestPerUserAllQuery)
+	rows, err := e.d.Reader().Query(latestPerUserAllQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (e *EventsRepo) LatestPerUserAll() (map[int64]time.Time, error) {
 func (e *EventsRepo) LatestEvent(userID int64, checkName string) (EventRow, bool, error) {
 	var r EventRow
 	var tsStr string
-	err := e.d.db.QueryRow(
+	err := e.d.Reader().QueryRow(
 		`SELECT id, user_id, check_name, status, details_json, ts
 		   FROM events
 		  WHERE user_id = ? AND check_name = ?
@@ -129,7 +129,7 @@ func (e *EventsRepo) LatestEvent(userID int64, checkName string) (EventRow, bool
 // Точечная выборка по уникальному индексу (user_id, check_name, ts): таблица
 // горячая, поэтому всегда с малым LIMIT.
 func (e *EventsRepo) RecentEvents(userID int64, checkName string, n int) ([]EventRow, error) {
-	rows, err := e.d.db.Query(
+	rows, err := e.d.Reader().Query(
 		`SELECT id, user_id, check_name, status, details_json, ts
 		   FROM events
 		  WHERE user_id = ? AND check_name = ?
@@ -163,7 +163,7 @@ func (e *EventsRepo) RecentEvents(userID int64, checkName string, n int) ([]Even
 // строка подходит. ok=false -- такой строки в окне нет.
 func (e *EventsRepo) LatestEventTSWithStatus(userID int64, checkName, status string, since time.Time) (time.Time, bool, error) {
 	var tsStr string
-	err := e.d.db.QueryRow(
+	err := e.d.Reader().QueryRow(
 		`SELECT ts FROM events
 		  WHERE user_id = ? AND check_name = ? AND ts >= ? AND status = ?
 		  ORDER BY ts DESC LIMIT 1`,
@@ -243,7 +243,7 @@ func (e *EventsRepo) LatestEventsByPrefixSince(userID int64, prefix string, sinc
 		q += ` AND latest.ts >= ?`
 		args = append(args, since.UTC())
 	}
-	rows, err := e.d.db.Query(q, args...)
+	rows, err := e.d.Reader().Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +309,7 @@ type EventRow struct {
 
 // ListSince returns all events for (userID, checkName) with ts >= since, ordered by ts ASC.
 func (e *EventsRepo) ListSince(userID int64, checkName string, since time.Time) ([]EventRow, error) {
-	rows, err := e.d.db.Query(
+	rows, err := e.d.Reader().Query(
 		`SELECT id, user_id, check_name, status, details_json, ts
 		   FROM events
 		  WHERE user_id = ? AND check_name = ? AND ts >= ?
@@ -354,7 +354,7 @@ func (e *EventsRepo) ListAllSinceExcept(userID int64, since time.Time, limit int
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := e.d.db.Query(
+	rows, err := e.d.Reader().Query(
 		`SELECT id, user_id, check_name, status,
 		        CASE WHEN check_name = 'resolver_guard' THEN details_json ELSE '{}' END,
 		        ts

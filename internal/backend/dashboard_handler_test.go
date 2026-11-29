@@ -1239,3 +1239,32 @@ func TestDashboardSummaryMaybeDeliveredSeparateFromErrors(t *testing.T) {
 		t.Fatalf("«могло дойти» попало в последнюю ошибку: %v", v)
 	}
 }
+
+func TestDashboardSummaryIncludesDBStats(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	old := lookupDashboardLatestVersion
+	lookupDashboardLatestVersion = func(context.Context) (string, error) { return "v0.66.10", nil }
+	t.Cleanup(func() { lookupDashboardLatestVersion = old })
+
+	h := NewMux(Deps{DB: d, DashboardToken: "secret"})
+	req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/summary", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		DB *db.DBStats `json:"db"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DB == nil || got.DB.SizeBytes <= 0 || got.DB.PageCount <= 0 || got.DB.AutoVacuum != 2 {
+		t.Fatalf("unexpected summary db stats: %+v (body=%s)", got.DB, rec.Body.String())
+	}
+}

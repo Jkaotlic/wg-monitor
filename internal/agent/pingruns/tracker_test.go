@@ -12,9 +12,11 @@ import (
 type fakeLogs struct {
 	entries []awgmgr.PingCheckLogEntry
 	err     error
+	calls   int
 }
 
 func (f *fakeLogs) PingCheckLogs(context.Context) ([]awgmgr.PingCheckLogEntry, error) {
+	f.calls++
 	return f.entries, f.err
 }
 
@@ -135,5 +137,38 @@ func TestPendingCapped(t *testing.T) {
 	tr.Poll(context.Background())
 	if got := tr.Pending(); len(got) != 20 {
 		t.Fatalf("pending %d, хотим потолок 20", len(got))
+	}
+}
+
+func TestTrackerMinIntervalThrottlesSuccessivePolls(t *testing.T) {
+	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	src := &fakeLogs{entries: []awgmgr.PingCheckLogEntry{
+		entry("2026-09-28T11:59:00Z", "awg11", true, 0, "", ""),
+	}}
+	tr := &Tracker{
+		Src:         src,
+		Now:         func() time.Time { return now },
+		MinInterval: 3 * time.Minute,
+	}
+	tr.Poll(context.Background())
+	now = now.Add(60 * time.Second)
+	tr.Poll(context.Background())
+	if src.calls != 1 {
+		t.Fatalf("calls after 60s = %d, want 1", src.calls)
+	}
+	now = now.Add(121 * time.Second)
+	tr.Poll(context.Background())
+	if src.calls != 2 {
+		t.Fatalf("calls after 3m01s = %d, want 2", src.calls)
+	}
+	// Failure must not prevent immediate retry on the next Poll.
+	src.err = fmt.Errorf("temp err")
+	now = now.Add(5 * time.Minute)
+	tr.Poll(context.Background())
+	src.err = nil
+	now = now.Add(10 * time.Second)
+	tr.Poll(context.Background())
+	if src.calls != 4 {
+		t.Fatalf("calls after error retry = %d, want 4", src.calls)
 	}
 }

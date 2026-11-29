@@ -307,6 +307,8 @@ type dashboardSummary struct {
 	Notify dashboardNotifyGaps `json:"notify"`
 	// Backup -- состояние ночного бэкапа; нет поля -- источник не подключён.
 	Backup *backupSummary `json:"backup,omitempty"`
+	// DB -- размер state.db/WAL и фрагментация freelist для раннего предупреждения.
+	DB *db.DBStats `json:"db,omitempty"`
 }
 
 type dashboardNotifyGaps struct {
@@ -505,6 +507,9 @@ func dashboardSummaryHandler(d Deps) http.HandlerFunc {
 		if d.BackupStatus != nil {
 			b := d.BackupStatus.Summary()
 			resp.Backup = &b
+		}
+		if st, err := d.DB.Stats(r.Context()); err == nil {
+			resp.DB = &st
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(resp)

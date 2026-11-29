@@ -43,12 +43,15 @@ export function useCommand(routerID) {
   const aliveRef = useRef(true)
   const sentRef = useRef(false)
   const runSeqRef = useRef(0)
+  const ctrlRef = useRef(null)
   useLayoutEffect(
     () => {
       aliveRef.current = true
       return () => {
         aliveRef.current = false
         runSeqRef.current++
+        ctrlRef.current?.abort()
+        ctrlRef.current = null
       }
     },
     [],
@@ -57,6 +60,9 @@ export function useCommand(routerID) {
   async function run(action, args = {}, { deadlineMs = 90_000, waitSec = 10, confirm = '' } = {}) {
     if (!aliveRef.current) return null
     const seq = ++runSeqRef.current
+    ctrlRef.current?.abort()
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+    ctrlRef.current = ctrl
     const isCurrent = () => aliveRef.current && seq === runSeqRef.current
     setBusy(true)
     setError(null)
@@ -80,6 +86,7 @@ export function useCommand(routerID) {
         deadlineMs,
         waitSec,
         alive: isCurrent,
+        signal: ctrl?.signal ?? null,
         onPoll: (failed) => { lostPoll = failed },
       })
       if (!isCurrent()) return null

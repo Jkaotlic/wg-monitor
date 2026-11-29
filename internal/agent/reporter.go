@@ -420,6 +420,7 @@ func (r *Reporter) markReportOK() {
 }
 
 func (r *Reporter) runAll(parent context.Context) []wire.Check {
+	parent = awgmgr.WithTickCache(parent)
 	var (
 		mu  sync.Mutex
 		out []wire.Check

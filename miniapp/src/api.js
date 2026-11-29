@@ -25,7 +25,7 @@ export class ApiError extends Error {
 // просит повторить -- 429, 502, 503, 504. Один общий признак для всех циклов
 // ожидания (useCommand, commandWait, jobPoll): повтор до дедлайна, а не отказ.
 export function isTransient(err) {
-  if (err == null) return false
+  if (err == null || err.name === 'AbortError') return false
   // Без status -- только настоящий сбой fetch (TypeError); произвольная
   // ошибка кода временной не считается и не прячется за повторами.
   if (err.status == null) return err instanceof TypeError
@@ -407,8 +407,8 @@ export function sendCommand(routerID, action, args = {}, confirm = '') {
 // человека вместо технического «… failed: 404».
 export const COMMAND_GONE_TEXT = 'Итог этой команды недоступен: сервер её не знает или она вам не принадлежит. Ждать нечего — запустите заново, если нужно.'
 
-export function fetchCommandResult(routerID, cmdID, waitSec = 10) {
-  return request(`/routers/${routerID}/commands/${encodeURIComponent(cmdID)}?wait_sec=${waitSec}`).catch((err) => {
+export function fetchCommandResult(routerID, cmdID, waitSec = 10, { signal } = {}) {
+  return request(`/routers/${routerID}/commands/${encodeURIComponent(cmdID)}?wait_sec=${waitSec}`, signal ? { signal } : {}).catch((err) => {
     if (err instanceof ApiError && err.status === 404) {
       const code = err.code !== 'unknown' ? err.code : err.data?.error
       if (code === 'result_not_ready') return null

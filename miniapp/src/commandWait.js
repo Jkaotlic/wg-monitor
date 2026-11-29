@@ -18,21 +18,23 @@ export const COMMAND_POLL_PAUSE_MS = JOB_POLL_MS
 // onPoll(failed) -- после каждого опроса: был ли он временным сбоем. Так
 // вызывающий отличает «итога нет, потому что последний опрос не дошёл» от
 // «итога нет, роутер молчит» (useCommand: «ушла, итога нет»).
-export async function waitCommand(routerID, cmdID, { deadlineMs = 90_000, waitSec = 10, alive = () => true, now = () => Date.now(), sleep = pause, pauseMs = COMMAND_POLL_PAUSE_MS, onPoll = () => {} } = {}) {
+export async function waitCommand(routerID, cmdID, { deadlineMs = 90_000, waitSec = 10, alive = () => true, signal = null, now = () => Date.now(), sleep = pause, pauseMs = COMMAND_POLL_PAUSE_MS, onPoll = () => {} } = {}) {
   const until = now() + deadlineMs
-  while (alive() && now() < until) {
+  const active = () => alive() && !signal?.aborted
+  while (active() && now() < until) {
     const remainingSec = Math.max(1, Math.ceil((until - now()) / 1000))
     let res
     try {
-      res = await fetchCommandResult(routerID, cmdID, Math.min(waitSec, remainingSec))
+      res = await fetchCommandResult(routerID, cmdID, Math.min(waitSec, remainingSec), signal ? { signal } : undefined)
     } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') return null
       // Временный сбой релея: команда уже у роутера, ждём дальше до дедлайна.
       if (!isTransient(err)) throw err
       onPoll(true)
-      if (alive()) await sleep(retryPauseMs(err, pauseMs, until - now()))
+      if (active()) await sleep(retryPauseMs(err, pauseMs, until - now()), signal)
       continue
     }
-    if (!alive()) return null
+    if (!active()) return null
     onPoll(false)
     if (res) return res
   }
@@ -44,7 +46,20 @@ export function waitDeadlineMs(asleep) {
   return asleep ? 6 * 60_000 : 90_000
 }
 
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const pause = (ms, signal) => {
+  if (signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const t = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(t)
+      resolve()
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 // Свои маршруты сервера ждут роутер не дольше нескольких секунд и отвечают
 // «ещё спрашиваю» (удаление -- state:"checking", предпросмотр --

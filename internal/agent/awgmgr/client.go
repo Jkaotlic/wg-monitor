@@ -245,6 +245,9 @@ func (c *Client) getLimited(ctx context.Context, path string, out any, limit int
 // сорванном запросе: проверка связи у мёртвого туннеля срывается по сроку
 // каждый обход, и Warn на каждый превратил бы журнал в шум.
 func (c *Client) getVia(ctx context.Context, hc *http.Client, path string, out any, limit int64, failLevel slog.Level) error {
+	if tc := tickCacheFromContext(ctx); tc != nil && hc == c.HTTP && tickCacheablePath(path) {
+		return c.getViaCached(ctx, tc, hc, path, out, limit, failLevel)
+	}
 	start := time.Now()
 	resp, err := c.doVia(ctx, hc, http.MethodGet, path, nil, "")
 	if err != nil {

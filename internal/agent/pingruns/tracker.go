@@ -37,17 +37,19 @@ type Source interface {
 }
 
 type Tracker struct {
-	Src Source
-	Now func() time.Time
+	Src         Source
+	Now         func() time.Time
+	MinInterval time.Duration
 
-	mu      sync.Mutex
-	cursor  map[string]time.Time
-	open    map[string]*wire.PingRun
-	closed  []wire.PingRun
-	seen    map[string]bool
-	state   string
-	errText string
-	since   time.Time
+	mu       sync.Mutex
+	cursor   map[string]time.Time
+	open     map[string]*wire.PingRun
+	closed   []wire.PingRun
+	seen     map[string]bool
+	state    string
+	errText  string
+	since    time.Time
+	lastPoll time.Time
 }
 
 func (t *Tracker) now() time.Time {
@@ -71,8 +73,16 @@ type logItem struct {
 	ts time.Time
 }
 
-// Poll читает буфер и сворачивает новые записи. Зовётся раз на отчёт.
+// Poll читает буфер и сворачивает новые записи. Зовётся раз на отчёт, но
+// при заданном MinInterval пропускает опрос между окнами, пока чтение в норме.
 func (t *Tracker) Poll(ctx context.Context) {
+	t.mu.Lock()
+	if t.MinInterval > 0 && t.state == StateOK && !t.lastPoll.IsZero() && t.now().Sub(t.lastPoll) < t.MinInterval {
+		t.mu.Unlock()
+		return
+	}
+	t.mu.Unlock()
+
 	entries, err := t.Src.PingCheckLogs(ctx)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -85,6 +95,7 @@ func (t *Tracker) Poll(ctx context.Context) {
 		}
 		return
 	}
+	t.lastPoll = t.now()
 	if t.state != StateOK {
 		// P2: любой переход в StateOK после неудачного/unsupported чтения
 		// обнуляет since -- покрытие журнала не обязано перекрывать разрыв

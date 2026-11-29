@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -20,7 +21,19 @@ var migrationsSQL string
 
 type DB struct {
 	db   *sql.DB
+	ro   *sql.DB
 	path string
+}
+
+// DBStats holds live SQLite footprint and fragmentation metrics for operator visibility.
+type DBStats struct {
+	SizeBytes     int64   `json:"size_bytes"`
+	WALBytes      int64   `json:"wal_bytes"`
+	PageCount     int64   `json:"page_count"`
+	FreelistPages int64   `json:"freelist_pages"`
+	FreelistPct   float64 `json:"freelist_pct"`
+	AutoVacuum    int     `json:"auto_vacuum"`
+	Warn          string  `json:"warn,omitempty"`
 }
 
 func Open(path string) (*DB, error) {
@@ -129,10 +142,26 @@ func Open(path string) (*DB, error) {
 		d.Close()
 		return nil, err
 	}
+	ro := d
+	if path != "" && path != ":memory:" && !strings.HasPrefix(path, "file::memory:") {
+		roDSN := "file:" + path + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"
+		roConn, err := sql.Open("sqlite", roDSN)
+		if err != nil {
+			d.Close()
+			return nil, fmt.Errorf("sql.Open ro: %w", err)
+		}
+		roConn.SetMaxOpenConns(4)
+		if err := roConn.Ping(); err != nil {
+			_ = roConn.Close()
+			d.Close()
+			return nil, fmt.Errorf("ping ro: %w", err)
+		}
+		ro = roConn
+	}
 	// Surface where the DB lives and whether this is a fresh init — useful for
 	// distinguishing "file vanished" from "first deploy" in journalctl (OBS-23).
 	slog.Info("db opened", "path", path, "preexisting", existed)
-	return &DB{db: d, path: path}, nil
+	return &DB{db: d, ro: ro, path: path}, nil
 }
 
 // Prepare the database before SQLite opens it and runs migrations.
@@ -352,13 +381,71 @@ func addColumnIfMissing(d *sql.DB, table, column, alter string) error {
 	return nil
 }
 
-func (d *DB) Close() error { return d.db.Close() }
+func (d *DB) Close() error {
+	var errs []error
+	if d.ro != nil && d.ro != d.db {
+		if err := d.ro.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if d.db != nil {
+		if err := d.db.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // SQL exposes the underlying *sql.DB for tests and ad-hoc queries.
 // Production code should use the typed methods (Users(), Events(), etc.).
 func (d *DB) SQL() *sql.DB { return d.db }
 
+// Reader exposes the read-only SQLite pool (WAL concurrent readers),
+// falling back to the writer connection when running in-memory.
+func (d *DB) Reader() *sql.DB {
+	if d.ro != nil {
+		return d.ro
+	}
+	return d.db
+}
+
 func (d *DB) Path() string { return d.path }
+
+// Stats reports SQLite file/WAL sizes and freelist fragmentation on the read-only pool.
+func (d *DB) Stats(ctx context.Context) (DBStats, error) {
+	var st DBStats
+	r := d.Reader()
+	if err := r.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&st.PageCount); err != nil {
+		return st, fmt.Errorf("pragma page_count: %w", err)
+	}
+	if err := r.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&st.FreelistPages); err != nil {
+		return st, fmt.Errorf("pragma freelist_count: %w", err)
+	}
+	if err := r.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&st.AutoVacuum); err != nil {
+		return st, fmt.Errorf("pragma auto_vacuum: %w", err)
+	}
+	if st.PageCount > 0 {
+		st.FreelistPct = float64(st.FreelistPages) * 100 / float64(st.PageCount)
+	}
+	if d.path != "" && d.path != ":memory:" && !strings.HasPrefix(d.path, "file::memory:") {
+		if info, err := os.Stat(d.path); err == nil {
+			st.SizeBytes = info.Size()
+		}
+		if info, err := os.Stat(d.path + "-wal"); err == nil {
+			st.WALBytes = info.Size()
+		}
+	}
+	const sizeWarnBytes = 500 << 20
+	switch {
+	case st.SizeBytes > sizeWarnBytes && st.FreelistPct > 30:
+		st.Warn = "state.db exceeds 500 MiB and freelist exceeds 30%"
+	case st.SizeBytes > sizeWarnBytes:
+		st.Warn = "state.db exceeds 500 MiB"
+	case st.FreelistPct > 30:
+		st.Warn = "freelist exceeds 30%"
+	}
+	return st, nil
+}
 
 // HealthCheck verifies the database is actually readable, not merely
 // connectable. PingContext only proves the connection is open; a SELECT against
@@ -368,5 +455,5 @@ func (d *DB) Path() string { return d.path }
 // users table is tiny, so this stays cheap to run on every /readyz poll.
 func (d *DB) HealthCheck(ctx context.Context) error {
 	var n int
-	return d.db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&n)
+	return d.Reader().QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&n)
 }
