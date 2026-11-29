@@ -218,15 +218,15 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
     }
     refreshRollout()
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') refreshRollout()
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') refreshRollout()
     }, 10_000)
     const onVis = () => {
-      if (document.visibilityState === 'visible') refreshRollout()
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') refreshRollout()
     }
-    document.addEventListener('visibilitychange', onVis)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
     return () => {
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVis)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
     }
   }, [])
 

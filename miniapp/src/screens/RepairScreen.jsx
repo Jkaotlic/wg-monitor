@@ -75,7 +75,7 @@ export function RepairScreen({ routerID, checkName, lineName, onClose }) {
     }
     const loop = async () => {
       while (alive) {
-        if (document.visibilityState === 'visible') await pollOnce()
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') await pollOnce()
         if (!alive) return
         await new Promise((resolve) => {
           wake = resolve
@@ -87,20 +87,20 @@ export function RepairScreen({ routerID, checkName, lineName, onClose }) {
       }
     }
     const onVis = () => {
-      if (document.visibilityState === 'visible' && wake) {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible' && wake) {
         clearTimeout(timer)
         const fn = wake
         wake = null
         fn()
       }
     }
-    document.addEventListener('visibilitychange', onVis)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
     loop()
     return () => {
       alive = false
       aliveRef.current = false
       clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVis)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
       if (wake) {
         const fn = wake
         wake = null

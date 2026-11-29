@@ -378,17 +378,17 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
     loadData()
     if (!shouldPulse({ visible: true, routerID: id })) return undefined
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') loadData()
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') loadData()
     }, PULSE_MS)
     // Возврат к вкладке -- повод обновиться немедленно, а не ждать такта.
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') loadData()
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') loadData()
     }
-    document.addEventListener('visibilitychange', onVisibility)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
     return () => {
       loadSeq.current++
       clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [id])
 

@@ -46,7 +46,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
     const poll = () => {
       if (!alive.current) return
       // Пока сервер не подтвердил запуск, опрос может увидеть прежнее состояние.
-      if (startInFlight.current || document.visibilityState !== 'visible') {
+      if (startInFlight.current || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
         timer = setTimeout(poll, POLL_MS)
         return
       }
@@ -61,12 +61,12 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
         })
     }
     const onVis = () => {
-      if (document.visibilityState === 'visible') {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         if (timer) clearTimeout(timer)
         poll()
       }
     }
-    document.addEventListener('visibilitychange', onVis)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
     poll()
     fetchVPNAccounts(routerID)
       .then((data) => {
@@ -92,7 +92,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
       .catch(() => {})
     return () => {
       if (timer) clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVis)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
     }
   }, [routerID])
 
