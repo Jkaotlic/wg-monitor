@@ -449,3 +449,30 @@ CREATE TABLE IF NOT EXISTS rollout_targets (
     UNIQUE (job_id, ordinal)
 );
 CREATE INDEX IF NOT EXISTS idx_rollout_targets_job_ordinal ON rollout_targets(job_id, ordinal);
+
+-- Compact current-snapshot mirror of events (1 row per active (user_id, check_name)).
+-- Maintained atomically by trg_events_latest_ai so hot dashboard/status/tunnel lookups
+-- read O(checks per router) instead of scanning multi-million-row events history.
+CREATE TABLE IF NOT EXISTS latest_events (
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    check_name   TEXT NOT NULL,
+    event_id     INTEGER NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '',
+    ts           TEXT NOT NULL,
+    PRIMARY KEY (user_id, check_name)
+);
+CREATE INDEX IF NOT EXISTS idx_latest_events_user_ts ON latest_events(user_id, ts DESC);
+CREATE TRIGGER IF NOT EXISTS trg_events_latest_ai
+AFTER INSERT ON events
+BEGIN
+    INSERT INTO latest_events(user_id, check_name, event_id, status, details_json, ts)
+    VALUES (NEW.user_id, NEW.check_name, NEW.id, NEW.status, COALESCE(NEW.details_json, ''), NEW.ts)
+    ON CONFLICT(user_id, check_name) DO UPDATE SET
+        event_id = excluded.event_id,
+        status = excluded.status,
+        details_json = excluded.details_json,
+        ts = excluded.ts
+    WHERE excluded.ts > latest_events.ts
+       OR (excluded.ts = latest_events.ts AND excluded.event_id >= latest_events.event_id);
+END;

@@ -574,20 +574,23 @@ func TestMiniappVPNIssueAwg3Refusals(t *testing.T) {
 	}
 }
 
+// awg3panel НЕ попадает в miniappVPNProviders (автопочинка его не трогает),
+// а в ручном мастере замены (POST /replace) проверяет допуск miniappCanIssueAwg3.
 func TestAwg3IsNotAReplaceOrRepairProvider(t *testing.T) {
 	for _, p := range miniappVPNProviders {
 		if p == "awg3panel" {
-			t.Fatal("awg3panel в miniappVPNProviders -- мастер замены начнёт его перевыпускать")
+			t.Fatal("awg3panel в miniappVPNProviders -- автомат починки начнёт его перевыпускать")
 		}
 	}
 	deps, ownedID, tgUser := replaceDeps(t)
-	rec := postReplace(t, NewMux(deps), ownedID, tgUser, `{"provider":"awg3panel","option_id":"main","old_tunnel_id":"awg11","policy_name":"HydraRoute"}`)
+	// При Awg3Panels == nil любой пользователь (даже с доступом к роутеру) получает 503 awg3_not_configured, а не unknown_provider.
+	rec := postReplace(t, NewMux(deps), ownedID, tgUser, `{"provider":"awg3panel","instance_id":"main","option_id":"awg0","old_tunnel_id":"awg11","policy_name":"HydraRoute"}`)
 	var body struct {
 		Code string `json:"code"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if rec.Code != http.StatusBadRequest || body.Code != "unknown_provider" {
-		t.Fatalf("мастер замены принял awg3panel: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable || body.Code != "awg3_not_configured" {
+		t.Fatalf("ожидали 503 awg3_not_configured: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

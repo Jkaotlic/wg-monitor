@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { fetchVPNAccounts, fetchReplaceStatus, startReplace } from '../api.js'
+import { fetchVPNAccounts, fetchAwg3Issuable, fetchSelfhosted, fetchRouterSettings, fetchReplaceStatus, startReplace } from '../api.js'
 import { accountSummary, optionRows } from '../cabinet.js'
 import { replaceView, startErrorText, stepValue, replaceLeftover } from '../replace.js'
 import { Overlay } from '../ui/Overlay.jsx'
@@ -25,7 +25,12 @@ export function ReplaceScreen(props) {
 function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, onOpenCabinet, onOpenTunnel, backLabel = 'VPN-туннели' }) {
   const [job, setJob] = useState(null)
   const [accounts, setAccounts] = useState(null)
+  const [awg3Panels, setAwg3Panels] = useState([])
+  const [selfhosted, setSelfhosted] = useState([])
   const [pick, setPick] = useState(null)
+  const [rebindRules, setRebindRules] = useState(true)
+  const [confText, setConfText] = useState('')
+  const [confName, setConfName] = useState('')
   const [error, setError] = useState('')
   const [starting, setStarting] = useState(false)
   const alive = useRef(true)
@@ -68,8 +73,23 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
         if (alive.current) setAccounts((data.accounts ?? []).filter((account) => account.provider !== 'amnezia'))
       })
       .catch(() => {
-        if (alive.current) setError('Кабинеты не ответили — выпустить конфиг не из чего.')
+        if (alive.current) setAccounts([])
       })
+    fetchAwg3Issuable(routerID)
+      .then((data) => {
+        if (alive.current) setAwg3Panels((data?.panels ?? []).filter((p) => !p.unavailable && (p.ifaces ?? []).length > 0))
+      })
+      .catch(() => {})
+    fetchRouterSettings(routerID)
+      .then((s) => {
+        if (!alive.current || s?.role !== 'admin') return
+        return fetchSelfhosted()
+          .then((data) => {
+            if (alive.current) setSelfhosted((data?.instances ?? []).filter((i) => i.enabled !== false))
+          })
+          .catch(() => {})
+      })
+      .catch(() => {})
     return () => {
       if (timer) clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVis)
@@ -78,6 +98,8 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
 
   const view = replaceView(job)
   const leftover = onOpenTunnel ? replaceLeftover(view, tunnel) : null
+  const hasPolicy = Boolean(String(policyName ?? '').trim())
+  const effectiveRebind = hasPolicy ? rebindRules : true
 
   function start() {
     if (!pick || startInFlight.current) return
@@ -86,12 +108,17 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
     pollGeneration.current++
     setStarting(true)
     setError('')
-    startReplace(routerID, {
+    const payload = {
       provider: pick.provider,
       option_id: pick.option.id,
       old_tunnel_id: tunnel.id,
-      policy_name: policyName,
-    })
+      policy_name: policyName || '',
+      rebind_rules: effectiveRebind,
+    }
+    if (pick.instanceID) payload.instance_id = pick.instanceID
+    if (pick.conf) payload.conf = pick.conf
+    if (pick.tunnelName) payload.tunnel_name = pick.tunnelName
+    startReplace(routerID, payload)
       .then((j) => {
         if (alive.current) setJob({ ...j, steps: j.steps ?? [] })
       })
@@ -104,6 +131,36 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
       })
   }
 
+  function handleConfFile(e) {
+    const file = e.currentTarget.files?.[0]
+    if (!file) return
+    if (!confName && file.name) {
+      const stem = file.name.replace(/\.conf$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, '')
+      if (stem.length >= 2) setConfName(stem.slice(0, 32))
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (alive.current && typeof reader.result === 'string') setConfText(reader.result)
+    }
+    reader.readAsText(file)
+  }
+
+  function pickCustomConf() {
+    const trimmed = confText.trim()
+    if (!trimmed) {
+      setError('Вставьте содержимое файла .conf или выберите файл.')
+      return
+    }
+    setError('')
+    const tName = confName.trim() || 'conf_replace'
+    setPick({
+      provider: 'conf',
+      option: { id: tName, label: `Свой .conf (${tName})` },
+      conf: trimmed,
+      tunnelName: confName.trim(),
+    })
+  }
+
   const showForm = view.idle && !starting
 
   return (
@@ -113,8 +170,9 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
           Заменить конфиг <Q>{tunnel.name || tunnel.title || tunnel.id}</Q>
         </h1>
         <p class="router-lastseen">
-          Новый VPN-туннель встанет рядом, и только когда он заработает, правила <Q>{policyName}</Q>{' '}
-          перейдут на него. Прежний останется на роутере выключенным.
+          {hasPolicy
+            ? <>Новый VPN-туннель встанет рядом, и только когда он заработает, правила <Q>{policyName}</Q> и привязанные домены/IP перейдут на него. Прежний останется на роутере выключенным.</>
+            : <>Новый VPN-туннель встанет рядом, и только когда он заработает, правила маршрутизации с прежнего туннеля перейдут на него. Прежний останется на роутере выключенным.</>}
         </p>
 
         {error && <p class="state state-error">{error}</p>}
@@ -177,7 +235,8 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
                   «route_policy_promote» -- имя внутренней команды бэкенда,
                   которого нет ни в одном экране роутера и которое человеку
                   сверять не с чем. У политики опознаётся она сама -- по имени. */}
-              <DataRow title="Набор правил" value={policyName} />
+              {hasPolicy && <DataRow title="Набор правил" value={policyName} />}
+              <DataRow title="Правила доменов/IP" value={effectiveRebind ? 'перенести на новый' : 'не трогать'} />
               <p class="card-foot">
                 Шесть шагов: выпустить настройки, поднять новый VPN-туннель рядом, дождаться
                 обмена ключами, перевести правила, проверить адрес выхода и только потом выключить
@@ -185,6 +244,14 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
                 никуда не денется.
               </p>
             </div>
+            {hasPolicy && (
+              <div class="card">
+                <label class="field-check">
+                  <input type="checkbox" checked={rebindRules} onInput={(e) => setRebindRules(e.currentTarget.checked)} />
+                  {' '}Перенести также индивидуальные правила (DNS и статика) с прежнего туннеля
+                </label>
+              </div>
+            )}
             <div class="action-row">
               <button type="button" class="btn btn-primary" disabled={starting} onClick={start}>
                 {starting ? 'Запускаем…' : 'Заменить конфиг'}
@@ -234,6 +301,73 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
                 </Section>
               )
             })}
+            {awg3Panels.map((p) => (
+              <Section key={`awg3-${p.id}`} title={`Панель VPN-сервера: ${p.label || p.id}`}>
+                <ul class="card list-reset">
+                  {(p.ifaces ?? []).map((ifc) => (
+                    <ListRow
+                      key={ifc.id}
+                      title={ifc.title || ifc.id}
+                      sub={`новый пир на ${ifc.id}`}
+                      onClick={() => setPick({
+                        provider: 'awg3panel',
+                        instanceID: p.id,
+                        option: { id: ifc.id, label: `${p.label || p.id} (${ifc.title || ifc.id})` },
+                      })}
+                    />
+                  ))}
+                </ul>
+              </Section>
+            ))}
+            {selfhosted.length > 0 && (
+              <Section title="Свои VPN-серверы (Self-Hosted)">
+                <ul class="card list-reset">
+                  {selfhosted.map((inst) => (
+                    <ListRow
+                      key={inst.id}
+                      title={inst.label || inst.endpoint_host || inst.id}
+                      sub={inst.endpoint_host ? `${inst.endpoint_host}:${inst.endpoint_port}` : inst.id}
+                      onClick={() => setPick({
+                        provider: 'selfhosted',
+                        instanceID: inst.id,
+                        option: { id: inst.id, label: inst.label || inst.id },
+                      })}
+                    />
+                  ))}
+                </ul>
+              </Section>
+            )}
+            <Section title="Свой файл .conf">
+              <div class="card">
+                <div class="field">
+                  <label for="replace-conf-file">Файл конфигурации (.conf)</label>
+                  <input id="replace-conf-file" type="file" accept=".conf,.txt" onChange={handleConfFile} />
+                </div>
+                <div class="field">
+                  <label for="replace-conf-name">Имя нового VPN-туннеля (необязательно)</label>
+                  <input
+                    id="replace-conf-name"
+                    type="text"
+                    placeholder="conf_replace"
+                    value={confName}
+                    onInput={(e) => setConfName(e.currentTarget.value)}
+                  />
+                </div>
+                <div class="field">
+                  <label for="replace-conf-text">Или вставьте текст .conf</label>
+                  <textarea
+                    id="replace-conf-text"
+                    rows={4}
+                    placeholder="[Interface]&#10;PrivateKey = ...&#10;[Peer]&#10;PublicKey = ..."
+                    value={confText}
+                    onInput={(e) => setConfText(e.currentTarget.value)}
+                  />
+                </div>
+                <button type="button" class="btn btn-ghost btn-wide" onClick={pickCustomConf}>
+                  Использовать свой .conf
+                </button>
+              </div>
+            </Section>
           </>
         )}
       </div>

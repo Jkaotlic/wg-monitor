@@ -60,6 +60,9 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
           otherAlert={strip ? otherAlertRouter(routers, nav.routerID) : null}
           onOpenRouter={(id) => dispatch({ type: 'router', id })}
           onOpenService={() => dispatch({ type: 'manage', section: 'service' })}
+          isAdmin={Boolean(isAdmin)}
+          onOpenDNSReset={() => dispatch({ type: 'overlay', overlay: 'dnsreset', params: { returnTo: 'router' } })}
+          onOpenSpace={() => dispatch({ type: 'overlay', overlay: 'space', params: { returnTo: 'router' } })}
         />
       )
     }

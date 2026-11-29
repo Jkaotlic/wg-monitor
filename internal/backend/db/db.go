@@ -138,6 +138,10 @@ func Open(path string) (*DB, error) {
 		d.Close()
 		return nil, fmt.Errorf("drop legacy idx_events_user_check_ts: %w", err)
 	}
+	if err := migrateLatestEventsBackfill(d); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("migrate latest_events backfill: %w", err)
+	}
 	if err := restrictFilePerms(path); err != nil {
 		d.Close()
 		return nil, err
@@ -366,6 +370,35 @@ func migrateReviveNotifiedAutoError(d *sql.DB) error {
 func migrateUpdateRemindersNotifiedAt(d *sql.DB) error {
 	return addColumnIfMissing(d, "router_update_reminders", "notified_at",
 		`ALTER TABLE router_update_reminders ADD COLUMN notified_at TIMESTAMP`)
+}
+
+// migrateLatestEventsBackfill populates latest_events once when upgrading an
+// existing database that already contains historical rows in events.
+func migrateLatestEventsBackfill(d *sql.DB) error {
+	var leCount int
+	if err := d.QueryRow(`SELECT count(*) FROM latest_events`).Scan(&leCount); err != nil {
+		return err
+	}
+	if leCount > 0 {
+		return nil
+	}
+	var evExists int
+	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM events LIMIT 1)`).Scan(&evExists); err != nil {
+		return err
+	}
+	if evExists == 0 {
+		return nil
+	}
+	_, err := d.Exec(`
+		INSERT OR IGNORE INTO latest_events(user_id, check_name, event_id, status, details_json, ts)
+		SELECT user_id, check_name, id, status, COALESCE(details_json, ''), ts
+		FROM (
+			SELECT id, user_id, check_name, status, details_json, ts,
+			       ROW_NUMBER() OVER (PARTITION BY user_id, check_name ORDER BY ts DESC, id DESC) AS rn
+			FROM events
+		)
+		WHERE rn = 1`)
+	return err
 }
 
 func addColumnIfMissing(d *sql.DB, table, column, alter string) error {

@@ -46,6 +46,8 @@ func main() {
 		cmdListUsers(os.Args[2:])
 	case "bind-tg-user":
 		cmdBindTGUser(os.Args[2:])
+	case "doctor":
+		cmdDoctor(os.Args[2:])
 	case "version":
 		fmt.Println(Version)
 	default:
@@ -63,6 +65,7 @@ Usage:
   wg-monitor-cli show-discovered-dns [--awg-manager-url URL] [--ndmc PATH]
   wg-monitor-cli bind-tg-user --nickname=NAME --tg-id=N [--db PATH]
   wg-monitor-cli bind-tg-user --nickname=NAME --clear [--db PATH]
+  wg-monitor-cli doctor [--db PATH] [--backup-dir DIR]
   wg-monitor-cli version
 `
 }

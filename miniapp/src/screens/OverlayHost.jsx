@@ -255,7 +255,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
       }
       return <AgentConnectionScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} onClose={toManage} />
     case 'dnsreset':
-      return <DNSResetScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={toManage} />
+      return <DNSResetScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={params.returnTo === 'router' ? close : toManage} />
     case 'packages':
       // Как и подключение агента: адрес может открыть и не-админ.
       if (!isAdmin) {
@@ -279,7 +279,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
         )
       }
       const Screen = nav.overlay === 'porthop' ? PorthopScreen : SpaceScreen
-      return <Screen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={toManage} />
+      return <Screen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={params.returnTo === 'router' ? close : toManage} />
     }
     default:
       return null

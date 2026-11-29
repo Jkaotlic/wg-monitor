@@ -216,3 +216,85 @@ func TestPruneCommitsBoundedBatches(t *testing.T) {
 		t.Fatalf("retry: removed %d + %d, err=%v", n, rest, err)
 	}
 }
+
+func TestLatestEventsMaintainedOnInsertAndOutOfOrder(t *testing.T) {
+	d := newTestDB(t)
+	uid, err := d.Users().Insert("latest-order", strings.Repeat("aa", 32), "198.51.100.10", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := d.Events().Insert(uid, "dns", "fail", `{"msg":"new"}`, now); err != nil {
+		t.Fatal(err)
+	}
+	// Out-of-order older insert must not regress latest_events.
+	if err := d.Events().Insert(uid, "dns", "ok", `{"msg":"old"}`, now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	row, ok, err := d.Events().LatestEvent(uid, "dns")
+	if err != nil || !ok {
+		t.Fatalf("LatestEvent ok=%v err=%v", ok, err)
+	}
+	if row.Status != "fail" || row.DetailsJSON != `{"msg":"new"}` {
+		t.Fatalf("latest_events regressed on out-of-order insert: %+v", row)
+	}
+	latestTS, err := d.Events().LatestPerUser(uid)
+	if err != nil || !latestTS.Equal(now) {
+		t.Fatalf("LatestPerUser = %v, want %v (err=%v)", latestTS, now, err)
+	}
+}
+
+func TestLatestEventsBackfillOnExistingDB(t *testing.T) {
+	d := newTestDB(t)
+	uid, err := d.Users().Insert("backfill", strings.Repeat("bb", 32), "198.51.100.11", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := d.Events().Insert(uid, "tunnel_awg10", "ok", `{"v":1}`, now.Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Events().Insert(uid, "tunnel_awg10", "fail", `{"v":2}`, now); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate upgrading an existing DB whose latest_events table was empty.
+	if _, err := d.SQL().Exec(`DELETE FROM latest_events`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateLatestEventsBackfill(d.SQL()); err != nil {
+		t.Fatal(err)
+	}
+	row, ok, err := d.Events().LatestEvent(uid, "tunnel_awg10")
+	if err != nil || !ok {
+		t.Fatalf("LatestEvent after backfill: ok=%v err=%v", ok, err)
+	}
+	if row.Status != "fail" || row.DetailsJSON != `{"v":2}` || !row.TS.Equal(now) {
+		t.Fatalf("backfill picked wrong row: %+v", row)
+	}
+}
+
+func TestLatestEventsSurvivesEventsPrune(t *testing.T) {
+	d := newTestDB(t)
+	uid, err := d.Users().Insert("prune-latest", strings.Repeat("cc", 32), "198.51.100.12", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := d.Events().Insert(uid, "tunnel_awg11", "ok", `{"tunnel_name":"nl"}`, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Events().PruneBefore(time.Now().UTC().Add(-24 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.Events().LatestEventsByPrefix(uid, "tunnel_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].CheckName != "tunnel_awg11" {
+		t.Fatalf("LatestEventsByPrefix lost row after prune: %+v", rows)
+	}
+	sinceRows, err := d.Events().LatestEventsByPrefixSince(uid, "tunnel_", time.Now().UTC().Add(-time.Hour))
+	if err != nil || len(sinceRows) != 0 {
+		t.Fatalf("LatestEventsByPrefixSince should still enforce freshness filter: rows=%+v err=%v", sinceRows, err)
+	}
+}

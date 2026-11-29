@@ -247,6 +247,15 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   // Сбой загрузки не глотается (MINI-06): без вердикта проверок поднятый
   // интерфейс -- «состояние неизвестно», а не «работает».
   const [checksFailed, setChecksFailed] = useState(false)
+  const [checksRefreshSeq, setChecksRefreshSeq] = useState(0)
+  const checksTimerRef = useRef(null)
+  useLayoutEffect(() => () => { clearTimeout(checksTimerRef.current) }, [])
+  function refreshStatusAndChecks() {
+    requestTunnelStatus(run, deadline)
+    clearTimeout(checksTimerRef.current)
+    setChecksRefreshSeq((n) => n + 1)
+    checksTimerRef.current = setTimeout(() => { setChecksRefreshSeq((n) => n + 1) }, 1500)
+  }
   useEffect(() => {
     let alive = true
     fetchRouterChecksWithIncidents(routerID)
@@ -264,7 +273,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
     return () => {
       alive = false
     }
-  }, [routerID, result])
+  }, [routerID, result, checksRefreshSeq])
 
   const freshnessOptions = useTunnelFreshness(checks?.clockOffsetMs)
   const shown = withOpenAlarms(
@@ -312,7 +321,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   const resolvable = Boolean(view.active && (checks?.tunnels ?? []).some((c) => c.tunnel_id === view.active.id))
   const replaceFromHero = Boolean(openLayer && resolvable && view.policyName && !list.some((t) => t.id === view.active.id))
 
-  const replaceTunnel = layerParams.tunnel ?? (resolvable && view.policyName ? view.active : null)
+  const replaceTunnel = layerParams.tunnel ?? (resolvable ? view.active : null)
   const replaceBack = layerParams.returnTo === 'router' ? 'Роутер' : layerParams.returnTo === 'tunnel' ? 'VPN-туннель' : 'VPN-туннели'
   const openReplaceCabinet = (tab) => openLayer('cabinet', { tab, returnTo: 'replace', returnParams: layerParams })
   const readingTarget = ['idle', 'loading'].includes(phase) || (snapshot && !checks && !checksFailed)
@@ -349,7 +358,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
               buttonLabel: up ? 'Выключить' : 'Включить',
               danger: up,
               asleep,
-              onDone: () => requestTunnelStatus(run, deadline),
+              onDone: refreshStatusAndChecks,
             }),
           )
         }
@@ -378,7 +387,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
               args: { tunnel_id: t.tunnelID ?? t.id },
               buttonLabel: 'Перезапустить',
               asleep,
-              onDone: () => requestTunnelStatus(run, deadline),
+              onDone: refreshStatusAndChecks,
             }),
           )
         }
@@ -642,11 +651,11 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
           role={role}
           openSheet={openSheet}
           onClose={closeLayer}
-          onChanged={() => requestTunnelStatus(run, deadline)}
+          onChanged={refreshStatusAndChecks}
           onOpenRebind={onOpenRebind}
-          onRestart={() => requestTunnelStatus(run, deadline)}
-          canReplace={Boolean(resolvable && view.policyName && view.active.id === layerParams.tunnelID)}
-          onReplace={() => openLayer('replace', { tunnel: view.active, policyName: view.policyName, returnTo: 'tunnel', returnParams: { tunnelID: layerParams.tunnelID } })}
+          onRestart={refreshStatusAndChecks}
+          canReplace={Boolean(listByID.has(layerParams.tunnelID) || (resolvable && view.active?.id === layerParams.tunnelID))}
+          onReplace={() => openLayer('replace', { tunnel: listByID.get(layerParams.tunnelID) ?? view.active, policyName: view.policyName, returnTo: 'tunnel', returnParams: { tunnelID: layerParams.tunnelID } })}
         />
       )}
 
@@ -673,7 +682,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
           policyName={layerParams.policyName ?? view.policyName}
           backLabel={replaceBack}
           onClose={closeLayer}
-          onDone={() => requestTunnelStatus(run, deadline)}
+          onDone={refreshStatusAndChecks}
           onOpenCabinet={openReplaceCabinet}
           onOpenTunnel={(tunnelID) => (tunnelID ? openLayer('tunnel', { tunnelID }) : closeLayer())}
         />
@@ -686,7 +695,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
           snapshot={snapshot}
           onClose={closeLayer}
           backLabel={layerParams.returnTo === 'cabinet' ? 'Кабинет' : 'VPN-туннели'}
-          onImported={() => requestTunnelStatus(run, deadline)}
+          onImported={refreshStatusAndChecks}
         />
       )}
     </div>

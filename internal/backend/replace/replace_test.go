@@ -701,3 +701,77 @@ func TestReplace_ImportPartialStillImported(t *testing.T) {
 		t.Fatalf("новый туннель awg21 не опознан из ответа partial: %+v", origin.rows)
 	}
 }
+
+func TestReplace_RebindRulesWithoutPolicyAndSkipOrigin(t *testing.T) {
+	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
+		"tunnel_import":    {Status: "ok", Output: `✅ Туннель "my_tun" создан (id=awg21)`},
+		"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.19"},
+		"check_direct":     {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+	}}
+	origin := &fakeOrigin{}
+	notes := &noteLog{}
+	d := deps(t, cmd, fakeCabinet{}, origin, notes)
+	req := startReq()
+	req.Provider = "conf"
+	req.PolicyName = ""
+	req.RebindRules = true
+	req.SkipOrigin = true
+	req.IssueFunc = func(context.Context) (Issued, error) {
+		return Issued{TunnelName: "my_tun", Conf: []byte("[Interface]\n"), Backend: "nativewg"}, nil
+	}
+	id, err := d.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitJob(t, d, id)
+	if job.State != provision.StateSuccess {
+		t.Fatalf("state=%s hint=%s steps=%+v", job.State, job.Hint, job.Steps)
+	}
+	rebindArgs := cmd.argsOf("route_rebind")
+	if rebindArgs == nil || rebindArgs["src_tunnel_id"] != "awg11" || rebindArgs["dst_tunnel_id"] != "awg21" {
+		t.Fatalf("route_rebind args = %+v", rebindArgs)
+	}
+	if cmd.argsOf("route_policy_promote") != nil {
+		t.Fatal("route_policy_promote must not run when PolicyName is empty")
+	}
+	if len(origin.rows) != 0 {
+		t.Fatalf("SkipOrigin must skip origin write, got %+v", origin.rows)
+	}
+	assertOwnerVocabulary(t, ownerReads(job, notes.wait(t, 1)))
+}
+
+func TestReplace_RollbackRebindsRulesBackOnVerifyFailure(t *testing.T) {
+	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
+		"tunnel_import":    {Status: "ok", Output: `✅ Туннель "my_tun" создан (id=awg21)`},
+		"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+		"check_direct":     {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+	}}
+	d := deps(t, cmd, fakeCabinet{}, &fakeOrigin{}, &noteLog{})
+	req := startReq()
+	req.Provider = "conf"
+	req.PolicyName = ""
+	req.RebindRules = true
+	req.SkipOrigin = true
+	req.IssueFunc = func(context.Context) (Issued, error) {
+		return Issued{TunnelName: "my_tun", Conf: []byte("[Interface]\n"), Backend: "nativewg"}, nil
+	}
+	id, err := d.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitJob(t, d, id)
+	if job.State != provision.StateFailed {
+		t.Fatalf("state=%s, want failed", job.State)
+	}
+	var rebinds []map[string]any
+	cmd.mu.Lock()
+	for _, c := range cmd.sent {
+		if c.Action == "route_rebind" {
+			rebinds = append(rebinds, c.Args)
+		}
+	}
+	cmd.mu.Unlock()
+	if len(rebinds) != 2 || rebinds[1]["src_tunnel_id"] != "awg21" || rebinds[1]["dst_tunnel_id"] != "awg11" {
+		t.Fatalf("rollback route_rebind missing or wrong: %+v", rebinds)
+	}
+}

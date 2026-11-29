@@ -174,3 +174,45 @@ func TestMiniappReplaceStatusEmptyWhenNeverRun(t *testing.T) {
 		t.Fatalf("статус = %+v", status)
 	}
 }
+
+func TestMiniappReplaceSupportsConfStaleTunnelAndRebindRules(t *testing.T) {
+	deps, ownedID, tgUser := replaceDeps(t)
+	// Seed a stale tunnel older than the 30-minute miniappEventsWindow.
+	staleAt := time.Now().UTC().Add(-2 * time.Hour)
+	if err := deps.DB.Events().Insert(ownedID, "tunnel_awg15", "ok", `{"tunnel_name":"stale"}`, staleAt); err != nil {
+		t.Fatal(err)
+	}
+	h := NewMux(deps)
+
+	confText := "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\nEndpoint = 198.51.100.5:51820\n"
+	body, _ := json.Marshal(map[string]any{
+		"provider":      "conf",
+		"old_tunnel_id": "awg15",
+		"rebind_rules":  true,
+		"tunnel_name":   "custom_nl",
+		"conf":          confText,
+	})
+	rec := postReplace(t, h, ownedID, tgUser, string(body))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("want 202 for conf + stale tunnel + rebind_rules, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMiniappReplaceSelfHostedAdminOnlyAndConfValidation(t *testing.T) {
+	deps, ownedID, tgUser := replaceDeps(t)
+	h := NewMux(deps)
+
+	// Non-admin must receive 404 for selfhosted replace (admin-only boundary).
+	rec := postReplace(t, h, ownedID, tgUser,
+		`{"provider":"selfhosted","instance_id":"srv1","old_tunnel_id":"awg11","policy_name":"HydraRoute"}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("selfhosted non-admin: want 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Broken .conf must return 400 invalid_conf.
+	badConf := postReplace(t, h, ownedID, tgUser,
+		`{"provider":"conf","old_tunnel_id":"awg11","rebind_rules":true,"conf":"not a wireguard config"}`)
+	if badConf.Code != http.StatusBadRequest {
+		t.Fatalf("bad conf: want 400, got %d: %s", badConf.Code, badConf.Body.String())
+	}
+}

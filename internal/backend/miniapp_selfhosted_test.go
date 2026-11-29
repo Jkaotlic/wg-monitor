@@ -206,22 +206,30 @@ func TestMiniappSendConfSelfHosted(t *testing.T) {
 	}
 }
 
-// Свой сервер не должен попасть в мастер замены и движок починки: перевыпуск
-// там плодил бы клиентов на VPS (спека цикла 3, решение 8).
+// Свой сервер по-прежнему НЕ попадает в автоматическую починку и
+// miniappVPNProviders (чтобы автомат не плодил клиентов на VPS). Ручной
+// мастер замены (POST /replace) для selfhosted разрешён строго админу.
 func TestSelfHostedIsNotAReplaceOrRepairProvider(t *testing.T) {
 	for _, p := range miniappVPNProviders {
 		if p == "selfhosted" {
-			t.Fatal("selfhosted в miniappVPNProviders -- мастер замены начнёт его перевыпускать")
+			t.Fatal("selfhosted в miniappVPNProviders -- автомат починки начнёт его перевыпускать")
 		}
 	}
 	deps, ownedID, tgUser := replaceDeps(t)
+	// Не-админ отсекается 404 до любой операции с selfhosted.
 	rec := postReplace(t, NewMux(deps), ownedID, tgUser, `{"provider":"selfhosted","option_id":"dacha","old_tunnel_id":"awg11","policy_name":"HydraRoute"}`)
 	var body struct {
 		Code string `json:"code"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if rec.Code != http.StatusBadRequest || body.Code != "unknown_provider" {
-		t.Fatalf("мастер замены принял свой сервер: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusNotFound || body.Code != "not_found" {
+		t.Fatalf("не-админ для selfhosted в мастере замены: %d %s", rec.Code, rec.Body.String())
+	}
+	// Админ при не настроенном SelfHosted получает 503 selfhosted_not_configured, а не unknown_provider.
+	adminRec := postReplace(t, NewMux(deps), ownedID, deps.TelegramAdminUserID, `{"provider":"selfhosted","instance_id":"dacha","old_tunnel_id":"awg11","policy_name":"HydraRoute"}`)
+	_ = json.Unmarshal(adminRec.Body.Bytes(), &body)
+	if adminRec.Code != http.StatusServiceUnavailable || body.Code != "selfhosted_not_configured" {
+		t.Fatalf("админ без SelfHosted: %d %s", adminRec.Code, adminRec.Body.String())
 	}
 }
 

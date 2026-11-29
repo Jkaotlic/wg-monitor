@@ -1,14 +1,18 @@
 package backend
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/Jkaotlic/wg-monitor/internal/backend/awg3panel"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/provision"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/replace"
+	"github.com/Jkaotlic/wg-monitor/internal/backend/selfhostedamnezia"
 )
 
 // Мастер замены конфига со стороны HTTP: запустить и посмотреть, как идёт.
@@ -20,9 +24,17 @@ import (
 type miniappReplaceReq struct {
 	Provider    string `json:"provider"`
 	OptionID    string `json:"option_id"`
+	InstanceID  string `json:"instance_id,omitempty"`
 	OldTunnelID string `json:"old_tunnel_id"`
 	PolicyName  string `json:"policy_name"`
+	RebindRules bool   `json:"rebind_rules,omitempty"`
+	TunnelName  string `json:"tunnel_name,omitempty"`
+	Conf        string `json:"conf,omitempty"`
 }
+
+func (miniappReplaceReq) String() string       { return miniappHiddenValue }
+func (miniappReplaceReq) GoString() string     { return miniappHiddenValue }
+func (miniappReplaceReq) LogValue() slog.Value { return slog.StringValue(miniappHiddenValue) }
 
 type miniappReplaceStep struct {
 	Name   string `json:"name"`
@@ -81,11 +93,13 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		provider := strings.ToLower(strings.TrimSpace(req.Provider))
-		known := false
-		for _, p := range miniappVPNProviders {
-			if p == provider {
-				known = true
-				break
+		known := provider == "awg3panel" || provider == "selfhosted" || provider == "conf"
+		if !known {
+			for _, p := range miniappVPNProviders {
+				if p == provider {
+					known = true
+					break
+				}
 			}
 		}
 		if !known {
@@ -97,14 +111,16 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 		if miniappAmneziaOff(w, provider, nil) {
 			return
 		}
-		if strings.TrimSpace(req.OptionID) == "" || strings.TrimSpace(req.OldTunnelID) == "" || strings.TrimSpace(req.PolicyName) == "" {
-			writeJSONError(w, http.StatusBadRequest, "missing_fields", "option_id, old_tunnel_id and policy_name are required")
+		oldTunnelID := strings.TrimSpace(req.OldTunnelID)
+		policyName := strings.TrimSpace(req.PolicyName)
+		if oldTunnelID == "" || (policyName == "" && !req.RebindRules) {
+			writeJSONError(w, http.StatusBadRequest, "missing_fields", "old_tunnel_id and either policy_name or rebind_rules are required")
 			return
 		}
-		// Заменяемый туннель проверяется по событиям ЭТОГО роутера -- та же
-		// граница, что у всех остальных туннельных действий: чужой или
-		// выдуманный идентификатор сюда не проходит.
-		if _, ok := miniappResolveTunnelArgs(d, routerID, strings.TrimSpace(req.OldTunnelID)); !ok {
+		// Заменяемый туннель проверяется по latest_events ЭТОГО роутера (без 30-минутного
+		// отсечения): чужой или выдуманный идентификатор не проходит, а давно
+		// остановленный или офлайн-туннель остаётся заменяемым.
+		if !miniappResolveKnownTunnel(d, routerID, oldTunnelID) {
 			writeJSONError(w, http.StatusBadRequest, "unknown_tunnel", "old_tunnel_id does not match a known tunnel on this router")
 			return
 		}
@@ -118,6 +134,104 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 			return
 		}
 
+		startReq := replace.StartReq{
+			RouterID:    routerID,
+			Nickname:    u.Nickname,
+			Provider:    provider,
+			OptionID:    strings.TrimSpace(req.OptionID),
+			OldTunnelID: oldTunnelID,
+			PolicyName:  policyName,
+			RebindRules: req.RebindRules,
+		}
+		switch provider {
+		case "awg3panel":
+			instID := strings.ToLower(strings.TrimSpace(req.InstanceID))
+			if d.Awg3Panels == nil {
+				writeMiniappCabinetError(w, http.StatusServiceUnavailable, "awg3_not_configured")
+				return
+			}
+			if !miniappCanIssueAwg3(d, telegramUserID, routerID, instID) {
+				writeMiniappDeployError(w, http.StatusNotFound, "not_found", "Роутер не найден")
+				return
+			}
+			iface := strings.TrimSpace(req.OptionID)
+			if instID == "" || iface == "" {
+				writeJSONError(w, http.StatusBadRequest, "missing_fields", "instance_id and option_id are required")
+				return
+			}
+			tunnelName := awg3panel.TunnelName(instID, iface)
+			panels := d.Awg3Panels
+			nickname := u.Nickname
+			startReq.OptionID = iface
+			startReq.SkipOrigin = true
+			startReq.IssueFunc = func(ctx context.Context) (replace.Issued, error) {
+				rc, err := panels.FreshConfigForRouter(ctx, instID, iface, nickname)
+				if err != nil {
+					return replace.Issued{}, err
+				}
+				return replace.Issued{TunnelName: tunnelName, Conf: rc.Conf, Backend: "nativewg"}, nil
+			}
+		case "selfhosted":
+			if !miniappIsAdmin(telegramUserID, d.TelegramAdminUserID) {
+				writeMiniappDeployError(w, http.StatusNotFound, "not_found", "Роутер не найден")
+				return
+			}
+			if d.SelfHosted == nil {
+				writeMiniappCabinetError(w, http.StatusServiceUnavailable, "selfhosted_not_configured")
+				return
+			}
+			instID := strings.TrimSpace(req.InstanceID)
+			if instID == "" {
+				writeJSONError(w, http.StatusBadRequest, "missing_fields", "instance_id is required")
+				return
+			}
+			sh := d.SelfHosted
+			clientName := miniappSelfHostedClientName(u.Nickname)
+			nickname := u.Nickname
+			startReq.OptionID = instID
+			startReq.SkipOrigin = true
+			startReq.IssueFunc = func(ctx context.Context) (replace.Issued, error) {
+				issued, inst, err := sh.Issue(ctx, instID, clientName)
+				if err != nil {
+					return replace.Issued{}, err
+				}
+				return replace.Issued{
+					TunnelName: selfhostedamnezia.TunnelName(inst.ID, nickname),
+					Conf:       issued.Config,
+					Backend:    "nativewg",
+				}, nil
+			}
+		case "conf":
+			rawConf := []byte(strings.TrimSpace(req.Conf))
+			if len(rawConf) == 0 || len(rawConf) > miniappImportMaxConf {
+				writeJSONError(w, http.StatusBadRequest, "invalid_conf", "conf is required and must be within limit")
+				return
+			}
+			if _, ok := parseMiniappImportConf(rawConf); !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_conf", "conf must contain valid [Interface] PrivateKey and [Peer] PublicKey")
+				return
+			}
+			tName := strings.ToLower(strings.TrimSpace(req.TunnelName))
+			if tName == "" {
+				tName = "conf_replace"
+			}
+			if !miniappImportNameRe.MatchString(tName) {
+				writeJSONError(w, http.StatusBadRequest, "invalid_name", "invalid tunnel_name")
+				return
+			}
+			confCopy := append([]byte(nil), rawConf...)
+			startReq.OptionID = tName
+			startReq.SkipOrigin = true
+			startReq.IssueFunc = func(context.Context) (replace.Issued, error) {
+				return replace.Issued{TunnelName: tName, Conf: confCopy, Backend: "nativewg"}, nil
+			}
+		default:
+			if startReq.OptionID == "" {
+				writeJSONError(w, http.StatusBadRequest, "missing_fields", "option_id is required")
+				return
+			}
+		}
+
 		// Версия агента -- та, о которой роутер сообщил сам в последнем
 		// отчёте. Мастер по ней решает, доживёт ли задание до конца: команд
 		// promote и tunnel_power у старого агента нет, а узнать это на
@@ -127,15 +241,8 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 		if u.LastDeployedVersion != nil {
 			agentVersion = *u.LastDeployedVersion
 		}
-		jobID, err := d.Replace.Start(replace.StartReq{
-			RouterID:     routerID,
-			Nickname:     u.Nickname,
-			Provider:     provider,
-			OptionID:     strings.TrimSpace(req.OptionID),
-			OldTunnelID:  strings.TrimSpace(req.OldTunnelID),
-			PolicyName:   strings.TrimSpace(req.PolicyName),
-			AgentVersion: agentVersion,
-		})
+		startReq.AgentVersion = agentVersion
+		jobID, err := d.Replace.Start(startReq)
 		if errors.Is(err, replace.ErrAgentTooOld) {
 			// Отказ по состоянию роутера, а не по форме запроса: экран должен
 			// сказать «обновите агента», а не «что-то пошло не так».
@@ -191,4 +298,16 @@ func miniappReplaceStatusHandler(d Deps) http.HandlerFunc {
 		}
 		_ = json.NewEncoder(w).Encode(miniappReplaceJobResp(job))
 	}
+}
+
+func miniappResolveKnownTunnel(d Deps, routerID int64, tunnelID string) bool {
+	tunnelID = strings.TrimSpace(tunnelID)
+	if tunnelID == "" {
+		return false
+	}
+	if _, ok := miniappResolveTunnelArgs(d, routerID, tunnelID); ok {
+		return true
+	}
+	_, ok, err := d.DB.Events().LatestEvent(routerID, miniappTunnelPrefix+tunnelID)
+	return err == nil && ok
 }

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 
-const mocks = vi.hoisted(() => ({ accounts: [], role: 'owner', settingsFail: false, job: null }))
+const mocks = vi.hoisted(() => ({ accounts: [], awg3: [], selfhosted: [], role: 'owner', settingsFail: false, job: null, starts: [] }))
 
 vi.mock('../src/api.js', async (importOriginal) => {
   const real = await importOriginal()
@@ -11,8 +11,13 @@ vi.mock('../src/api.js', async (importOriginal) => {
     ...real,
     fetchReplaceStatus: () => Promise.resolve(mocks.job),
     fetchVPNAccounts: () => Promise.resolve({ accounts: structuredClone(mocks.accounts) }),
+    fetchAwg3Issuable: () => Promise.resolve({ panels: structuredClone(mocks.awg3) }),
+    fetchSelfhosted: () => Promise.resolve({ instances: structuredClone(mocks.selfhosted) }),
     fetchRouterSettings: () => (mocks.settingsFail ? Promise.reject(new Error('net')) : Promise.resolve({ role: mocks.role })),
-    startReplace: () => Promise.resolve({ steps: [] }),
+    startReplace: (routerID, body) => {
+      mocks.starts.push([routerID, body])
+      return Promise.resolve({ steps: [] })
+    },
   }
 })
 
@@ -57,9 +62,12 @@ async function mount(props = {}) {
 
 beforeEach(() => {
   mocks.accounts = [structuredClone(FULL)]
+  mocks.awg3 = []
+  mocks.selfhosted = []
   mocks.role = 'owner'
   mocks.settingsFail = false
   mocks.job = null
+  mocks.starts = []
 })
 
 describe('кабинеты в мастере замены', () => {
@@ -113,6 +121,52 @@ describe('мастер замены: что осталось на роутере
     mocks.job = { job_id: 'j1', state: 'success', steps: [], hint: 'готово' }
     const { root } = await mount()
     expect(root.querySelector('.replace-leftover')).toBe(null)
+    render(null, root)
+  })
+})
+
+describe('универсальный перевыпуск: awg3, selfhosted, .conf и rebind_rules', () => {
+  it('показывает awg3-панели и отправляет instance_id + rebind_rules', async () => {
+    mocks.accounts = []
+    mocks.awg3 = [{ id: 'p1', label: 'Frankfurt', ifaces: [{ id: 'awg0', title: 'AWG 3.0' }] }]
+    const { root } = await mount()
+    const row = [...root.querySelectorAll('.list-row')].find((r) => r.textContent.includes('AWG 3.0'))
+    expect(row).toBeTruthy()
+    await act(async () => row.click())
+    await act(async () => button(root, 'Заменить конфиг').click())
+    expect(mocks.starts).toHaveLength(1)
+    expect(mocks.starts[0][1]).toMatchObject({
+      provider: 'awg3panel',
+      instance_id: 'p1',
+      option_id: 'awg0',
+      old_tunnel_id: 'Wireguard0',
+      policy_name: 'VPN',
+      rebind_rules: true,
+    })
+    render(null, root)
+  })
+
+  it('показывает selfhosted только админу и разрешает .conf без policyName', async () => {
+    mocks.accounts = []
+    mocks.selfhosted = [{ id: 'vps1', label: 'My VPS', endpoint_host: '203.0.113.9', endpoint_port: 443, enabled: true }]
+    mocks.role = 'admin'
+    const { root } = await mount({ policyName: '' })
+    expect(root.textContent).toContain('My VPS')
+    const ta = root.querySelector('#replace-conf-text')
+    await act(async () => {
+      ta.value = '[Interface]\nPrivateKey = k\n[Peer]\nPublicKey = p\n'
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => button(root, 'Использовать свой .conf').click())
+    await act(async () => button(root, 'Заменить конфиг').click())
+    expect(mocks.starts).toHaveLength(1)
+    expect(mocks.starts[0][1]).toMatchObject({
+      provider: 'conf',
+      policy_name: '',
+      rebind_rules: true,
+      old_tunnel_id: 'Wireguard0',
+    })
+    expect(mocks.starts[0][1].conf).toContain('[Interface]')
     render(null, root)
   })
 })

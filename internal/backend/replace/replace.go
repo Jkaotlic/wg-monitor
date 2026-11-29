@@ -122,6 +122,14 @@ type StartReq struct {
 	// (users.last_seen_agent_version). Пустая строка -- «не сообщал»,
 	// и это НЕ повод отказывать: см. MinAgentVersion.
 	AgentVersion string
+	// IssueFunc overrides d.Cabinet.IssueConfig for providers outside
+	// Cabinet (awg3panel, selfhosted, direct .conf upload).
+	IssueFunc func(ctx context.Context) (Issued, error)
+	// SkipOrigin skips recording tunnel_config_origin when true.
+	SkipOrigin bool
+	// RebindRules also rebinds per-domain DNS and static IP rules from
+	// OldTunnelID to the newly imported tunnel via route_rebind.
+	RebindRules bool
 }
 
 // MinAgentVersion -- версия агента, ниже которой мастер не начинает работу.
@@ -245,6 +253,7 @@ type runState struct {
 	NewTunnelName string
 	Imported      bool
 	Promoted      bool
+	Rebound       bool
 	// Retire -- чем кончилось выключение прежнего VPN-туннеля: retireDone,
 	// retireUnconfirmed (partial: команду принял, остановку не увидел) или
 	// retireFailed. Итог в личку говорит именно это.
@@ -260,7 +269,15 @@ const (
 func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *runState) error {
 	// 1. Конфиг выпускает сервер: клиент передал только выбор.
 	d.step(jobID, StepIssue, provision.StepActive, "спрашиваем кабинет")
-	issued, err := d.Cabinet.IssueConfig(ctx, req.RouterID, req.Provider, req.OptionID)
+	var (
+		issued Issued
+		err    error
+	)
+	if req.IssueFunc != nil {
+		issued, err = req.IssueFunc(ctx)
+	} else {
+		issued, err = d.Cabinet.IssueConfig(ctx, req.RouterID, req.Provider, req.OptionID)
+	}
 	if err != nil {
 		d.step(jobID, StepIssue, provision.StepFailed, err.Error())
 		return fmt.Errorf("кабинет не выдал конфиг: %w", err)
@@ -320,19 +337,43 @@ func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *ru
 	}
 	d.step(jobID, StepHandshake, provision.StepDone, "ключами обменялся, канал живой")
 
-	// 4. Главным делаем звено в политике, а не глобальный маршрут по
-	// умолчанию: трафик, ради которого меняют конфиг, идёт политикой.
-	// Человеку политика известна как общий набор правил.
-	d.step(jobID, StepPromote, provision.StepActive, "переводим общий набор правил на новый VPN-туннель")
-	if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
-		"policy_name": req.PolicyName,
-		"tunnel_id":   state.NewTunnelID,
-	}); err != nil {
-		d.step(jobID, StepPromote, provision.StepFailed, err.Error())
-		return fmt.Errorf("не удалось перевести общий набор на новый VPN-туннель: %w", err)
+	// 4. Главным делаем звено в политике и/или переносим индивидуальные правила.
+	d.step(jobID, StepPromote, provision.StepActive, "переводим маршрутизацию на новый VPN-туннель")
+	if req.PolicyName != "" {
+		if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
+			"policy_name": req.PolicyName,
+			"tunnel_id":   state.NewTunnelID,
+		}); err != nil {
+			d.step(jobID, StepPromote, provision.StepFailed, err.Error())
+			return fmt.Errorf("не удалось перевести общий набор на новый VPN-туннель: %w", err)
+		}
+		state.Promoted = true
 	}
-	state.Promoted = true
-	d.step(jobID, StepPromote, provision.StepDone, "общий набор «"+req.PolicyName+"» идёт через «"+state.NewTunnelName+"»")
+	rebindNote := ""
+	if req.RebindRules && req.OldTunnelID != "" {
+		if _, err := d.command(ctx, req.RouterID, "route_rebind", map[string]any{
+			"src_tunnel_id": req.OldTunnelID,
+			"dst_tunnel_id": state.NewTunnelID,
+		}); err != nil {
+			if req.PolicyName == "" {
+				d.step(jobID, StepPromote, provision.StepFailed, err.Error())
+				return fmt.Errorf("не удалось перенести правила на новый VPN-туннель: %w", err)
+			}
+			rebindNote = " (правила домена/IP не перенеслись: " + err.Error() + ")"
+		} else {
+			state.Rebound = true
+		}
+	}
+	switch {
+	case req.PolicyName != "" && state.Rebound:
+		d.step(jobID, StepPromote, provision.StepDone, "общий набор «"+req.PolicyName+"» и правила идут через «"+state.NewTunnelName+"»")
+	case req.PolicyName != "":
+		d.step(jobID, StepPromote, provision.StepDone, "общий набор «"+req.PolicyName+"» идёт через «"+state.NewTunnelName+"»"+rebindNote)
+	case state.Rebound:
+		d.step(jobID, StepPromote, provision.StepDone, "правила маршрутизации переведены на «"+state.NewTunnelName+"»")
+	default:
+		d.step(jobID, StepPromote, provision.StepDone, "правила маршрутизации не переключались")
+	}
 
 	// 5. Рукопожатия мало: оно бывает и при не ходящем трафике. Критерий --
 	// адрес выхода сменился и отличается от прямого.
@@ -345,6 +386,11 @@ func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *ru
 	d.step(jobID, StepVerify, provision.StepDone, verdict)
 
 	// 6. Прежний туннель выключается, но остаётся: откат возможен всегда.
+	if req.OldTunnelID == "" {
+		state.Retire = retireDone
+		d.step(jobID, StepRetire, provision.StepDone, "прежний VPN-туннель не указан")
+		return nil
+	}
 	d.step(jobID, StepRetire, provision.StepActive, "выключаем прежний VPN-туннель")
 	if _, err := d.command(ctx, req.RouterID, "tunnel_power", map[string]any{
 		"tunnel_id": req.OldTunnelID,
@@ -389,7 +435,7 @@ func (d Deps) analyze(ctx context.Context, jobID string, routerID int64, conf []
 }
 
 func (d Deps) finish(ctx context.Context, jobID string, req StartReq, state *runState) {
-	if d.Origin != nil {
+	if d.Origin != nil && !req.SkipOrigin {
 		if err := d.Origin.Record(req.RouterID, state.NewTunnelID, state.NewTunnelName, req.Provider, req.OptionID, d.now()); err != nil && d.Logger != nil {
 			d.Logger.Warn("replace: origin not recorded", "err", err)
 		}
@@ -398,9 +444,15 @@ func (d Deps) finish(ctx context.Context, jobID string, req StartReq, state *run
 		d.Logger.Info("replace done", "job_id", jobID, "nickname", req.Nickname,
 			"new_tunnel", state.NewTunnelID, "new_name", state.NewTunnelName)
 	}
+	routeSummary := "маршрутизация идёт через «" + state.NewTunnelName + "»"
+	if req.PolicyName != "" {
+		routeSummary = "общий набор «" + req.PolicyName + "» идёт через «" + state.NewTunnelName + "»"
+	} else if state.Rebound {
+		routeSummary = "правила маршрутизации идут через «" + state.NewTunnelName + "»"
+	}
 	d.Store.Update(jobID, func(j *provision.Job) {
 		j.State = provision.StateSuccess
-		j.Hint = "готово: общий набор «" + req.PolicyName + "» идёт через «" + state.NewTunnelName + "»"
+		j.Hint = "готово: " + routeSummary
 	})
 	old := "прежний VPN-туннель выключен и остался на роутере."
 	switch state.Retire {
@@ -410,8 +462,8 @@ func (d Deps) finish(ctx context.Context, jobID string, req StartReq, state *run
 		old = "прежний VPN-туннель выключить не удалось: он остался включённым, выключить его можно на экране туннелей."
 	}
 	d.notify(ctx, req.RouterID, fmt.Sprintf(
-		"Замена конфига завершена.\nНовый VPN-туннель «%s» работает: общий набор «%s» идёт через него, %s",
-		state.NewTunnelName, req.PolicyName, old))
+		"Замена конфига завершена.\nНовый VPN-туннель «%s» работает: %s, %s",
+		state.NewTunnelName, routeSummary, old))
 }
 
 // rollback возвращает роутер в исходное состояние: политику -- прежнему
@@ -419,7 +471,17 @@ func (d Deps) finish(ctx context.Context, jobID string, req StartReq, state *run
 // удаление необратимо, а разбираться с ним человек будет на своём экране.
 func (d Deps) rollback(ctx context.Context, jobID string, req StartReq, state *runState, cause error) {
 	notes := []string{}
-	if state.Promoted && req.OldTunnelID != "" {
+	if state.Rebound && req.OldTunnelID != "" && state.NewTunnelID != "" {
+		if _, err := d.command(ctx, req.RouterID, "route_rebind", map[string]any{
+			"src_tunnel_id": state.NewTunnelID,
+			"dst_tunnel_id": req.OldTunnelID,
+		}); err != nil {
+			notes = append(notes, "вернуть правила маршрутизации на прежний VPN-туннель не удалось: "+err.Error())
+		} else {
+			notes = append(notes, "правила маршрутизации возвращены на прежний VPN-туннель")
+		}
+	}
+	if state.Promoted && req.OldTunnelID != "" && req.PolicyName != "" {
 		if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
 			"policy_name": req.PolicyName,
 			"tunnel_id":   req.OldTunnelID,

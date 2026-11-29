@@ -76,7 +76,10 @@ type Runner struct {
 	// до и после действия, чтобы окно тишины считалось от конца долгой
 	// команды. nil -- никто не слушает.
 	OnCommand func(cmd wire.Command)
-	AwgClient *awgmgr.Client
+	// OnMutationDone fires after a mutating command completes with status ok or partial
+	// so the agent can invalidate caches and wake the reporter for fresh telemetry.
+	OnMutationDone func(action string)
+	AwgClient      *awgmgr.Client
 	// ForceRecheck -- внеплановый отчёт для force_recheck («Проверить ещё
 	// раз», reporter.ForceReport): без Resumed (AG-05), со свежим пингчеком.
 	// Ошибка -- отчёт не дошёл до сервера, проверка на бэкенде не обновилась.
@@ -439,7 +442,20 @@ func (r *Runner) Execute(ctx context.Context, cmd wire.Command) wire.CommandResu
 			res.Payload = b
 		}
 	}
+	if r.OnMutationDone != nil && (status == "ok" || status == "partial") && isMutatingAction(cmd.Action) {
+		r.OnMutationDone(cmd.Action)
+	}
 	return res
+}
+
+func isMutatingAction(action string) bool {
+	switch action {
+	case "tunnel_power", "tunnel_restart", "tunnel_import", "tunnel_delete",
+		"route_rebind", "route_policy_promote", "dns_reset", "entware_clean_run", "restart_tunnel":
+		return true
+	default:
+		return false
+	}
 }
 
 // commandPayload -- структурный ответ действия в CommandResult.Payload

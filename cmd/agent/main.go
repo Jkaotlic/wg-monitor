@@ -167,6 +167,16 @@ func main() {
 	if unstickWatcher != nil {
 		runner.OnCommand = unstickWatcher.NoteCommand
 	}
+	runner.OnMutationDone = func(action string) {
+		if action == "entware_clean_run" {
+			for _, c := range singleChecks {
+				if es, ok := c.(*checks.EntwareSpaceCheck); ok {
+					es.Invalidate()
+				}
+			}
+		}
+		rep.RequestWake()
+	}
 	loop := cmdloop.New(client, runner, 30)
 	loop.SetResultCachePath(cfg.State.CommandResultPath())
 	waitCmdLoop := runLoopBounded(ctx, loop.Run, 15*time.Second, "cmdloop", logger)
@@ -405,6 +415,7 @@ func buildSingleChecks(cfg *agent.Config, awgClient *awgmgr.Client, logger *slog
 		buildDNSCheck(cfg, awgClient, logger),
 		// По указателю: вердикт кешируется в самой проверке.
 		buildDNSSplitCheck(awgClient),
+		&checks.EntwareSpaceCheck{},
 	}
 	if cfg.ExternalReach.Enabled {
 		if er := buildExternalReachCheck(cfg, awgClient, logger); er != nil {

@@ -285,7 +285,7 @@ function IncidentCard({ routerID, incident, onUpdate, asleep, onDone, openSheet,
   )
 }
 
-export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab, openLayer, repairOpen = false, otherAlert = null, onOpenRouter, onOpenService, onOpenRoutes, onOpenReplace }) {
+export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab, openLayer, repairOpen = false, otherAlert = null, onOpenRouter, onOpenService, onOpenRoutes, onOpenReplace, isAdmin = false, onOpenDNSReset, onOpenSpace }) {
   const { wide } = useContext(AppContext)
   const [clockOffsetMs, setClockOffsetMs] = useState(null)
   const freshness = useTunnelFreshness(clockOffsetMs)
@@ -592,6 +592,26 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
       </section>
     ) : null
 
+  const spaceCheck = (checks ?? []).find((c) => c.check_name === 'entware_space')
+  const spaceLow = Boolean(isAdmin && onOpenSpace && spaceCheck && (spaceCheck.status === 'fail' || spaceCheck.details?.low === true))
+  const dnsBad = Boolean(isAdmin && onOpenDNSReset && (checks ?? []).some((c) => (c.check_name === 'dns_split' || c.check_name === 'dns_ru') && c.status === 'fail'))
+
+  const quickFixBlock =
+    spaceLow || dnsBad ? (
+      <div class="card card-stack" style="margin-top:12px">
+        {spaceLow && (
+          <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenSpace}>
+            Мало места на накопителе Entware — проверить и очистить
+          </button>
+        )}
+        {dnsBad && (
+          <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenDNSReset}>
+            Проблема с DNS — открыть эталонный DNS
+          </button>
+        )}
+      </div>
+    ) : null
+
   const vpnActions = (
     <nav class="router-actions" aria-label="Управление VPN">
       {onOpenRoutes && <NavCard title="Маршруты" onClick={onOpenRoutes} />}
@@ -653,6 +673,7 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
         {incidentsBlock}
         {backupBlock}
         {vpnActions}
+        {quickFixBlock}
         {maintBlock}
         {checksBlock}
         {statsBlock}
@@ -668,6 +689,7 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
         {heroBlock}
         {backupBlock}
         {vpnActions}
+        {quickFixBlock}
         {maintBlock}
         {checksBlock}
         {statsBlock}

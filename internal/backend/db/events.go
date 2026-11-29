@@ -25,7 +25,7 @@ func (e *EventsRepo) Insert(userID int64, checkName, status, detailsJSON string,
 // Returns zero time and nil error if the user has no events yet.
 func (e *EventsRepo) LatestPerUser(userID int64) (time.Time, error) {
 	var tsStr sql.NullString
-	err := e.d.Reader().QueryRow(`SELECT MAX(ts) FROM events WHERE user_id = ?`, userID).Scan(&tsStr)
+	err := e.d.Reader().QueryRow(`SELECT MAX(ts) FROM latest_events WHERE user_id = ?`, userID).Scan(&tsStr)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return time.Time{}, nil
@@ -44,7 +44,7 @@ func (e *EventsRepo) LatestReportContact(ctx context.Context, userID int64) (tim
 	var lastSeen sql.NullTime
 	var event sql.NullString
 	err := e.d.Reader().QueryRowContext(ctx, `SELECT last_seen_at,
-		(SELECT MAX(ts) FROM events WHERE user_id = users.id)
+		(SELECT MAX(ts) FROM latest_events WHERE user_id = users.id)
 		FROM users WHERE id = ?`, userID).Scan(&lastSeen, &event)
 	if err != nil {
 		return time.Time{}, err
@@ -62,15 +62,9 @@ func (e *EventsRepo) LatestReportContact(ctx context.Context, userID int64) (tim
 }
 
 // LatestPerUserAll returns one (user_id → MAX(ts)) entry per user that has at
-// least one event. Used by the heartbeat watcher to replace its N+1 loop
-// (PERF-03/DB-09). Users with no events at all are absent from the map.
-//
-// PERF-01: зовётся каждые 30 с. Прежний GROUP BY по events проходил индекс
-// целиком (2 млн строк: 1,19 с на живой базе при пуле в одно соединение, и всё
-// это время база занята). Коррелированный подзапрос по users -- один поиск
-// MAX(ts) по индексу (user_id, ts) на роутер: 0,0 с. События роутера, которого
-// уже нет в users, сюда больше не попадают -- их никто и не спрашивал.
-const latestPerUserAllQuery = `SELECT u.id, (SELECT MAX(e.ts) FROM events e WHERE e.user_id = u.id) FROM users u`
+// least one event. Uses latest_events(user_id, ts DESC) index seek per user.
+// Users with no events at all are absent from the map.
+const latestPerUserAllQuery = `SELECT u.id, (SELECT MAX(le.ts) FROM latest_events le WHERE le.user_id = u.id) FROM users u`
 
 func (e *EventsRepo) LatestPerUserAll() (map[int64]time.Time, error) {
 	rows, err := e.d.Reader().Query(latestPerUserAllQuery)
@@ -105,10 +99,9 @@ func (e *EventsRepo) LatestEvent(userID int64, checkName string) (EventRow, bool
 	var r EventRow
 	var tsStr string
 	err := e.d.Reader().QueryRow(
-		`SELECT id, user_id, check_name, status, details_json, ts
-		   FROM events
-		  WHERE user_id = ? AND check_name = ?
-		  ORDER BY ts DESC LIMIT 1`,
+		`SELECT event_id, user_id, check_name, status, details_json, ts
+		   FROM latest_events
+		  WHERE user_id = ? AND check_name = ?`,
 		userID, checkName,
 	).Scan(&r.ID, &r.UserID, &r.CheckName, &r.Status, &r.DetailsJSON, &tsStr)
 	if err != nil {
@@ -223,24 +216,13 @@ func (e *EventsRepo) LatestEventsByPrefixSince(userID int64, prefix string, sinc
 	// становится столько, сколько у роутера проверок, а не сколько он
 	// прислал событий: 2.6 мс вместо секунды, проверено на живой базе
 	// 20.08.2026.
-	q := `WITH RECURSIVE names(check_name) AS (
-	          SELECT MIN(check_name) FROM events WHERE user_id = ?
-	          UNION ALL
-	          SELECT (SELECT MIN(e.check_name) FROM events e
-	                   WHERE e.user_id = ? AND e.check_name > names.check_name)
-	            FROM names WHERE names.check_name IS NOT NULL
-	      )
-	      SELECT latest.id, latest.user_id, latest.check_name, latest.status, latest.details_json, latest.ts
-	        FROM names
-	        JOIN events latest ON latest.id = (
-	              SELECT e2.id FROM events e2
-	               WHERE e2.user_id = ? AND e2.check_name = names.check_name
-	               ORDER BY e2.ts DESC LIMIT 1)
-	       WHERE names.check_name IS NOT NULL
-	         AND names.check_name LIKE ? ESCAPE '\'`
-	args := []any{userID, userID, userID, escaped + "%"}
+	q := `SELECT event_id, user_id, check_name, status, details_json, ts
+	        FROM latest_events
+	       WHERE user_id = ?
+	         AND check_name LIKE ? ESCAPE '\'`
+	args := []any{userID, escaped + "%"}
 	if !since.IsZero() {
-		q += ` AND latest.ts >= ?`
+		q += ` AND ts >= ?`
 		args = append(args, since.UTC())
 	}
 	rows, err := e.d.Reader().Query(q, args...)
