@@ -106,6 +106,7 @@ type TunnelCounts struct {
 	DNS    int `json:"dns"`
 	Static int `json:"static"`
 	HRNeo  int `json:"hr_neo"`
+	Client int `json:"client,omitempty"`
 }
 
 type RoutePolicyInterface struct {
@@ -137,7 +138,8 @@ type RoutePolicySummary struct {
 	ActiveTunnelID string `json:"active_tunnel_id,omitempty"`
 	// ViaVPN reports whether the active link is a tunnel. False with a
 	// non-empty chain means the policy's rules leave the router unprotected.
-	ViaVPN bool `json:"via_vpn,omitempty"`
+	ViaVPN  bool `json:"via_vpn,omitempty"`
+	Devices int  `json:"devices,omitempty"`
 }
 
 // PolicyBrief -- сжатая RoutePolicySummary для ежеминутной проверки
@@ -150,6 +152,7 @@ type PolicyBrief struct {
 	ViaVPN         bool              `json:"via_vpn"`
 	DNS            int               `json:"dns"`
 	HRNeo          int               `json:"hr_neo"`
+	Devices        int               `json:"devices,omitempty"`
 	Links          []PolicyBriefLink `json:"links"`
 }
 

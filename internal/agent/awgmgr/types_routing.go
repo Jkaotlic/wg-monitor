@@ -156,3 +156,45 @@ type PolicyInterface struct {
 	Label string `json:"label"`
 	Up    bool   `json:"up"`
 }
+
+// ClientRoute mirrors one entry of GET /api/client-routes .data[].
+type ClientRoute struct {
+	ID             string `json:"id"`
+	ClientIP       string `json:"clientIp"`
+	ClientHostname string `json:"clientHostname"`
+	TunnelID       string `json:"tunnelId"`
+	Fallback       string `json:"fallback,omitempty"`
+	Enabled        bool   `json:"enabled"`
+}
+
+func (r *ClientRoute) UnmarshalJSON(data []byte) error {
+	type alias ClientRoute
+	var raw struct {
+		alias
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*r = ClientRoute(raw.alias)
+	r.Enabled = true
+	if raw.Enabled != nil {
+		r.Enabled = *raw.Enabled
+	}
+	return nil
+}
+
+// AutolistStatus mirrors /api/autolist/status .data.autolistStatus.
+type AutolistStatus struct {
+	Installed     bool   `json:"installed"`
+	Enabled       bool   `json:"enabled"`
+	Running       bool   `json:"running"`
+	CaptureActive bool   `json:"captureActive"`
+	CapturePaused bool   `json:"capturePaused"`
+	AddsUsedHour  int    `json:"addsUsedHour"`
+	LastError     string `json:"lastError"`
+}
+
+type autolistStatusEnvelope struct {
+	AutolistStatus AutolistStatus `json:"autolistStatus"`
+}

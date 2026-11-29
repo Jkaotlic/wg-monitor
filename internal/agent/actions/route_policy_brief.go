@@ -74,6 +74,7 @@ func PolicyBriefs(ctx context.Context, c *awgmgr.Client, dns []awgmgr.DNSRoute) 
 			ViaVPN:         p.ViaVPN,
 			DNS:            p.DNS,
 			HRNeo:          p.HRNeo,
+			Devices:        p.Devices,
 			Links:          make([]wire.PolicyBriefLink, 0, len(p.Interfaces)),
 		}
 		for _, it := range p.Interfaces {

@@ -276,15 +276,16 @@ type routeCounts struct {
 	DNS    int // total DNS rules pointing at this iface (explicit + fall-through credit)
 	DNSHR  int // subset of DNS that are HR-Neo (backend=hydraroute)
 	Static int // static-IP rules pointing at this iface
+	Client int // client-IP routing rules pointing at this iface
 	// Unknown: the rule lists could not be read, so the zeros above are
 	// ignorance, not "no rules attached".
 	Unknown bool
 }
 
-// tallyRouteCounts queries dns-routes + static-routes and returns counts per
-// interface name (e.g. "nwg1"). Fall-through HR-Neo rules (routes=nil,
-// hrPolicyName set) are credited to the default-route tunnel. Either list
-// failing returns an empty map — degraded, not fatal.
+// tallyRouteCounts queries dns-routes + static-routes (+ client-routes
+// best-effort) and returns counts per interface name (e.g. "nwg1"). Fall-through
+// HR-Neo rules (routes=nil, hrPolicyName set) are credited to the policy carrier
+// or default-route tunnel. Either dns/static list failing returns nil.
 // graced -- туннели в окне терпимости (RunGrace): для правил они всё ещё
 // работают.
 func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tunnel, activeDefaultID string, graced map[string]bool) map[string]routeCounts {
@@ -296,18 +297,35 @@ func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tu
 	if err != nil {
 		return nil
 	}
+	clients, _ := c.ListClientRoutes(ctx)
+	ifaceByAlias := make(map[string]string, len(tunnels)*3)
+	for _, tu := range tunnels {
+		if tu.InterfaceName == "" {
+			continue
+		}
+		for _, alias := range []string{tu.InterfaceName, tu.ID, tu.NDMSName} {
+			if k := strings.ToLower(strings.TrimSpace(alias)); k != "" {
+				ifaceByAlias[k] = tu.InterfaceName
+			}
+		}
+	}
 	defaultIface := resolveDefaultIface(tunnels, activeDefaultID, graced)
 	policyCarrier := newPolicyCarrierLookup(ctx, c, tunnels)
 	out := map[string]routeCounts{}
-	bump := func(iface string, dns, hr, stat int) {
-		if iface == "" {
+	bump := func(target string, dns, hr, stat, client int) {
+		target = strings.TrimSpace(target)
+		if target == "" {
 			return
 		}
-		c := out[iface]
+		if mapped, ok := ifaceByAlias[strings.ToLower(target)]; ok {
+			target = mapped
+		}
+		c := out[target]
 		c.DNS += dns
 		c.DNSHR += hr
 		c.Static += stat
-		out[iface] = c
+		c.Client += client
+		out[target] = c
 	}
 	for _, r := range dns {
 		if !r.Enabled {
@@ -325,7 +343,7 @@ func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tu
 			// we want here is "if THIS iface dies, how many rules are
 			// initially affected?", which is the primary route's count. A
 			// follow-up could track failover separately.
-			bump(firstNonEmptyTunnel(r.Routes[0].Interface, r.Routes[0].TunnelID), 1, hr, 0)
+			bump(firstNonEmptyTunnel(r.Routes[0].Interface, r.Routes[0].TunnelID), 1, hr, 0, 0)
 			continue
 		}
 		// Fall-through HR-Neo rule → follows its policy: credited to the chain's
@@ -334,9 +352,9 @@ func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tu
 		// обход аварией (контур S13). Цепочку не узнать -- прежнее правило.
 		if isHR && r.HRPolicyName != "" {
 			if iface, ok := policyCarrier(r.HRPolicyName); ok {
-				bump(iface, 1, 1, 0)
+				bump(iface, 1, 1, 0, 0)
 			} else if defaultIface != "" {
-				bump(defaultIface, 1, 1, 0)
+				bump(defaultIface, 1, 1, 0, 0)
 			}
 		}
 	}
@@ -344,7 +362,13 @@ func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tu
 		if !r.Enabled {
 			continue
 		}
-		bump(r.TunnelID, 0, 0, 1)
+		bump(r.TunnelID, 0, 0, 1, 0)
+	}
+	for _, r := range clients {
+		if !r.Enabled {
+			continue
+		}
+		bump(r.TunnelID, 0, 0, 0, 1)
 	}
 	return out
 }
@@ -480,10 +504,13 @@ func evalTunnel(tu awgmgr.Tunnel, pc awgmgr.PingCheckTunnel, rc routeCounts, sta
 	if t := tu.StartedAt.Time(); t != nil {
 		details["started_at"] = t.UTC().Format(time.RFC3339)
 	}
-	if rc.DNS > 0 || rc.Static > 0 {
+	if rc.DNS > 0 || rc.Static > 0 || rc.Client > 0 {
 		details["routes_dns"] = rc.DNS
 		details["routes_dns_hr"] = rc.DNSHR
 		details["routes_static"] = rc.Static
+		if rc.Client > 0 {
+			details["routes_client"] = rc.Client
+		}
 	}
 	// Задержка из матрицы -- ЧЕРЕЗ туннель, в отличие от ping-check, который
 	// с целью вроде 8.8.8.8 меряет аплинк. Кладётся рядом, а не вместо:

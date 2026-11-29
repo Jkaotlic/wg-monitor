@@ -24,7 +24,9 @@ type routeInputs struct {
 	routingErr      error
 	dns             []awgmgr.DNSRoute
 	statics         []awgmgr.StaticRoute
+	clients         []awgmgr.ClientRoute
 	settings        *awgmgr.Settings
+	singbox         *awgmgr.SingboxRouterStatusData
 	policies        []awgmgr.AccessPolicy
 	policiesErr     error
 	polIfaces       []awgmgr.PolicyInterface
@@ -43,7 +45,9 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 		routingErr   error
 		dns          []awgmgr.DNSRoute
 		statics      []awgmgr.StaticRoute
+		clients      []awgmgr.ClientRoute
 		settings     *awgmgr.Settings
+		singbox      *awgmgr.SingboxRouterStatusData
 		policies     []awgmgr.AccessPolicy
 		policiesErr  error
 		polIfaces    []awgmgr.PolicyInterface
@@ -67,10 +71,18 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 	g.Go(func() (err error) { dns, err = c.ListDNSRoutes(gctx); return })
 	g.Go(func() (err error) { statics, err = c.ListStaticRoutes(gctx); return })
 	g.Go(func() error {
+		clients, _ = c.ListClientRoutes(gctx)
+		return nil
+	})
+	g.Go(func() error {
 		// Non-fatal: older awg-manager builds serve the SPA shell at this
 		// endpoint. On any failure settings stays nil and buildRouteSnapshot
 		// falls back to the first defaultRoute=true tunnel.
 		settings, _ = c.Settings(gctx)
+		return nil
+	})
+	g.Go(func() error {
+		singbox, _ = c.EffectiveSingboxRouter(gctx)
 		return nil
 	})
 	g.Go(func() error {
@@ -100,7 +112,7 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 	// ровно так же; чтение обязано быть с ним согласовано.
 	return routeInputs{
 		hr: hr, tunnels: tunnels, routing: routing, routingErr: routingErr,
-		dns: dns, statics: statics, settings: settings,
+		dns: dns, statics: statics, clients: clients, settings: settings, singbox: singbox,
 		policies: policies, policiesErr: policiesErr,
 		polIfaces: polIfaces, polIfacesErr: polIfacesErr,
 		policiesUnknown: policiesErr != nil && !awgmgr.IsEndpointMissing(policiesErr),
@@ -137,8 +149,15 @@ func buildRouteStatusSnapshot(ctx context.Context, c *awgmgr.Client) (wire.Route
 	}
 	settings, policies := in.settings, in.policies
 	routingErr, policiesErr, polIfacesErr := in.routingErr, in.policiesErr, in.polIfacesErr
-	snap := buildRouteSnapshot(in.hr, in.tunnels, in.routing, in.dns, in.statics, activeDefaultTunnelID(settings), policies, in.polIfaces, in.policiesUnknown)
-	if settings != nil && settings.SingboxRouterActive() {
+	snap, env := buildRouteSnapshotWithEnv(in.hr, in.tunnels, in.routing, in.dns, in.statics, activeDefaultTunnelID(settings), policies, in.polIfaces, in.policiesUnknown)
+	applyClientRouteCounts(&snap, env.byIface, in.clients)
+	if in.singbox != nil && (in.singbox.Active || in.singbox.Enabled) {
+		snap.SingboxRouter = &wire.SingboxRouterStatus{
+			Enabled:    in.singbox.Active || in.singbox.Enabled,
+			DeviceMode: in.singbox.DeviceMode,
+			PolicyName: in.singbox.PolicyName,
+		}
+	} else if settings != nil && settings.SingboxRouterActive() {
 		snap.SingboxRouter = &wire.SingboxRouterStatus{
 			Enabled:    true,
 			DeviceMode: settings.SingboxRouter.DeviceMode,
@@ -334,6 +353,11 @@ func routeSnapshotBase(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, 
 // routeSnapshotBase for activeDefaultID and policiesUnknown; every enabled DNS
 // rule is credited where ruleEgress says it leads.
 func buildRouteSnapshot(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, routing []awgmgr.RoutingTunnel, dns []awgmgr.DNSRoute, statics []awgmgr.StaticRoute, activeDefaultID string, policies []awgmgr.AccessPolicy, polIfaces []awgmgr.PolicyInterface, policiesUnknown bool) wire.RouteSnapshot {
+	snap, _ := buildRouteSnapshotWithEnv(hr, tunnels, routing, dns, statics, activeDefaultID, policies, polIfaces, policiesUnknown)
+	return snap
+}
+
+func buildRouteSnapshotWithEnv(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, routing []awgmgr.RoutingTunnel, dns []awgmgr.DNSRoute, statics []awgmgr.StaticRoute, activeDefaultID string, policies []awgmgr.AccessPolicy, polIfaces []awgmgr.PolicyInterface, policiesUnknown bool) (wire.RouteSnapshot, *routeEgressEnv) {
 	snap, env := routeSnapshotBase(hr, tunnels, routing, activeDefaultID, policies, polIfaces, policiesUnknown)
 	byIface := env.byIface
 
@@ -420,7 +444,22 @@ func buildRouteSnapshot(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll,
 			ID: r.ID, Name: r.Name, Kind: "static", Enabled: r.Enabled, Bind: r.TunnelID, Targets: rawTargets(r.Subnets),
 		}))
 	}
-	return snap
+	return snap, env
+}
+
+func applyClientRouteCounts(snap *wire.RouteSnapshot, byIface map[string]string, clients []awgmgr.ClientRoute) {
+	for _, r := range clients {
+		if !r.Enabled {
+			continue
+		}
+		if id, ok := byIface[r.TunnelID]; ok {
+			c := snap.Counts[id]
+			c.Client++
+			snap.Counts[id] = c
+		} else {
+			snap.Other.Client++
+		}
+	}
 }
 
 // routeEgressEnv is what a rule's binding is resolved against. Built once by
@@ -515,7 +554,7 @@ func policyHasActiveLink(p wire.RoutePolicySummary) bool {
 func buildPolicySummary(p awgmgr.AccessPolicy, r *policyIfaceResolver) wire.RoutePolicySummary {
 	entries := append([]awgmgr.AccessPolicyInterface(nil), p.Interfaces...)
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Order < entries[j].Order })
-	out := wire.RoutePolicySummary{Name: p.Name, Description: p.Description}
+	out := wire.RoutePolicySummary{Name: p.Name, Description: p.Description, Devices: p.DeviceCount}
 	activeAssigned := false
 	for _, e := range entries {
 		tunnelID, isTunnel := r.tunnelForNames(e.Name, e.Label)

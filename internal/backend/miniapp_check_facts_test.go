@@ -338,3 +338,10 @@ func TestMiniappCheckDetailsGuardBools(t *testing.T) {
 		t.Fatal("пустой details и чужая проверка -- nil")
 	}
 }
+
+func TestMiniappCheckFactsFrom_HydraClientRoutesAndAutolist(t *testing.T) {
+	got := miniappCheckFactsFrom("hydraroute", `{"routes_hrneo":0,"routes_ndms":1,"routes_static":2,"routes_client":3,"autolist_active":true}`)
+	if got == nil || got.RoutesClient == nil || *got.RoutesClient != 3 || !got.AutolistActive {
+		t.Fatalf("expected routes_client=3 and autolist_active=true, got %+v", got)
+	}
+}

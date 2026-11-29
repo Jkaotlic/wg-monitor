@@ -20,7 +20,8 @@ import (
 // разбирается в память роутера.
 const routeListMaxBody = 8 << 20
 
-// ListDNSRoutes returns /api/dns-routes/list .data.
+// ListDNSRoutes returns /api/dns-routes/list .data, supplementing it from
+// LocalHRNeo when awg-manager (2.21.x+) stops returning HydraRoute Neo rules.
 func (c *Client) ListDNSRoutes(ctx context.Context) ([]DNSRoute, error) {
 	var env Envelope[[]DNSRoute]
 	if err := c.getLimited(ctx, "/api/dns-routes/list", &env, routeListMaxBody); err != nil {
@@ -28,6 +29,18 @@ func (c *Client) ListDNSRoutes(ctx context.Context) ([]DNSRoute, error) {
 	}
 	if !env.Success {
 		return nil, fmt.Errorf("awgmgr dns-routes/list: success=false")
+	}
+	hasHR := false
+	for _, r := range env.Data {
+		if strings.EqualFold(r.Backend, "hydraroute") {
+			hasHR = true
+			break
+		}
+	}
+	if !hasHR && c.LocalHRNeo != nil {
+		if localRules, lerr := c.LocalHRNeo.ParseDNSRoutes(); lerr == nil && len(localRules) > 0 {
+			env.Data = append(env.Data, localRules...)
+		}
 	}
 	return env.Data, nil
 }
@@ -176,15 +189,91 @@ func (c *Client) Presets(ctx context.Context) ([]Preset, error) {
 	return direct.Presets, nil
 }
 
-// HydraRouteControl posts {"action":"<action>"} to /api/system/hydraroute-control.
-// action ∈ {"start","stop","restart"}. Called after rebinding any rule with
-// backend=="hydraroute" so the daemon reloads.
+// SingboxRouterStatus returns /api/singbox/router/status .data (awg-manager 2.21.x+).
+func (c *Client) SingboxRouterStatus(ctx context.Context) (*SingboxRouterStatusData, error) {
+	var env Envelope[SingboxRouterStatusData]
+	if err := c.get(ctx, "/api/singbox/router/status", &env); err != nil {
+		return nil, err
+	}
+	if !env.Success {
+		return nil, fmt.Errorf("awgmgr singbox/router/status: success=false")
+	}
+	return &env.Data, nil
+}
+
+// EffectiveSingboxRouter resolves sing-box router status uniformly across
+// awg-manager versions: /api/singbox/router/status on 2.21.x+, falling back to
+// settings.singboxRouter on older builds where the dedicated endpoint 404s.
+func (c *Client) EffectiveSingboxRouter(ctx context.Context) (*SingboxRouterStatusData, error) {
+	sb, err := c.SingboxRouterStatus(ctx)
+	if err == nil {
+		return sb, nil
+	}
+	if !IsEndpointMissing(err) {
+		return nil, err
+	}
+	s, serr := c.Settings(ctx)
+	if serr != nil {
+		return nil, serr
+	}
+	if s == nil {
+		return &SingboxRouterStatusData{}, nil
+	}
+	return &SingboxRouterStatusData{
+		Enabled:    s.SingboxRouter.Enabled,
+		Active:     s.SingboxRouter.Enabled,
+		DeviceMode: s.SingboxRouter.DeviceMode,
+		PolicyName: s.SingboxRouter.PolicyName,
+	}, nil
+}
+
+// ListClientRoutes returns /api/client-routes .data, returning (nil, nil) on
+// older awg-manager builds that do not implement the endpoint.
+func (c *Client) ListClientRoutes(ctx context.Context) ([]ClientRoute, error) {
+	var env Envelope[[]ClientRoute]
+	if err := c.getLimited(ctx, "/api/client-routes", &env, routeListMaxBody); err != nil {
+		if IsEndpointMissing(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !env.Success {
+		return nil, fmt.Errorf("awgmgr client-routes: success=false")
+	}
+	return env.Data, nil
+}
+
+// AutolistStatus returns /api/autolist/status .data.autolistStatus, returning
+// (nil, nil) on older awg-manager builds without autolist.
+func (c *Client) AutolistStatus(ctx context.Context) (*AutolistStatus, error) {
+	var env Envelope[autolistStatusEnvelope]
+	if err := c.get(ctx, "/api/autolist/status", &env); err != nil {
+		if IsEndpointMissing(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !env.Success {
+		return nil, fmt.Errorf("awgmgr autolist/status: success=false")
+	}
+	st := env.Data.AutolistStatus
+	return &st, nil
+}
+
+// HydraRouteControl posts {"action":"<action>"} to /api/system/hydraroute-control,
+// falling back to LocalHRNeo when awg-manager (2.21.x+) removed the endpoint.
 func (c *Client) HydraRouteControl(ctx context.Context, action string) error {
 	body, err := json.Marshal(map[string]string{"action": action})
 	if err != nil {
 		return err
 	}
-	return c.postJSON(ctx, "/api/system/hydraroute-control", body, nil)
+	if err := c.postJSON(ctx, "/api/system/hydraroute-control", body, nil); err != nil {
+		if IsEndpointMissing(err) && c.LocalHRNeo != nil {
+			return c.LocalHRNeo.Control(ctx, action)
+		}
+		return err
+	}
+	return nil
 }
 
 // postJSON is a helper that POSTs JSON with the right headers. The existing

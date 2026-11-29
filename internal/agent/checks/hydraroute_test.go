@@ -359,3 +359,76 @@ func TestHydraRouteCheck_InstalledStoppedWithUnreadableRulesIsUnverified(t *test
 		t.Fatalf("installed+stopped with unreadable rules must be unverified, got %+v", got)
 	}
 }
+
+func TestHydraRouteCheck_221SingboxStatusAndStoppedFail(t *testing.T) {
+	var sbActive bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	})
+	mux.HandleFunc("/api/singbox/router/status", func(w http.ResponseWriter, _ *http.Request) {
+		if sbActive {
+			_, _ = w.Write([]byte(`{"success":true,"data":{"enabled":true,"installed":true,"active":true,"deviceMode":"policy","ruleCount":5,"ruleSetCount":2,"deviceCount":3}}`))
+		} else {
+			_, _ = w.Write([]byte(`{"success":true,"data":{"enabled":true,"installed":true,"active":false,"deviceMode":"policy"}}`))
+		}
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/system/info", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"activeBackend":"kernel","singbox":{"installed":true}}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	sbActive = true
+	got := (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "ok" || got.Details["ignored_singbox_router"] != true || got.Details["singbox_router_active"] != true {
+		t.Fatalf("expected active 2.21 sing-box to be OK+ignored, got %+v", got)
+	}
+	if got.Details["singbox_rules"] != 5 || got.Details["singbox_rulesets"] != 2 || got.Details["singbox_devices"] != 3 {
+		t.Fatalf("expected sing-box counters in details, got %+v", got.Details)
+	}
+
+	sbActive = false
+	got = (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "fail" || got.Details["singbox_router_enabled"] != true {
+		t.Fatalf("expected enabled+inactive sing-box to fail, got %+v", got)
+	}
+}
+
+func TestHydraRouteCheck_ClientRoutesAutolistAndLocalHRNeo(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/client-routes", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"c1","tunnelId":"awg10","enabled":true},{"id":"c2","tunnelId":"awg10","enabled":false}]}`))
+	})
+	mux.HandleFunc("/api/autolist/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"autolistStatus":{"installed":true,"enabled":true,"running":true}}}`))
+	})
+	mux.HandleFunc("/api/system/info", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"activeBackend":"kernel","singbox":{"installed":false}}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	got := (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "ok" {
+		t.Fatalf("expected ok, got %+v", got)
+	}
+	if got.Details["routes_client"] != 1 || got.Details["autolist_active"] != true {
+		t.Fatalf("expected routes_client=1 and autolist_active=true, got %+v", got.Details)
+	}
+}

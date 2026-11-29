@@ -79,6 +79,7 @@ func main() {
 
 	client := agent.NewClient(cfg.Backend.URL, cfg.Backend.Token, Version, 10*time.Second)
 	awgClient := awgmgr.New(cfg.AwgManager.URL())
+	awgClient.LocalHRNeo = awgmgr.NewDefaultLocalHRNeo()
 	awgPassword, err := cfg.AwgManager.PasswordValue()
 	if err != nil {
 		logger.Error("config load", "err", err, "path", *configPath)
@@ -750,17 +751,17 @@ func (c defaultRouteExternalReachCheck) Run(ctx context.Context, deps checks.Dep
 	// that routing is sing-box-managed instead of probing.
 	if c.awgClient != nil {
 		sbCtx, sbCancel := context.WithTimeout(ctx, 5*time.Second)
-		s, err := c.awgClient.Settings(sbCtx)
+		sb, err := c.awgClient.EffectiveSingboxRouter(sbCtx)
 		sbCancel()
-		if err == nil && s.SingboxRouterActive() {
+		if err == nil && sb != nil && sb.Active {
 			if c.logger != nil {
-				c.logger.Info("external_reach: sing-box router active — skipping router-side probe", "device_mode", s.SingboxRouter.DeviceMode)
+				c.logger.Info("external_reach: sing-box router active — skipping router-side probe", "device_mode", sb.DeviceMode)
 			}
 			return checks.OK("external_reach", start, map[string]any{
 				"skipped":     true,
 				"reason":      "singbox_router_active",
 				"routing_via": "singbox",
-				"device_mode": s.SingboxRouter.DeviceMode,
+				"device_mode": sb.DeviceMode,
 			})
 		}
 	}

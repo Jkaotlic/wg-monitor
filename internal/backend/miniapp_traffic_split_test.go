@@ -129,3 +129,37 @@ func TestMiniappDeriveTrafficSplitKeepsRecentlyStoppedTunnel(t *testing.T) {
 		t.Fatalf("разовый перезапуск дал %+v, ждали обход через awg10", got)
 	}
 }
+
+func TestMiniappDeriveTrafficSplitWhenPolicyHasDevicesOnly(t *testing.T) {
+	tunnels := []miniappTunnel{
+		{TunnelID: "awg10", Name: "vpn-nl", Status: "ok", RunState: "running", ActiveDefaultKnown: true},
+	}
+	byCheck := map[string]db.EventRow{
+		"hydraroute": {CheckName: "hydraroute", Status: "ok", DetailsJSON: `{"installed":false,"running":false,"routes_hrneo":0,"policies":[{"name":"DevicePolicy","active_tunnel_id":"awg10","via_vpn":true,"dns":0,"hr_neo":0,"devices":2,"links":[{"tunnel_id":"awg10","role":"active"}]}]}`},
+	}
+	got := miniappDeriveTraffic(tunnels, byCheck)
+	if got.Mode != miniappTrafficSplit || got.CarrierBasis != miniappCarrierPolicy || got.CarrierTunnelID != "awg10" {
+		t.Fatalf("expected split + policy carrier awg10 for device-bound VPN policy, got %+v", got)
+	}
+}
+
+func TestMiniappDeriveTrafficSplitCountsClientRoutesAndAutolist(t *testing.T) {
+	tunnelsClient := []miniappTunnel{
+		{TunnelID: "awg10", Name: "vpn-nl", Status: "ok", RunState: "running", ActiveDefaultKnown: true, RoutesClient: 1},
+	}
+	gotClient := miniappDeriveTraffic(tunnelsClient, nil)
+	if gotClient.Mode != miniappTrafficSplit || gotClient.EgressTunnelID != "awg10" {
+		t.Fatalf("expected split for client-routes tunnel, got %+v", gotClient)
+	}
+
+	tunnelsAuto := []miniappTunnel{
+		{TunnelID: "awg10", Name: "vpn-nl", Status: "ok", RunState: "running", ActiveDefaultKnown: true},
+	}
+	byCheck := map[string]db.EventRow{
+		"hydraroute": {CheckName: "hydraroute", Status: "ok", DetailsJSON: `{"installed":false,"running":false,"routes_hrneo":0,"autolist_active":true}`},
+	}
+	gotAuto := miniappDeriveTraffic(tunnelsAuto, byCheck)
+	if gotAuto.Mode != miniappTrafficSplit || gotAuto.EgressTunnelID != "awg10" {
+		t.Fatalf("expected split for active autolist with running tunnel, got %+v", gotAuto)
+	}
+}

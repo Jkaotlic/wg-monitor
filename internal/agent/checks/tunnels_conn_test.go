@@ -38,7 +38,7 @@ func (s *connStub) server(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
 		case "/api/settings/get":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
-		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
+		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces", "/api/client-routes":
 			w.WriteHeader(http.StatusNotFound)
 		case "/api/test/connectivity":
 			id := r.URL.Query().Get("id")
@@ -297,7 +297,7 @@ func slowPolicyRun(t *testing.T, tunnel, policies string, connHang bool) wire.Ch
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":true,"data":` + policies + `}`))
-		case "/api/monitoring/matrix", "/api/routing/policy-interfaces":
+		case "/api/monitoring/matrix", "/api/routing/policy-interfaces", "/api/client-routes":
 			w.WriteHeader(http.StatusNotFound)
 		case "/api/test/connectivity":
 			if !connHang {

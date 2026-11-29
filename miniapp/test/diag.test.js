@@ -122,6 +122,15 @@ describe('checkRows', () => {
     expect(byKey.external_reach.tone).toBe('danger')
   })
 
+  it('hydraRow показывает другие механизмы и автосписок при нуле HR-Neo', () => {
+    const byKey = (hrFacts) => {
+      const checks = CHECKS.map((c) => (c.check_name === 'hydraroute' ? { ...c, facts: hrFacts } : c))
+      return Object.fromEntries(checkRows({ checks, tunnels: TUNNELS, router: ROUTER }).map((r) => [r.key, r]))
+    }
+    expect(byKey({ routes_hr_neo: 0, routes_ndms: 1, routes_static: 2, routes_client: 1 }).hydraroute.value).toBe('4 правила маршрутизации')
+    expect(byKey({ routes_hr_neo: 0, autolist_active: true }).hydraroute.value).toBe('автосписок включён')
+  })
+
   // Порядок строк -- порядок вопросов, а не алфавит имён проверок.
   it('строки идут в фиксированном порядке, последней — отчёт о себе', () => {
     const rows = checkRows({ checks: CHECKS, tunnels: TUNNELS, router: ROUTER })

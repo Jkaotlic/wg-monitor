@@ -445,3 +445,79 @@ func TestHydraRouteControl_BodyShape(t *testing.T) {
 		t.Errorf("body: %+v", body)
 	}
 }
+
+func TestEffectiveSingboxRouter_StatusAndLegacyFallback(t *testing.T) {
+	var hasNewEndpoint bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/singbox/router/status":
+			if !hasNewEndpoint {
+				http.Error(w, `{"error":true,"code":"NOT_FOUND"}`, http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"enabled":true,"installed":true,"active":true,"deviceMode":"all","policyName":"VPN","ruleCount":12,"ruleSetCount":3,"deviceCount":4}}`))
+		case "/api/settings/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"singboxRouter":{"enabled":true,"deviceMode":"policy","policyName":"LegacyPol"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	got, err := c.EffectiveSingboxRouter(context.Background())
+	if err != nil {
+		t.Fatalf("legacy fallback failed: %v", err)
+	}
+	if !got.Enabled || !got.Active || got.DeviceMode != "policy" || got.PolicyName != "LegacyPol" {
+		t.Fatalf("unexpected legacy fallback result: %+v", got)
+	}
+
+	hasNewEndpoint = true
+	got, err = c.EffectiveSingboxRouter(context.Background())
+	if err != nil {
+		t.Fatalf("new endpoint failed: %v", err)
+	}
+	if !got.Enabled || !got.Active || got.DeviceMode != "all" || got.RuleCount != 12 || got.RuleSetCount != 3 || got.DeviceCount != 4 {
+		t.Fatalf("unexpected 2.21 singbox status result: %+v", got)
+	}
+}
+
+func TestListClientRoutesAndAutolistStatus_With404Fallback(t *testing.T) {
+	var serveNew bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !serveNew {
+			http.Error(w, `{"error":true,"code":"NOT_FOUND"}`, http.StatusNotFound)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/client-routes":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"cr1","clientIp":"192.168.1.50","tunnelId":"awg10"},{"id":"cr2","clientIp":"192.168.1.51","tunnelId":"awg11","enabled":false}]}`))
+		case "/api/autolist/status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"autolistStatus":{"installed":true,"enabled":true,"running":true,"captureActive":true,"addsUsedHour":4}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	cr, err := c.ListClientRoutes(context.Background())
+	if err != nil || cr != nil {
+		t.Fatalf("expected (nil, nil) on 404 ListClientRoutes, got (%+v, %v)", cr, err)
+	}
+	al, err := c.AutolistStatus(context.Background())
+	if err != nil || al != nil {
+		t.Fatalf("expected (nil, nil) on 404 AutolistStatus, got (%+v, %v)", al, err)
+	}
+
+	serveNew = true
+	cr, err = c.ListClientRoutes(context.Background())
+	if err != nil || len(cr) != 2 || !cr[0].Enabled || cr[1].Enabled {
+		t.Fatalf("unexpected client routes: (%+v, %v)", cr, err)
+	}
+	al, err = c.AutolistStatus(context.Background())
+	if err != nil || al == nil || !al.Installed || !al.Enabled || !al.Running || al.AddsUsedHour != 4 {
+		t.Fatalf("unexpected autolist status: (%+v, %v)", al, err)
+	}
+}

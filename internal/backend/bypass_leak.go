@@ -211,14 +211,14 @@ func bypassLeakCarriers(tunnels []miniappTunnel, hd miniappHydraDetails) (out []
 				fallbackOf[l.TunnelID] = true
 			}
 		}
-		if miniappPolicyExecuted(p, hd) <= 0 || !p.ViaVPN || p.ActiveTunnelID == "" {
+		if (miniappPolicyExecuted(p, hd) <= 0 && p.Devices <= 0) || !p.ViaVPN || p.ActiveTunnelID == "" {
 			continue
 		}
 		add(miniappTunnelByID(tunnels, p.ActiveTunnelID))
 	}
 	for i := range tunnels {
 		t := &tunnels[i]
-		if t.RoutesDNS+t.RoutesStatic <= 0 {
+		if t.RoutesDNS+t.RoutesStatic+t.RoutesClient <= 0 {
 			continue
 		}
 		if fallbackOf[t.TunnelID] && !activeOf[t.TunnelID] {

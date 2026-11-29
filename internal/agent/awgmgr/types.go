@@ -166,6 +166,24 @@ type SettingsSingboxRouter struct {
 	PolicyName string `json:"policyName"`
 }
 
+// SingboxRouterStatusData mirrors /api/singbox/router/status .data on
+// awg-manager 2.21.x+, where singboxRouter is no longer exposed in /api/settings/get.
+type SingboxRouterStatusData struct {
+	Enabled                bool   `json:"enabled"`
+	Installed              bool   `json:"installed"`
+	Active                 bool   `json:"active"`
+	DeviceMode             string `json:"deviceMode"`
+	PolicyName             string `json:"policyName"`
+	PolicyExists           bool   `json:"policyExists"`
+	DeviceCount            int    `json:"deviceCount"`
+	RuleCount              int    `json:"ruleCount"`
+	RuleSetCount           int    `json:"ruleSetCount"`
+	OutboundAwgCount       int    `json:"outboundAwgCount"`
+	OutboundCompositeCount int    `json:"outboundCompositeCount"`
+	Final                  string `json:"final"`
+	CrashCount             int    `json:"crashCount"`
+}
+
 // SingboxRouterActive reports whether sing-box is the active routing method.
 // Agents must not raise AWG-default-route / external-reach routing alarms when
 // this is true — the router-side default path does not reflect sing-box's

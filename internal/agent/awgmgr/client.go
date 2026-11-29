@@ -21,10 +21,11 @@ const (
 )
 
 type Client struct {
-	BaseURL  string
-	HTTP     *http.Client
-	Login    string
-	Password string
+	BaseURL    string
+	HTTP       *http.Client
+	Login      string
+	Password   string
+	LocalHRNeo *LocalHRNeoFallback
 
 	loginMu       sync.Mutex
 	mu            sync.Mutex
@@ -502,10 +503,14 @@ func decodeMaybeEnvelope(body []byte, out any) error {
 	return json.Unmarshal(body, out)
 }
 
-// HydraRouteStatus returns /api/system/hydraroute-status data.
+// HydraRouteStatus returns /api/system/hydraroute-status data, falling back
+// to LocalHRNeo when awg-manager (2.21.x+) removed the HydraRoute endpoint.
 func (c *Client) HydraRouteStatus(ctx context.Context) (*HydraRouteStatus, error) {
 	var env Envelope[HydraRouteStatus]
 	if err := c.get(ctx, "/api/system/hydraroute-status", &env); err != nil {
+		if IsEndpointMissing(err) && c.LocalHRNeo != nil {
+			return c.LocalHRNeo.Status(), nil
+		}
 		return nil, err
 	}
 	if !env.Success {

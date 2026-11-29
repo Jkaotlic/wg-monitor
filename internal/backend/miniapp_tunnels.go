@@ -74,10 +74,12 @@ type miniappTunnel struct {
 	AwgmConnLatencyMs *int   `json:"awgm_conn_latency_ms,omitempty"`
 	AwgmConnReason    string `json:"awgm_conn_reason,omitempty"`
 	AwgmStatusDetails string `json:"awgm_status_details,omitempty"`
-	// RoutesDNS / RoutesStatic -- сколько правил ведут в этот VPN-туннель.
-	// Нужны только для вывода «обход идёт правилами» и в мини-апп не уходят.
+	// RoutesDNS / RoutesStatic / RoutesClient -- сколько правил ведут в этот
+	// VPN-туннель. Нужны только для вывода «обход идёт правилами» и в мини-апп
+	// не уходят.
 	RoutesDNS    int `json:"-"`
 	RoutesStatic int `json:"-"`
+	RoutesClient int `json:"-"`
 	// RunGrace -- агент держит правила за недавно остановленным VPN-туннелем
 	// (окно терпимости на разовый перезапуск, checks.RunGrace). В мини-апп не
 	// уходит: экрану нужен вывод «обход идёт», а не сырьё.
@@ -102,6 +104,7 @@ type miniappTunnelDetails struct {
 	Note               string `json:"note"`
 	RoutesDNS          int    `json:"routes_dns"`
 	RoutesStatic       int    `json:"routes_static"`
+	RoutesClient       int    `json:"routes_client"`
 	RunGrace           bool   `json:"run_grace"`
 	AddressConflict    bool   `json:"address_conflict"`
 	AwgmConn           string `json:"awgm_conn"`
@@ -152,6 +155,7 @@ func miniappTunnelFromEvent(row db.EventRow) (miniappTunnel, bool) {
 	out.Note = d.Note
 	out.RoutesDNS = d.RoutesDNS
 	out.RoutesStatic = d.RoutesStatic
+	out.RoutesClient = d.RoutesClient
 	out.RunGrace = d.RunGrace
 	out.AddressConflict = d.AddressConflict
 	out.AwgmConn = d.AwgmConn
@@ -228,6 +232,8 @@ type miniappHydraDetails struct {
 	SingboxRouterActive bool `json:"singbox_router_active"`
 	Running             bool `json:"running"`
 	RoutesHRNeo         int  `json:"routes_hrneo"`
+	RoutesClient        int  `json:"routes_client"`
+	AutolistActive      bool `json:"autolist_active"`
 	// MechanismProbeError: агент не дочитал списки правил, и счётчики выше --
 	// нули от незнания. 07.09.2026 на snekhaev список DNS-маршрутов перерос
 	// потолок чтения, и экран неделю писал «трафик идёт напрямую».
@@ -303,7 +309,7 @@ func miniappCarrier(tunnels []miniappTunnel, hd miniappHydraDetails, tr miniappT
 		// раздельной маршрутизации -- несущий, только если в него ведут его
 		// собственные правила: правила HydraRoute без сводки политик могут
 		// вести и в лежащий VPN-туннель (ревью B1).
-		if t := miniappTunnelByID(tunnels, tr.EgressTunnelID); t != nil && (tr.Mode == miniappTrafficVPN || t.RoutesDNS+t.RoutesStatic > 0) {
+		if t := miniappTunnelByID(tunnels, tr.EgressTunnelID); t != nil && (tr.Mode == miniappTrafficVPN || t.RoutesDNS+t.RoutesStatic+t.RoutesClient > 0) {
 			carrier = t
 			basis = miniappCarrierSingle
 		}
@@ -425,11 +431,11 @@ func miniappBypassByRules(tunnels []miniappTunnel, hd miniappHydraDetails) (bool
 			continue
 		}
 		live = append(live, t)
-		if t.RoutesDNS+t.RoutesStatic > 0 {
+		if t.RoutesDNS+t.RoutesStatic+t.RoutesClient > 0 {
 			bypass = true
 		}
 	}
-	if len(live) > 0 && hd.Running && hd.RoutesHRNeo > 0 {
+	if len(live) > 0 && ((hd.Running && hd.RoutesHRNeo > 0) || hd.AutolistActive) {
 		bypass = true
 	}
 	if !bypass {
@@ -464,18 +470,19 @@ func miniappPolicyCarrier(tunnels []miniappTunnel, hd miniappHydraDetails) (*min
 		carrier *miniappTunnel
 	)
 	bestExecuted := 0
+	bestDevices := 0
 	for i := range hd.Policies {
 		p := &hd.Policies[i]
 		executed := miniappPolicyExecuted(p, hd)
-		if executed <= 0 || !p.ViaVPN || p.ActiveTunnelID == "" {
+		if (executed <= 0 && p.Devices <= 0) || !p.ViaVPN || p.ActiveTunnelID == "" {
 			continue
 		}
 		t := miniappTunnelByID(tunnels, p.ActiveTunnelID)
 		if t == nil {
 			continue
 		}
-		if best == nil || executed > bestExecuted {
-			best, carrier, bestExecuted = p, t, executed
+		if best == nil || executed > bestExecuted || (executed == 0 && bestExecuted == 0 && p.Devices > bestDevices) {
+			best, carrier, bestExecuted, bestDevices = p, t, executed, p.Devices
 		}
 	}
 	return carrier, best

@@ -42,8 +42,8 @@ func TestTallyRouteCounts_ExplicitAndFallThrough(t *testing.T) {
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -133,8 +133,8 @@ func TestTallyRouteCounts_ExplicitRouteUsesTunnelIDWhenInterfaceMissing(t *testi
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -185,8 +185,8 @@ func TestTunnelsCheck_UnusedTunnelWithPingCheckDisabledDoesNotFailOnNoHandshake(
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -233,8 +233,8 @@ func TestTunnelsCheck_DoesNotSuppressFailureWhenRouteListsUnreadable(t *testing.
 			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
 		case "/api/monitoring/matrix":
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -286,8 +286,8 @@ func TestTunnelsCheck_EmitsRouteCountsInDetails(t *testing.T) {
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -402,8 +402,8 @@ func TestTunnelsCheck_PingCheckDisabledDoesNotFailLiveTunnel(t *testing.T) {
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -442,8 +442,8 @@ func TestTunnelsCheck_FutureHandshakeDoesNotReportOK(t *testing.T) {
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -489,8 +489,8 @@ func TestTallyRouteCounts_CreditsAuthoritativeDefaultFromRouteTag(t *testing.T) 
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -534,8 +534,8 @@ func TestTunnelsCheck_RouteTagCreditsRealDefaultNotFirstListed(t *testing.T) {
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -664,8 +664,8 @@ func matrixStub(t *testing.T, withMatrix bool, stamp string) *httptest.Server {
 				"tunnels":[{"id":"awg10","name":"line-a","ifaceName":"opkgtun10"}],
 				"cells":[{"targetId":"cc","tunnelId":"awg10","latencyMs":84,"ok":true,"isSelf":true}],
 				"updatedAt":"` + stamp + `"}}`))
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -755,8 +755,8 @@ func TestTunnelsCheck_IdleTunnelAnsweringMatrixIsNotDown(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[
 				{"targetId":"t1","tunnelId":"awg10","latencyMs":84,"ok":true,"ts":"` + now + `"}
 			],"updatedAt":"` + now + `"}}`))
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -813,8 +813,8 @@ func probeStub(t *testing.T, cells string, updatedAt time.Time) *httptest.Server
 		case "/api/monitoring/matrix":
 			ts := updatedAt.UTC().Format(time.RFC3339)
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[` + strings.ReplaceAll(cells, "TS", ts) + `],"updatedAt":"` + ts + `"}}`))
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -913,8 +913,8 @@ func TestTunnelsCheck_DoesNotSuppressDeadTunnelThatCarriesPolicyOrDefault(t *tes
 					_, _ = w.Write([]byte(`{"success":true,"data":` + tc.policies + `}`))
 				case "/api/monitoring/matrix":
 					w.WriteHeader(http.StatusNotFound)
-				case "/api/test/connectivity":
-					// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+				case "/api/test/connectivity", "/api/client-routes":
+					// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 					w.WriteHeader(http.StatusNotFound)
 				default:
 					t.Errorf("unexpected path: %s", r.URL.Path)
@@ -1012,8 +1012,8 @@ func probeStubIdleReserve(t *testing.T, cells string) *httptest.Server {
 		case "/api/monitoring/matrix":
 			ts := now.Format(time.RFC3339)
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[` + strings.ReplaceAll(cells, "TS", ts) + `],"updatedAt":"` + ts + `"}}`))
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -1073,8 +1073,8 @@ func TestTunnelsCheck_AllStaleAndProbeSilentStaysFail(t *testing.T) {
 		case "/api/monitoring/matrix":
 			ts := now.Format(time.RFC3339)
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[{"targetId":"t1","tunnelId":"awg10","ok":false,"ts":"` + ts + `"},{"targetId":"t1","tunnelId":"awg11","ok":false,"ts":"` + ts + `"}],"updatedAt":"` + ts + `"}}`))
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -1130,8 +1130,8 @@ func TestTunnelsCheck_PolicyRulesCreditedToLiveLink(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"OpkgTun10","label":"reserve","up":true},{"name":"Wireguard2","label":"main","up":true}]}`))
 		case "/api/monitoring/matrix":
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity":
-			// Сборка без проверки связи (v0.65): на вердикт она не влияет.
+		case "/api/test/connectivity", "/api/client-routes":
+			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected path: %s", r.URL.Path)
@@ -1196,5 +1196,40 @@ func TestMatrixVerdictRequiresComparableMeasurements(t *testing.T) {
 	m.Cells[1].TS = "invalid"
 	if matrixSaysAlive(m, "two", now) {
 		t.Error("an invalid cell timestamp must not inherit another measurement's time")
+	}
+}
+
+func TestTallyRouteCounts_NormalizesStaticAndClientRouteAliases(t *testing.T) {
+	tunnels := []awgmgr.Tunnel{
+		{ID: "awg12", InterfaceName: "opkgtun12", NDMSName: "OpkgTun12", Enabled: true},
+		{ID: "awg50", InterfaceName: "nwg0", NDMSName: "Wireguard0", Enabled: true},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/dns-routes/list":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		case "/api/static-routes/list":
+			_, _ = w.Write([]byte(`{"success":true,"data":[
+				{"id":"s1","tunnelID":"awg12","enabled":true,"subnets":["10.1.0.0/24"]},
+				{"id":"s2","tunnelID":"Wireguard0","enabled":true,"subnets":["10.2.0.0/24"]}
+			]}`))
+		case "/api/client-routes":
+			_, _ = w.Write([]byte(`{"success":true,"data":[
+				{"id":"c1","tunnelId":"awg12","enabled":true},
+				{"id":"c2","tunnelId":"opkgtun12","enabled":true},
+				{"id":"c3","tunnelId":"awg50","enabled":false}
+			]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	got := tallyRouteCounts(context.Background(), awgmgr.New(srv.URL), tunnels, "", nil)
+	if got["opkgtun12"].Static != 1 || got["opkgtun12"].Client != 2 {
+		t.Fatalf("expected awg12 aliases normalized onto opkgtun12 (Static=1 Client=2), got %+v", got["opkgtun12"])
+	}
+	if got["nwg0"].Static != 1 || got["nwg0"].Client != 0 {
+		t.Fatalf("expected Wireguard0 normalized onto nwg0 (Static=1 Client=0), got %+v", got["nwg0"])
 	}
 }

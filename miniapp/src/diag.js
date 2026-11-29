@@ -259,9 +259,15 @@ function hydraRow(check, clock) {
   }
   if (!f || f.routes_hr_neo == null) return { answer: check.status === 'ok' ? 'да' : 'нет', value: measuredAt(check.ts, clock) }
   const n = f.routes_hr_neo
+  const other = (f.routes_ndms ?? 0) + (f.routes_static ?? 0) + (f.routes_client ?? 0)
+  let value = `${n} ${pluralRu(n, 'правило', 'правила', 'правил')} HydraRoute Neo`
+  if (n === 0) {
+    if (other > 0) value = `${other} ${pluralRu(other, 'правило', 'правила', 'правил')} маршрутизации`
+    else if (f.autolist_active) value = 'автосписок включён'
+  }
   return {
     answer: check.status === 'ok' ? 'да' : 'нет',
-    value: `${n} ${pluralRu(n, 'правило', 'правила', 'правил')} HydraRoute Neo`,
+    value,
   }
 }
 

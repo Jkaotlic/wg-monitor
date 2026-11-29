@@ -24,6 +24,8 @@ func TestBuildExternalReachCheckFailsClosedWhenNoDefaultRouteTunnel(t *testing.T
 		switch r.URL.Path {
 		case "/api/settings/get":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
+		case "/api/singbox/router/status":
+			http.NotFound(w, r)
 		case "/api/tunnels/all":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[{"id":"Wireguard0","name":"nl","interfaceName":"nwg0","enabled":true,"defaultRoute":false}],"external":[],"system":[]}}`))
 		default:
@@ -61,6 +63,10 @@ func TestBuildExternalReachCheckRecoversWhenDefaultRouteAppears(t *testing.T) {
 
 	var calls atomic.Int32
 	awgm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/singbox/router/status" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path == "/api/settings/get" {
 			// No authoritative routeTag in this fixture → callers keep the
 			// first-defaultRoute heuristic. Handled separately so the call

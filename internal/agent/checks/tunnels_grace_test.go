@@ -43,7 +43,7 @@ func TestTunnelsCheck_RestartedTunnelKeepsRulesForTwoRuns(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
 		case "/api/settings/get":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
-		case "/api/monitoring/matrix", "/api/routing/policy-interfaces":
+		case "/api/monitoring/matrix", "/api/routing/policy-interfaces", "/api/client-routes":
 			w.WriteHeader(http.StatusNotFound)
 		case "/api/test/connectivity":
 			// Сборка без проверки связи (v0.65): на вердикт она не влияет.

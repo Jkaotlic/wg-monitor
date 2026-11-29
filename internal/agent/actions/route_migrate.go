@@ -107,8 +107,8 @@ func prepareRouteMigrate(ctx context.Context, c *awgmgr.Client, req wire.RouteMi
 	if c == nil {
 		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate_plan: awg-manager client is required")
 	}
-	if s, serr := c.Settings(ctx); serr == nil && s.SingboxRouterActive() {
-		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate: router routes via sing-box (deviceMode %q) — HR-Neo routes do not take effect here", s.SingboxRouter.DeviceMode)
+	if sb, sberr := c.EffectiveSingboxRouter(ctx); sberr == nil && sb != nil && sb.Active {
+		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate: router routes via sing-box (deviceMode %q) — HR-Neo routes do not take effect here", sb.DeviceMode)
 	}
 	if !hrNeoActive(ctx, c) {
 		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate_plan: HydraRoute Neo is not running on this router — nothing to move the route into")

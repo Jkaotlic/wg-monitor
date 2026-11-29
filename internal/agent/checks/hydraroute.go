@@ -56,6 +56,9 @@ func (h HydraRouteCheck) Run(ctx context.Context, _ Deps) wire.Check {
 		details["ignored_singbox_router"] = true
 		return OK("hydraroute", start, details)
 	}
+	if mechs.SingboxRouterEnabled && !mechs.SingboxRouterActive {
+		return Fail("hydraroute", start, "sing-box router enabled but not active", details)
+	}
 	h.addPolicies(ctx, mechs, details)
 	if endpointMissing {
 		if mechErr != nil {
@@ -93,25 +96,46 @@ func (h HydraRouteCheck) Run(ctx context.Context, _ Deps) wire.Check {
 type routeMechanisms struct {
 	// dns -- прочитанный список DNS-правил; nil, если чтение не удалось.
 	// Нужен сводке политик, чтобы не читать его второй раз.
-	dns                 []awgmgr.DNSRoute
-	dnsRead             bool
-	HRNeoRoutes         int
-	NDMSRoutes          int
-	StaticRoutes        int
-	StaticRoutesError   string
-	SingboxInstalled    bool
-	SingboxRouterActive bool
-	SingboxVersion      string
-	ActiveBackend       string
-	SystemInfoError     string
+	dns                  []awgmgr.DNSRoute
+	dnsRead              bool
+	HRNeoRoutes          int
+	NDMSRoutes           int
+	StaticRoutes         int
+	StaticRoutesError    string
+	ClientRoutes         int
+	ClientRoutesError    string
+	SingboxInstalled     bool
+	SingboxRouterEnabled bool
+	SingboxRouterActive  bool
+	SingboxRuleCount     int
+	SingboxRuleSetCount  int
+	SingboxDeviceCount   int
+	SingboxVersion       string
+	AutolistKnown        bool
+	AutolistActive       bool
+	AutolistError        string
+	ActiveBackend        string
+	SystemInfoError      string
 }
 
 func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechanisms, error) {
 	var out routeMechanisms
-	// Best-effort: check Settings first so active sing-box routers don't depend
-	// on multi-MB route lists succeeding just to report ignored_singbox_router.
-	if settings, err := h.Client.Settings(ctx); err == nil {
-		out.SingboxRouterActive = settings.SingboxRouterActive()
+	// Best-effort: check sing-box router first (/api/singbox/router/status on
+	// 2.21.x+ with settings fallback for <= 2.20.x) so active sing-box routers
+	// don't depend on multi-MB route lists succeeding.
+	if sb, err := h.Client.EffectiveSingboxRouter(ctx); err == nil && sb != nil {
+		out.SingboxRouterEnabled = sb.Enabled
+		out.SingboxRouterActive = sb.Active
+		out.SingboxRuleCount = sb.RuleCount
+		out.SingboxRuleSetCount = sb.RuleSetCount
+		out.SingboxDeviceCount = sb.DeviceCount
+	}
+	if al, err := h.Client.AutolistStatus(ctx); err == nil && al != nil && al.Installed && al.Enabled {
+		out.AutolistKnown = true
+		out.AutolistActive = al.Running
+		if !al.Running && al.LastError != "" {
+			out.AutolistError = al.LastError
+		}
 	}
 	dns, err := h.Client.ListDNSRoutes(ctx)
 	if err != nil {
@@ -139,6 +163,16 @@ func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechan
 		for _, route := range statics {
 			if route.Enabled {
 				out.StaticRoutes++
+			}
+		}
+	}
+	clients, err := h.Client.ListClientRoutes(ctx)
+	if err != nil {
+		out.ClientRoutesError = err.Error()
+	} else {
+		for _, route := range clients {
+			if route.Enabled {
+				out.ClientRoutes++
 			}
 		}
 	}
@@ -181,12 +215,33 @@ func (m routeMechanisms) addDetails(details map[string]any) {
 	details["routes_hrneo"] = m.HRNeoRoutes
 	details["routes_ndms"] = m.NDMSRoutes
 	details["routes_static"] = m.StaticRoutes
+	if m.ClientRoutes > 0 {
+		details["routes_client"] = m.ClientRoutes
+	}
 	details["hrneo_required"] = m.hrneoRequired()
 	if m.ActiveBackend != "" {
 		details["active_backend"] = m.ActiveBackend
 	}
 	details["singbox_installed"] = m.SingboxInstalled
 	details["singbox_router_active"] = m.SingboxRouterActive
+	if m.SingboxRouterEnabled && !m.SingboxRouterActive {
+		details["singbox_router_enabled"] = true
+	}
+	if m.SingboxRuleCount > 0 {
+		details["singbox_rules"] = m.SingboxRuleCount
+	}
+	if m.SingboxRuleSetCount > 0 {
+		details["singbox_rulesets"] = m.SingboxRuleSetCount
+	}
+	if m.SingboxDeviceCount > 0 {
+		details["singbox_devices"] = m.SingboxDeviceCount
+	}
+	if m.AutolistKnown {
+		details["autolist_active"] = m.AutolistActive
+		if m.AutolistError != "" {
+			details["autolist_error"] = m.AutolistError
+		}
+	}
 	if m.SingboxVersion != "" {
 		details["singbox_version"] = m.SingboxVersion
 	}
@@ -195,5 +250,8 @@ func (m routeMechanisms) addDetails(details map[string]any) {
 	}
 	if m.StaticRoutesError != "" {
 		details["static_routes_error"] = m.StaticRoutesError
+	}
+	if m.ClientRoutesError != "" {
+		details["client_routes_error"] = m.ClientRoutesError
 	}
 }

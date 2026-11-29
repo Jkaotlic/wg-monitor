@@ -357,8 +357,8 @@ func buildRouteAddPlan(ctx context.Context, c *awgmgr.Client, req wire.RouteAddR
 	// NDMS/HR-Neo routes, so adding one here would create dead config. Refuse
 	// with a clear reason instead (route templates + rebind apply to
 	// NDMS/HR-Neo routers; sing-box route config is a follow-up).
-	if s, serr := c.Settings(ctx); serr == nil && s.SingboxRouterActive() {
-		return wire.RouteAddPlan{}, fmt.Errorf("route_add: router routes via sing-box (deviceMode %q) — NDMS/HR-Neo routes do not take effect here; manage routing in the sing-box config", s.SingboxRouter.DeviceMode)
+	if sb, sberr := c.EffectiveSingboxRouter(ctx); sberr == nil && sb != nil && sb.Active {
+		return wire.RouteAddPlan{}, fmt.Errorf("route_add: router routes via sing-box (deviceMode %q) — NDMS/HR-Neo routes do not take effect here; manage routing in the sing-box config", sb.DeviceMode)
 	}
 	t, err := resolveRouteEndpoint(ctx, c, req.TunnelID)
 	if err != nil {

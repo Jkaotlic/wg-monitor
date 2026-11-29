@@ -99,7 +99,7 @@ func lookupRoute(domain string, in routeInputs, expand func(tag string) ([]strin
 
 	// sing-box раскладывает трафик по своим правилам, и ответ по правилам
 	// роутера был бы уверенной неправдой.
-	if in.settings.SingboxRouterActive() {
+	if (in.singbox != nil && in.singbox.Active) || in.settings.SingboxRouterActive() {
 		res.Verdict = wire.LookupViaUnknown
 		res.Notes = []string{lookupNoteSingboxRouter}
 		return res

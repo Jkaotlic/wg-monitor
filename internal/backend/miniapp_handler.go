@@ -421,7 +421,7 @@ func miniappReserveOnlyAlert(rows []db.EventRow, incidents []dashboardIncident) 
 	carrying := map[string]bool{}
 	for i := range hd.Policies {
 		p := &hd.Policies[i]
-		if miniappPolicyExecuted(p, hd) <= 0 {
+		if miniappPolicyExecuted(p, hd) <= 0 && p.Devices <= 0 {
 			continue
 		}
 		hasActive := false
@@ -449,7 +449,7 @@ func miniappReserveOnlyAlert(rows []db.EventRow, incidents []dashboardIncident) 
 			return false
 		}
 		t := miniappTunnelByID(tunnels, id)
-		if t == nil || t.IsActiveDefault || t.RoutesDNS+t.RoutesStatic > 0 {
+		if t == nil || t.IsActiveDefault || t.RoutesDNS+t.RoutesStatic+t.RoutesClient > 0 {
 			return false
 		}
 	}
