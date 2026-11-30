@@ -354,6 +354,22 @@ func LoadConfig(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// LoadPublicBaseURL reads only public_base_url from config YAML without opening
+// container-only secret or token files referenced elsewhere in backend.yaml.
+func LoadPublicBaseURL(path string) (string, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	var partial struct {
+		PublicBaseURL string `yaml:"public_base_url"`
+	}
+	if err := yaml.Unmarshal(body, &partial); err != nil {
+		return "", fmt.Errorf("yaml unmarshal: %w", err)
+	}
+	return strings.TrimRight(strings.TrimSpace(partial.PublicBaseURL), "/"), nil
+}
+
 // DefaultReleaseCacheDir -- кэш бинарей выпуска рядом с базой (SEC-01).
 func DefaultReleaseCacheDir(cfg *Config) string {
 	if cfg == nil || strings.TrimSpace(cfg.DBPath) == "" {

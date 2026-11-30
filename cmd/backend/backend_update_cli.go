@@ -180,11 +180,14 @@ func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
 }
 
 func backendUpdateTrustedURL(configPath string) string {
-	cfg, err := backend.LoadConfig(configPath)
-	if err != nil || cfg == nil {
+	if strings.TrimSpace(configPath) == "" {
 		return ""
 	}
-	return cfg.PublicBaseURL
+	url, err := backend.LoadPublicBaseURL(configPath)
+	if err != nil {
+		return ""
+	}
+	return url
 }
 
 func httpGetBytesLimitedWithClient(ctx context.Context, c *http.Client, url string, maxBytes int64) ([]byte, error) {

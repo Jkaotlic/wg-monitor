@@ -770,6 +770,73 @@ func TestRunBackendUpdateRunnerVerifiesVersionBinding(t *testing.T) {
 	}
 }
 
+func TestRunBackendUpdateRunnerTrustsPublicBaseURLWithContainerSecretPaths(t *testing.T) {
+	priv := withBackendUpdateSigningKey(t)
+	dir := t.TempDir()
+	current := filepath.Join(dir, "wg-monitor-backend")
+	pending := filepath.Join(dir, "backend-update.json")
+	cfgFile := filepath.Join(dir, "backend.yaml")
+	if err := os.WriteFile(current, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgYAML := `public_base_url: "https://docker-host.example.test"
+db_path: /data/state.db
+telegram:
+  bot_token_file: /secrets/nonexistent-bot-token.txt
+  admin_user_id: 1
+dashboard:
+  enabled: true
+  token_file: /secrets/nonexistent-dashboard-token.txt
+`
+	if err := os.WriteFile(cfgFile, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newBody := []byte("new-backend-v0672")
+	asset := "wg-monitor-backend-linux-" + runtime.GOARCH
+	sum := sha256.Sum256(newBody)
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n%s\n", hex.EncodeToString(sum[:]), asset, releasesig.VersionBindingLine("v0.67.2")))
+	sigBody := ed25519.Sign(priv, sumsBody)
+	repoBase := "https://docker-host.example.test/v1/releases/download"
+	withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
+		var body []byte
+		switch r.URL.String() {
+		case repoBase + "/v0.67.2/checksums.txt":
+			body = sumsBody
+		case repoBase + "/v0.67.2/checksums.txt.sig":
+			body = sigBody
+		case repoBase + "/v0.67.2/" + asset:
+			body = newBody
+		default:
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found")), Header: make(http.Header), Request: r}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header), Request: r}, nil
+	})
+	reqJSON := fmt.Sprintf(`{"target_version":"v0.67.2","repo_base":%q}`, repoBase)
+	if err := os.WriteFile(pending, []byte(reqJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runBackendUpdateRunnerCommand([]string{"--config", cfgFile, "--pending-file", pending, "--binary", current}); err != nil {
+		t.Fatalf("expected update runner to trust public_base_url even with container secret paths: %v", err)
+	}
+	gotBin, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBin, newBody) {
+		t.Fatalf("binary=%q, want %q", gotBin, newBody)
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed after update, got %v", pending, err)
+	}
+	statusBody, err := os.ReadFile(pending + ".last")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(statusBody), `"status": "ok"`) {
+		t.Fatalf("expected status ok in %s.last, got %s", pending, statusBody)
+	}
+}
+
 func (f backendUpdateRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
