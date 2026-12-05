@@ -70,6 +70,8 @@ async function request(path, opts = {}, base = BASE) {
     } catch {
       // ignore non-JSON error bodies
     }
+    // Отмена во время чтения тела 401 не должна завершать сессию.
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException('Request aborted', 'AbortError')
     if (res.status === 401 && base === BASE && path !== '/session' && onUnauthorized) onUnauthorized()
     throw new ApiError(res.status, code, `${path} failed: ${res.status}`, serverMessage, field, data)
   }
@@ -348,8 +350,8 @@ export function issueVPNConfig(routerID, provider, optionID, instanceID = '') {
 // Мастер замены конфига: запуск и состояние. Состояние спрашивается ПРО
 // РОУТЕР -- операцию могли запустить с другого устройства, и идентификатора
 // задания у этого экрана может не быть вовсе.
-export function fetchReplaceStatus(routerID) {
-  return request(`/routers/${routerID}/replace`)
+export function fetchReplaceStatus(routerID, { signal } = {}) {
+  return request(`/routers/${routerID}/replace`, { signal })
 }
 
 export function startReplace(routerID, body) {

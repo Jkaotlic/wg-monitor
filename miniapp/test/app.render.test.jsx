@@ -198,6 +198,29 @@ describe('оболочка: веб-управление', () => {
 })
 
 describe('личная ссылка и кука', () => {
+  it.each(['выход', 'истечение сессии'])('при действующей куке ссылка забывается до повторного входа (%s)', async (reason) => {
+    const root = await mountAt('/dashboard/?router=2&tab=events#token=fixture-unused')
+    try {
+      expect(button(root, 'Выйти')).toBeTruthy()
+      expect(mocks.sessionHashes).toEqual([''])
+      expect(mocks.redeems).toEqual([])
+
+      if (reason === 'выход') {
+        await act(async () => button(root, 'Выйти').click())
+        expect(mocks.logouts).toBe(1)
+      } else {
+        vi.stubGlobal('fetch', async () => ({ ok: false, status: 401, json: async () => ({ code: 'unauthorized' }) }))
+        await act(async () => { await real.fetchRouter(2).catch(() => {}) })
+      }
+      await flush()
+      expect(mocks.redeems).toEqual([])
+      expect(root.querySelector('#login-token')).toBeTruthy()
+      expect(window.location.search).toBe('?router=2&tab=events')
+    } finally {
+      cleanup(root)
+    }
+  })
+
   it('токен из ссылки снимается с адреса до первого запроса, даже если сервер молчит', async () => {
     mocks.session = new TypeError('Failed to fetch')
     const root = await mountAt('/dashboard/login?router=2#token=raw-1')

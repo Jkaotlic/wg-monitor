@@ -34,7 +34,11 @@ export function App() {
   const [linkToken, setLinkToken] = useState(() => (mode === 'web' ? takeHashToken() : ''))
   const [nav, dispatch] = useReducer(navReducer, initialNav())
   const boot = useBoot(mode, {
-    onReady: (list, info) => dispatch({ type: 'init', state: navFromURL(window.location.search, list.map((r) => r.id), { isAdmin: info?.isAdmin === true, routers: list, lastID: loadLastRouter() }) }),
+    onReady: (list, info) => {
+      // Действующая сессия могла открыть приложение без обмена ссылки.
+      setLinkToken('')
+      dispatch({ type: 'init', state: navFromURL(window.location.search, list.map((r) => r.id), { isAdmin: info?.isAdmin === true, routers: list, lastID: loadLastRouter() }) })
+    },
   })
   const routerIDs = boot.routers.map((r) => r.id)
 
@@ -132,7 +136,10 @@ export function App() {
       dispatch,
       routers: boot.routers,
       isAdmin: boot.isAdmin,
-      onLogout: mode === 'web' ? () => boot.logout() : undefined,
+      onLogout: mode === 'web' ? () => {
+        setLinkToken('')
+        return boot.logout()
+      } : undefined,
       // Слои парка переспрашивают список роутеров: после установки агента
       // новый роутер должен появиться в колонке и открыться по кнопке.
       refreshRouters: () => boot.refreshRouters(),

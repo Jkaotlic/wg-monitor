@@ -12,7 +12,7 @@ vi.mock('../src/api.js', async (importOriginal) => {
   const real = await importOriginal()
   return {
     ...real,
-    fetchReplaceStatus: (routerID) => new Promise((resolve) => mocks.statusCalls.push({ routerID, resolve })),
+    fetchReplaceStatus: (routerID, { signal } = {}) => new Promise((resolve, reject) => mocks.statusCalls.push({ routerID, signal, resolve, reject })),
     fetchVPNAccounts: () =>
       Promise.resolve({
         accounts: [
@@ -64,7 +64,63 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => render(null, root))
   root.remove()
+  vi.restoreAllMocks()
   vi.useRealTimers()
+})
+
+it('возврат на вкладку будит один опрос и не дублирует активный запрос', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const show = (state) => act(async () => {
+    visibility.mockReturnValue(state)
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await open(7)
+  expect(mocks.statusCalls).toHaveLength(1)
+  for (let i = 0; i < 3; i++) {
+    await show('hidden')
+    await show('visible')
+  }
+  expect(mocks.statusCalls).toHaveLength(1)
+
+  await act(async () => mocks.statusCalls[0].resolve(started))
+  await show('hidden')
+  await show('visible')
+  expect(mocks.statusCalls).toHaveLength(2)
+  await act(async () => mocks.statusCalls[1].resolve(started))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  expect(mocks.statusCalls).toHaveLength(3)
+})
+
+it('показывает сбой связи рядом с последними шагами и убирает его после успешного опроса', async () => {
+  await open(7)
+  await act(async () => mocks.statusCalls[0].resolve(started))
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  await act(async () => mocks.statusCalls[1].reject(new TypeError('Failed to fetch')))
+  expect(root.textContent).toContain('Идёт замена')
+  expect(root.querySelector('[role="status"]')?.textContent ?? '').toContain('Не удалось обновить состояние замены')
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+  await act(async () => mocks.statusCalls[2].resolve({ ...started, state: 'done', running: false }))
+  expect(root.textContent).toContain('Чем кончилось')
+  expect(root.textContent).not.toContain('Не удалось обновить состояние замены')
+})
+
+it('смена роутера и закрытие экрана отменяют опрос и его таймер', async () => {
+  await open(7)
+  const previous = mocks.statusCalls[0]
+  await open(8)
+  expect(previous.signal?.aborted).toBe(true)
+  const current = mocks.statusCalls[1]
+  expect(current.routerID).toBe(8)
+  expect(current.signal?.aborted).toBe(false)
+  await act(async () => previous.resolve(started))
+  expect(root.textContent).not.toContain('Идёт замена')
+
+  await act(async () => render(null, root))
+  expect(current.signal?.aborted).toBe(true)
+  await act(async () => current.resolve(null))
+  await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+  expect(mocks.statusCalls).toHaveLength(2)
 })
 
 it('запоздалый ответ опроса не возвращает форму поверх запущенной замены', async () => {

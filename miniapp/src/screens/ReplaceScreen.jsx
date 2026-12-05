@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { fetchVPNAccounts, fetchAwg3Issuable, fetchSelfhosted, fetchRouterSettings, fetchReplaceStatus, startReplace } from '../api.js'
 import { accountSummary, optionRows } from '../cabinet.js'
+import { errorText } from '../errorText.js'
 import { replaceView, startErrorText, stepValue, replaceLeftover } from '../replace.js'
 import { Overlay } from '../ui/Overlay.jsx'
 import { Section } from '../ui/Section.jsx'
@@ -32,6 +33,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
   const [confText, setConfText] = useState('')
   const [confName, setConfName] = useState('')
   const [error, setError] = useState('')
+  const [pollError, setPollError] = useState('')
   const [starting, setStarting] = useState(false)
   const alive = useRef(true)
   const startInFlight = useRef(false)
@@ -40,34 +42,42 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
   useLayoutEffect(() => () => { alive.current = false }, [])
 
   useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
     let timer = null
-    // Следующий опрос уходит только после ответа предыдущего: setInterval
-    // наслаивал запросы друг на друга при медленной сети.
-    const poll = () => {
-      if (!alive.current) return
-      // Пока сервер не подтвердил запуск, опрос может увидеть прежнее состояние.
-      if (startInFlight.current || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) {
-        timer = setTimeout(poll, POLL_MS)
-        return
+    let wake = null
+    const wait = () => new Promise((resolve) => {
+      wake = () => {
+        clearTimeout(timer)
+        wake = null
+        resolve()
       }
+      timer = setTimeout(wake, POLL_MS)
+    })
+    const pollOnce = async () => {
       const generation = pollGeneration.current
-      fetchReplaceStatus(routerID)
-        .then((j) => {
-          if (alive.current && generation === pollGeneration.current) setJob(j)
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (alive.current) timer = setTimeout(poll, POLL_MS)
-        })
-    }
-    const onVis = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        if (timer) clearTimeout(timer)
-        poll()
+      try {
+        const status = await fetchReplaceStatus(routerID, { signal })
+        if (!signal.aborted && generation === pollGeneration.current) {
+          setJob(status)
+          setPollError('')
+        }
+      } catch (e) {
+        if (!signal.aborted && generation === pollGeneration.current) setPollError(errorText(e))
       }
     }
-    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis)
-    poll()
+    const loop = async () => {
+      while (!signal.aborted) {
+        if (document.visibilityState === 'visible' && !startInFlight.current) await pollOnce()
+        if (!signal.aborted) await wait()
+      }
+    }
+    // Возврат на вкладку прерывает паузу. Пока идёт запрос, будить нечего.
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') wake?.()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    loop()
     fetchVPNAccounts(routerID)
       .then((data) => {
         if (alive.current) setAccounts((data.accounts ?? []).filter((account) => account.provider !== 'amnezia'))
@@ -91,8 +101,9 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
       })
       .catch(() => {})
     return () => {
-      if (timer) clearTimeout(timer)
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      controller.abort()
+      wake?.()
     }
   }, [routerID])
 
@@ -120,7 +131,10 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
     if (pick.tunnelName) payload.tunnel_name = pick.tunnelName
     startReplace(routerID, payload)
       .then((j) => {
-        if (alive.current) setJob({ ...j, steps: j.steps ?? [] })
+        if (alive.current) {
+          setJob({ ...j, steps: j.steps ?? [] })
+          setPollError('')
+        }
       })
       .catch((err) => {
         if (alive.current) setError(startErrorText(err))
@@ -176,6 +190,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
         </p>
 
         {error && <p class="state state-error">{error}</p>}
+        {pollError && <p class="state state-error" role="status">Не удалось обновить состояние замены. {pollError}</p>}
 
         {!view.idle && (
           <Section title={view.running ? 'Идёт замена' : 'Чем кончилось'}>

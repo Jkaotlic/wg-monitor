@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { deleteTunnel, previewTunnelImport, fetchTunnelImport, confirmTunnelImport, ApiError } from '../src/api.js'
+import { deleteTunnel, previewTunnelImport, fetchTunnelImport, confirmTunnelImport, fetchReplaceStatus, setUnauthorizedHandler, ApiError } from '../src/api.js'
 
 function stubFetch(reply, { ok = true, status = 200 } = {}) {
   const calls = []
@@ -22,6 +22,40 @@ afterEach(() => vi.unstubAllGlobals())
 // Цикл 4 «бот без слеш-команд»: удаление VPN-туннеля и загрузка своего .conf.
 // Формы ответов -- раздел «Контракт для фронтенда» плана части 1.
 describe('VPN-туннели: запросы', () => {
+  it('опрос состояния замены передаёт сигнал отмены в fetch', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { signal } = new AbortController()
+    expect(await fetchReplaceStatus(7, { signal })).toBe(null)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/v1/miniapp/routers/7/replace', expect.objectContaining({ signal }))
+  })
+
+  it('отменённый опрос не завершает сессию, если уже получены заголовки 401', async () => {
+    const controller = new AbortController()
+    const onUnauthorized = vi.fn()
+    const cleanup = setUnauthorizedHandler(onUnauthorized)
+    let startReading
+    const reading = new Promise((resolve) => { startReading = resolve })
+    vi.stubGlobal('fetch', async (_url, { signal }) => ({
+      ok: false,
+      status: 401,
+      json: () => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        startReading()
+      }),
+    }))
+
+    try {
+      const result = fetchReplaceStatus(7, { signal: controller.signal }).catch((e) => e)
+      await reading
+      controller.abort()
+      expect(await result).toBe(controller.signal.reason)
+      expect(onUnauthorized).not.toHaveBeenCalled()
+    } finally {
+      cleanup()
+    }
+  })
+
   it('удаление -- POST с набранным именем, id в пути экранирован', async () => {
     const calls = stubFetch({ state: 'queued', cmd_id: 'c1' }, { status: 202 })
     expect(await deleteTunnel(7, 'nwg/1', 'spare')).toEqual({ state: 'queued', cmd_id: 'c1' })
