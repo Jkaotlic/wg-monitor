@@ -595,9 +595,8 @@ type Deps struct {
 	// with broken DNS can still download the agent during repair. Empty → the
 	// download resolves the host normally (unchanged behaviour).
 	PublicIP string
-	// AWGMRelayPath is the path to awgm-relay.py on the backend host, used by the
-	// dashboard "Revive via AWG Manager" action to drive the router's awg-manager
-	// terminal out-of-band. Empty falls back to defaultAWGMRelayPath.
+	// AWGMRelayPath explicitly overrides the Python relay for provisioning and
+	// repair. An empty path uses the relay embedded in this release.
 	AWGMRelayPath string
 	// HeartbeatStats отдаёт панели счётчики сторожа heartbeat. nil означает,
 	// что сторож не подключён (тесты, урезанные сборки), и раздел в сводке

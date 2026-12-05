@@ -39,7 +39,7 @@ func (s *Service) Tick(ctx context.Context) {
 //
 // Fix round 1, Important #1: держит s.work только на быстрые операции этой
 // функции (чтение из БД, опрос панели, запись итога опроса) -- НЕ на весь
-// launch. Ранние выходы (истёк/жив сам/попытки исчерпаны/нет адреса) отпускают
+// launch. Ранние выходы (истёк/жив сам/попытки исчерпаны/нет допустимого адреса) отпускают
 // s.work ДО вызова finish -- окно без замка. Fix round 2 (мандатное ревью,
 // Regression A): именно в это окно Schedule может успеть переставить
 // намерение, и finish() с тем же (from='waiting') условием закрыл бы уже
@@ -85,6 +85,11 @@ func (s *Service) checkOne(ctx context.Context, routerID int64) {
 		s.finish(ctx, routerID, waiting, StatusFailed, reasonNoAWGMURL, func(st bool) string { return noticeFailed(u.Nickname, reasonNoAWGMURL, st) }, generation)
 		return
 	}
+	if !s.panelURLSafe(awgmURL) {
+		s.work.Unlock()
+		s.finish(ctx, routerID, waiting, StatusFailed, reasonUnsafeAWGMURL, func(st bool) string { return noticeFailed(u.Nickname, reasonUnsafeAWGMURL, st) }, generation)
+		return
+	}
 
 	state := s.cfg.Probe(ctx, awgmURL)
 	if state == ProbeCancelled {
@@ -102,7 +107,7 @@ func (s *Service) checkOne(ctx context.Context, routerID int64) {
 			since = now
 		}
 	}
-	// ProbeInvalidURL (адрес панели не разбирается) идёт тем же путём, что и
+	// ProbeInvalidURL (адрес панели не подходит для опроса) идёт тем же путём, что и
 	// offline: серия обнуляется, запуск не происходит, но LastProbeText
 	// сообщит человеку правильную причину (probeText различает эти состояния).
 	if err := s.cfg.DB.Revive().RecordProbe(routerID, now, state, streak, since, generation); err != nil {

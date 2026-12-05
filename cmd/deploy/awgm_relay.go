@@ -19,7 +19,7 @@ type awgmRelayConfig struct {
 	APIKey           string `json:"api_key"`
 	Login            string `json:"login"`
 	Password         string `json:"password"`
-	InsecureTLS      bool   `json:"insecure_tls,omitempty"`
+	TLSFingerprint   string `json:"tls_fingerprint,omitempty"`
 	TerminalUser     string `json:"terminal_user"`
 	TerminalPassword string `json:"terminal_password"`
 	BootstrapScript  string `json:"bootstrap_script"`
@@ -72,6 +72,10 @@ func runAWGMBootstrapViaVPS(state *State, secrets *SecretStore, ag *AgentState, 
 	if state == nil || strings.TrimSpace(state.Backend.Host) == "" {
 		return TerminalRunResult{}, fmt.Errorf("backend SSH host is not configured; install backend first")
 	}
+	fingerprint, err := awgmRelayTLSFingerprint(ag.AWGMURL)
+	if err != nil {
+		return TerminalRunResult{}, err
+	}
 	kh, err := NewKnownHosts(defaultCacheDir() + "/known_hosts")
 	if err != nil {
 		return TerminalRunResult{}, err
@@ -82,42 +86,18 @@ func runAWGMBootstrapViaVPS(state *State, secrets *SecretStore, ag *AgentState, 
 	}
 	defer bs.Close()
 
-	nick := safeRelayName(ag.Nickname)
-	stamp := time.Now().UTC().Format("20060102150405")
-	base := "/tmp/wg-monitor-awgm-relay-" + nick + "-" + stamp
-	scriptPath := base + ".py"
-	configPath := base + ".json"
-	cleanup := "rm -f " + shellSingleQuote(scriptPath) + " " + shellSingleQuote(configPath)
-	defer func() {
-		if _, _, rc, err := bs.Run(cleanup); err != nil || rc != 0 {
-			PrintWarn("AWG Manager VPS relay cleanup failed")
-		}
-	}()
-
 	cfg := awgmRelayConfig{
-		BaseURL:          ag.AWGMURL,
+		BaseURL:          normalizeAWGMURL(ag.AWGMURL),
 		APIKey:           apiKey,
 		Login:            login,
 		Password:         pass,
-		InsecureTLS:      awgmInsecureTLS(),
+		TLSFingerprint:   fingerprint,
 		TerminalUser:     terminalUser,
 		TerminalPassword: terminalPass,
 		BootstrapScript:  script,
 		Mode:             "bootstrap",
 	}
-	cfgBytes, err := json.Marshal(cfg)
-	if err != nil {
-		return TerminalRunResult{}, err
-	}
-	if err := bs.UploadStdin(scriptPath, []byte(awgmVPSRelayPython)); err != nil {
-		return TerminalRunResult{}, fmt.Errorf("upload awgm relay script: %w", err)
-	}
-	if err := bs.UploadSFTPMode(configPath, cfgBytes, "600"); err != nil {
-		return TerminalRunResult{}, fmt.Errorf("upload awgm relay config: %w", err)
-	}
-	cmd := "chmod 700 " + shellSingleQuote(scriptPath) + " && chmod 600 " + shellSingleQuote(configPath) +
-		" && python3 " + shellSingleQuote(scriptPath) + " " + shellSingleQuote(configPath)
-	out, stderr, rc, err := bs.Run(cmd)
+	out, stderr, rc, err := runTemporaryAWGMRelay(bs, cfg)
 	if err != nil {
 		return TerminalRunResult{Output: out + stderr}, fmt.Errorf("awgm vps relay ssh transport: %w", err)
 	}
@@ -134,6 +114,10 @@ func fetchAWGMSystemInfoViaVPS(state *State, secrets *SecretStore, ag *AgentStat
 	if state == nil || strings.TrimSpace(state.Backend.Host) == "" {
 		return nil, fmt.Errorf("backend SSH host is not configured; install backend first")
 	}
+	fingerprint, err := awgmRelayTLSFingerprint(ag.AWGMURL)
+	if err != nil {
+		return nil, err
+	}
 	kh, err := NewKnownHosts(defaultCacheDir() + "/known_hosts")
 	if err != nil {
 		return nil, err
@@ -144,39 +128,15 @@ func fetchAWGMSystemInfoViaVPS(state *State, secrets *SecretStore, ag *AgentStat
 	}
 	defer bs.Close()
 
-	nick := safeRelayName(ag.Nickname)
-	stamp := time.Now().UTC().Format("20060102150405")
-	base := "/tmp/wg-monitor-awgm-info-" + nick + "-" + stamp
-	scriptPath := base + ".py"
-	configPath := base + ".json"
-	cleanup := "rm -f " + shellSingleQuote(scriptPath) + " " + shellSingleQuote(configPath)
-	defer func() {
-		if _, _, rc, err := bs.Run(cleanup); err != nil || rc != 0 {
-			PrintWarn("AWG Manager VPS info cleanup failed")
-		}
-	}()
-
 	cfg := awgmRelayConfig{
-		BaseURL:     ag.AWGMURL,
-		APIKey:      apiKey,
-		Login:       login,
-		Password:    pass,
-		InsecureTLS: awgmInsecureTLS(),
-		Mode:        "system_info",
+		BaseURL:        normalizeAWGMURL(ag.AWGMURL),
+		APIKey:         apiKey,
+		Login:          login,
+		Password:       pass,
+		TLSFingerprint: fingerprint,
+		Mode:           "system_info",
 	}
-	cfgBytes, err := json.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
-	if err := bs.UploadStdin(scriptPath, []byte(awgmVPSRelayPython)); err != nil {
-		return nil, fmt.Errorf("upload awgm relay script: %w", err)
-	}
-	if err := bs.UploadSFTPMode(configPath, cfgBytes, "600"); err != nil {
-		return nil, fmt.Errorf("upload awgm relay config: %w", err)
-	}
-	cmd := "chmod 700 " + shellSingleQuote(scriptPath) + " && chmod 600 " + shellSingleQuote(configPath) +
-		" && python3 " + shellSingleQuote(scriptPath) + " " + shellSingleQuote(configPath)
-	out, stderr, rc, err := bs.Run(cmd)
+	out, stderr, rc, err := runTemporaryAWGMRelay(bs, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("awgm vps relay ssh transport: %w", err)
 	}
@@ -188,6 +148,38 @@ func fetchAWGMSystemInfoViaVPS(state *State, secrets *SecretStore, ag *AgentStat
 		return nil, fmt.Errorf("awgm vps system info failed rc=%d: %s", rc, msg)
 	}
 	return parseAWGMSystemInfoRelayOutput(out)
+}
+
+var awgmRelayStagingPath = regexp.MustCompile(`^/tmp/wg-monitor-awgm\.[A-Za-z0-9]{10}$`)
+
+func runTemporaryAWGMRelay(s remoteExec, cfg awgmRelayConfig) (string, string, int, error) {
+	cfgBytes, err := json.Marshal(cfg)
+	if err != nil {
+		return "", "", 0, err
+	}
+	dir, err := s.MustRun("umask 077; mktemp -d /tmp/wg-monitor-awgm.XXXXXXXXXX")
+	if err != nil {
+		return "", "", 0, fmt.Errorf("create AWG Manager relay directory: %w", err)
+	}
+	dir = strings.TrimSpace(dir)
+	if !awgmRelayStagingPath.MatchString(dir) {
+		return "", "", 0, fmt.Errorf("unexpected AWG Manager relay staging path")
+	}
+	scriptPath := dir + "/relay.py"
+	configPath := dir + "/config.json"
+	scriptArg, configArg := shellSingleQuote(scriptPath), shellSingleQuote(configPath)
+	defer func() {
+		if _, err := s.MustRun("rm -f -- " + scriptArg + " " + configArg + " && rmdir -- " + shellSingleQuote(dir)); err != nil {
+			PrintWarn("AWG Manager VPS relay cleanup failed")
+		}
+	}()
+	if err := s.UploadSFTPMode(scriptPath, []byte(awgmVPSRelayPython), "600"); err != nil {
+		return "", "", 0, fmt.Errorf("upload AWG Manager relay script: %w", err)
+	}
+	if err := s.UploadSFTPMode(configPath, cfgBytes, "600"); err != nil {
+		return "", "", 0, fmt.Errorf("upload AWG Manager relay config: %w", err)
+	}
+	return s.Run("/usr/bin/python3 -I " + scriptArg + " " + configArg)
 }
 
 type awgmSystemInfoProbe func() (*AWGMSystemInfo, error)

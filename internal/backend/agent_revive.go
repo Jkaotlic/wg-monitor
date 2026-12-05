@@ -13,15 +13,13 @@ import (
 // agent (buildReviveScript), the shell-quoting helper it uses
 // (shellSingleQuote), and the URL the script should target
 // (reviveNewBackendURL). Running that script over the awg-manager terminal —
-// including self-provisioning the embedded Python relay when no wizard
-// install exists on disk — is now the engine's own job: internal/backend/
+// including self-provisioning the embedded Python relay by default — is now
+// the engine's own job: internal/backend/
 // provision/relay.go (DefaultRelay/resolveRelayScript). The synchronous
 // versions that used to live in this file (runAWGMRelayJob, resolveRelayScript,
 // runRelayProcess) and the standalone POST .../revive route
 // (dashboardReviveAgentHandler) were removed once the dashboard switched to
 // that async engine (Task 14).
-
-const defaultAWGMRelayPath = "/usr/local/lib/wg-monitor/awgm-relay.py"
 
 // awgmReviveJob is the subset of the relay's job config the revive/repoint
 // path needs. The relay's default mode runs bootstrap_script via the

@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/awgmstate"
@@ -27,11 +29,52 @@ const (
 	// выключение процесса обнуляло бы серию "панель отвечает" точно так же,
 	// как настоящий сон роутера (fix round 1, Minor #2).
 	ProbeCancelled = "probe_cancelled"
-	// ProbeInvalidURL -- awgm_url не разбирается или без схемы. Это ошибка
-	// конфигурации роутера, а не "роутер спит" -- воркер не обязан ждать
-	// вечно (fix round 1, Minor #2).
+	// ProbeInvalidURL -- awgm_url не разбирается, без допустимой схемы
+	// или разрешается в адрес, непригодный для опроса с бэкенда.
 	ProbeInvalidURL = "probe_invalid_url"
 )
+
+var errNonPublicProbeAddress = errors.New("panel probe requires a public destination")
+
+// Special-use ranges beyond those rejected by IsGlobalUnicast and IsPrivate.
+// The probe requires an Internet destination, including for transition ranges
+// whose addresses can translate to a different IP.
+var nonPublicProbePrefixes = [...]netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // this network
+	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space
+	netip.MustParsePrefix("192.0.0.0/24"),    // protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
+	netip.MustParsePrefix("192.88.99.0/24"),  // deprecated 6to4 relay
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved
+	netip.MustParsePrefix("2001::/23"),       // protocol assignments, including Teredo
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+	netip.MustParsePrefix("3fff::/20"),       // documentation
+}
+
+var probeGlobalIPv6 = netip.MustParsePrefix("2000::/3")
+
+// checkProbeAddress runs after DNS resolution, before connect, for each
+// destination the dialer tries. TLS and HTTP still use the original hostname.
+func checkProbeAddress(_, address string, _ syscall.RawConn) error {
+	target, err := netip.ParseAddrPort(address)
+	if err != nil || target.Addr().Zone() != "" {
+		return errNonPublicProbeAddress
+	}
+	ip := target.Addr().Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || (ip.Is6() && !probeGlobalIPv6.Contains(ip)) {
+		return errNonPublicProbeAddress
+	}
+	for _, prefix := range nonPublicProbePrefixes {
+		if prefix.Contains(ip) {
+			return errNonPublicProbeAddress
+		}
+	}
+	return nil
+}
 
 // Prober опрашивает панель роутера без учётных данных. Учётные данные сюда
 // не передаются вовсе: опрос отвечает только на «роутер появился?».
@@ -43,7 +86,18 @@ func NewProber(timeout time.Duration) *Prober {
 	if timeout <= 0 {
 		timeout = ProbeTimeout
 	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: checkProbeAddress}
 	return &Prober{Client: &http.Client{
+		// Только прямое соединение: прокси мог бы разрешить имя сам,
+		// и dialer увидел бы лишь адрес прокси.
+		Transport: &http.Transport{
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		},
 		Timeout: timeout,
 		// Любой ответ панели -- уже «роутер жив»; переход по редиректу на
 		// страницу входа только удлинил бы опрос.
@@ -52,8 +106,8 @@ func NewProber(timeout time.Duration) *Prober {
 }
 
 // Probe -- GET <awgm_url>/api/system/info. 502/503/504 -- роутер спит за
-// облачным релеем (offline); любой другой HTTP-ответ -- reachable; неразобранный
-// или бессхемный адрес -- ProbeInvalidURL; отмена/дедлайн ctx ВЫЗЫВАЮЩЕГО --
+// облачным релеем (offline); любой другой HTTP-ответ -- reachable; недопустимый
+// адрес -- ProbeInvalidURL; отмена/дедлайн ctx ВЫЗЫВАЮЩЕГО --
 // ProbeCancelled (не offline: это решение бэкенда, а не роутера); остальные
 // ошибки транспорта -- по типу, затем по awgmstate.Classify; неопознанное --
 // offline.
@@ -65,9 +119,7 @@ func (p *Prober) Probe(ctx context.Context, awgmURL string) string {
 	}
 	// Пароль/логин в самом awgm_url (https://u:p@host) иначе ушёл бы Basic
 	// auth-заголовком -- опрос обязан быть без учётных данных безусловно
-	// (fix round 1, Minor #3), а не только пока в базе не завели URL с
-	// userinfo. Прокси (HTTP(S)_PROXY) при этом не трогаем -- поведение
-	// транспорта по умолчанию.
+	// (fix round 1, Minor #3), в том числе при вызове с URL с userinfo.
 	req.URL.User = nil
 	resp, err := p.Client.Do(req)
 	if err != nil {
@@ -92,7 +144,7 @@ func (p *Prober) Probe(ctx context.Context, awgmURL string) string {
 }
 
 func classifyTransport(err error) string {
-	if isUnsupportedScheme(err) {
+	if errors.Is(err, errNonPublicProbeAddress) || isUnsupportedScheme(err) {
 		return ProbeInvalidURL
 	}
 	var dnsErr *net.DNSError

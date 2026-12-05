@@ -43,15 +43,21 @@ func buildDeferredAWGMConfig(p deferredAWGMConfigParams) (awgmRelayConfig, error
 	if strings.TrimSpace(p.ExpectedSHA) == "" {
 		return awgmRelayConfig{}, fmt.Errorf("expected sha required")
 	}
+	baseURL := normalizeAWGMURL(p.Agent.AWGMURL)
+	fingerprint, err := awgmRelayTLSFingerprint(baseURL)
+	if err != nil {
+		return awgmRelayConfig{}, err
+	}
 	kind := strings.TrimSpace(p.Agent.Kind)
 	if kind == "" {
 		kind = "static"
 	}
 	return awgmRelayConfig{
-		BaseURL:          normalizeAWGMURL(p.Agent.AWGMURL),
+		BaseURL:          baseURL,
 		APIKey:           p.APIKey,
 		Login:            p.Login,
 		Password:         p.Password,
+		TLSFingerprint:   fingerprint,
 		TerminalUser:     userOrDefault(p.TerminalUser, "root"),
 		TerminalPassword: p.TerminalPassword,
 		Mode:             "deferred_bootstrap",

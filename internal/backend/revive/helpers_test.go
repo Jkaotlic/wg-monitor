@@ -183,7 +183,7 @@ type testEnv struct {
 	logs     *syncBuffer
 	key      []byte
 	// panelURL -- адрес httptest-панели (http://127.0.0.1:...). Проверка
-	// безопасности адреса перед запуском пропускает РОВНО его: иначе тесты
+	// безопасности перед опросом и запуском пропускает РОВНО его: иначе тесты
 	// воркера с настоящим Prober не дошли бы до запуска.
 	panelURL string
 }
@@ -372,7 +372,7 @@ func (e *testEnv) panel(t *testing.T, codes ...int) *testPanel {
 	}
 	e.panelURL = srv.URL
 	e.allowTestPanel(e.svc)
-	prober := NewProber(time.Second)
+	prober := newLocalTestProber(time.Second)
 	e.probe.mu.Lock()
 	e.probe.delegate = prober.Probe
 	e.probe.mu.Unlock()

@@ -138,6 +138,37 @@ func awgmHost(rawURL string) string {
 	return strings.ToLower(u.Hostname())
 }
 
+// awgmRelayTLSFingerprint transfers an already recorded TOFU pin to the VPS.
+// Without a pin, the relay uses certificate and hostname verification with system CAs.
+func awgmRelayTLSFingerprint(rawURL string) (string, error) {
+	if !awgmInsecureTLS() {
+		return "", nil
+	}
+	u, err := url.Parse(normalizeAWGMURL(rawURL))
+	if err != nil {
+		return "", fmt.Errorf("invalid AWG Manager URL for TLS pin")
+	}
+	if u.Scheme != "https" {
+		return "", nil
+	}
+	host := strings.ToLower(u.Hostname())
+	store := newAWGMPinStore()
+	pins, err := store.load()
+	if err != nil {
+		return "", fmt.Errorf("awgm pin store: %w", err)
+	}
+	pin, found := pins[host]
+	if !found {
+		return "", nil
+	}
+	digest, sha := strings.CutPrefix(pin, "sha256:")
+	decoded, err := hex.DecodeString(digest)
+	if !sha || err != nil || len(decoded) != sha256.Size {
+		return "", fmt.Errorf("invalid AWG Manager TLS certificate pin for %s in %s", host, store.path)
+	}
+	return strings.ToLower(pin), nil
+}
+
 // awgmInsecureTLSConfig builds the TLS config for the AWGM_INSECURE_TLS path:
 // chain verification is skipped (self-signed routers), but VerifyConnection
 // pins the leaf certificate via TOFU so a MITM is still caught.

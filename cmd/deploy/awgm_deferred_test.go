@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,42 @@ func TestBuildDeferredAWGMConfigCarriesRecoveryHint(t *testing.T) {
 	}
 	if !strings.Contains(cfg.RecoveryHint, "Add-Content") || !strings.Contains(cfg.RecoveryHint, "doctor") {
 		t.Fatalf("recovery hint not carried into deferred job config: %+v", cfg)
+	}
+}
+
+func TestBuildDeferredAWGMConfigCarriesExistingTLSFingerprint(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("HOME", cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Setenv("AWGM_INSECURE_TLS", "1")
+	const fingerprint = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := newAWGMPinStore().save(map[string]string{"panel.example.test": fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := buildDeferredAWGMConfig(deferredAWGMConfigParams{
+		Agent:       AgentState{Nickname: "client-pin", AWGMURL: "panel.example.test:8443/path"},
+		BackendURL:  "https://wg.example.test",
+		WizardToken: "fixture-token",
+		Release:     &Release{TagName: "v0.13.0"},
+		ExpectedSHA: strings.Repeat("d", 64),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(job["tls_fingerprint"]); got != `"`+fingerprint+`"` {
+		t.Errorf("deferred tls_fingerprint = %q, want recorded pin", got)
+	}
+	if _, ok := job["insecure_tls"]; ok {
+		t.Error("deferred job must use certificate validation")
 	}
 }
 
@@ -272,7 +309,7 @@ def fail_login(*args, **kwargs):
     login_calls.append(True)
     raise AssertionError("satisfied job reached AWG Manager login")
 relay.login_if_needed = fail_login
-relay.opener = lambda: (object(), object())
+relay.opener = lambda cfg: (object(), object())
 relay.local_wizard_request = lambda cfg, method, path, body=None: {
     "agents": [{
         "nickname": "client-f-old",
@@ -385,7 +422,7 @@ with open(job_path, "w", encoding="utf-8") as f:
 
 events = []
 put_body = {}
-relay.opener = lambda: (object(), object())
+relay.opener = lambda cfg: (object(), object())
 relay.login_if_needed = lambda op, cfg: None
 relay.request = lambda op, cfg, method, path: {"data": {"goArch": "mips", "routerIP": "10.0.0.1"}}
 relay.ensure_terminal = lambda op, cfg: None
@@ -520,7 +557,7 @@ with open(job_path, "w", encoding="utf-8") as f:
     }, f)
 
 events = []
-relay.opener = lambda: (object(), object())
+relay.opener = lambda cfg: (object(), object())
 relay.login_if_needed = lambda op, cfg: None
 relay.request = lambda op, cfg, method, path: {"data": {"goArch": "mips", "routerIP": "10.0.0.1"}}
 relay.ensure_terminal = lambda op, cfg: None

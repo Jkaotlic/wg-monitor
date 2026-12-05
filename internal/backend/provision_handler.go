@@ -432,7 +432,7 @@ func startProvisionInstall(ctx context.Context, d Deps, p provisionInstallCorePa
 	jobID, err = d.Provision.Start(provision.StartReq{
 		Kind:          provision.KindProvision,
 		Nickname:      nickname,
-		RelayPath:     resolvedRelayPath(d),
+		RelayPath:     d.AWGMRelayPath,
 		JobJSON:       jobJSON,
 		RawToken:      rawToken,
 		ExtraSecrets:  []string{p.RootPassword, p.AWGMPassword, strings.TrimSpace(p.AWGMAPIKey)},
@@ -597,7 +597,7 @@ func startRepairRepoint(d Deps, nickname string, user *db.User, in repointInput)
 	jobID, err = d.Provision.Start(provision.StartReq{
 		Kind:          provision.KindRepairRepoint,
 		Nickname:      nickname,
-		RelayPath:     resolvedRelayPath(d),
+		RelayPath:     d.AWGMRelayPath,
 		JobJSON:       jobJSON,
 		ExtraSecrets:  []string{in.RootPassword, in.AWGMPassword, strings.TrimSpace(in.AWGMAPIKey)},
 		InstallBudget: provisionInstallBudget,
@@ -654,12 +654,13 @@ func dashboardHandleRepairReinstall(w http.ResponseWriter, r *http.Request, d De
 // reinstallInput -- учётные данные и версия для одной переустановки. Живёт
 // только в памяти на время вызова; ни одно поле не пишется в журнал.
 type reinstallInput struct {
-	RootPassword   string
-	AWGMLogin      string
-	AWGMPassword   string
-	AWGMAPIKey     string
-	Version        string
-	AllowDowngrade bool
+	RootPassword       string
+	AWGMLogin          string
+	AWGMPassword       string
+	AWGMAPIKey         string
+	Version            string
+	AllowDowngrade     bool
+	RequirePublicPanel bool
 	// AfterCommit, если задан, зовётся сразу после коммита токена
 	// (config_written): вход в терминал этим паролем уже прошёл. Мини-апп
 	// сохраняет здесь пароль root (REV-03, как у провижининга).
@@ -746,21 +747,22 @@ func startRepairReinstall(ctx context.Context, d Deps, nickname string, user *db
 	}
 
 	job := awgmInstallJob{
-		BaseURL:           awgmURL,
-		APIKey:            strings.TrimSpace(in.AWGMAPIKey),
-		Login:             strings.TrimSpace(in.AWGMLogin),
-		Password:          in.AWGMPassword,
-		TerminalUser:      defaultProvisionTerminalUser,
-		TerminalPassword:  in.RootPassword,
-		Mode:              "bootstrap_install",
-		Nickname:          nickname,
-		TargetVersion:     version,
-		BackendURL:        backendURL,
-		RawToken:          rawToken,
-		ReleaseBase:       backendURL + "/v1/releases/download",
-		InitScript:        installtmpl.InitScript(),
-		Checksums:         sums,
-		DownloadResolveIP: d.PublicIP,
+		BaseURL:            awgmURL,
+		RequirePublicPanel: in.RequirePublicPanel,
+		APIKey:             strings.TrimSpace(in.AWGMAPIKey),
+		Login:              strings.TrimSpace(in.AWGMLogin),
+		Password:           in.AWGMPassword,
+		TerminalUser:       defaultProvisionTerminalUser,
+		TerminalPassword:   in.RootPassword,
+		Mode:               "bootstrap_install",
+		Nickname:           nickname,
+		TargetVersion:      version,
+		BackendURL:         backendURL,
+		RawToken:           rawToken,
+		ReleaseBase:        backendURL + "/v1/releases/download",
+		InitScript:         installtmpl.InitScript(),
+		Checksums:          sums,
+		DownloadResolveIP:  d.PublicIP,
 	}
 	jobJSON, err := json.Marshal(job)
 	if err != nil {
@@ -772,7 +774,7 @@ func startRepairReinstall(ctx context.Context, d Deps, nickname string, user *db
 	jobID, err = d.Provision.Start(provision.StartReq{
 		Kind:          provision.KindRepairReinstall,
 		Nickname:      nickname,
-		RelayPath:     resolvedRelayPath(d),
+		RelayPath:     d.AWGMRelayPath,
 		JobJSON:       jobJSON,
 		RawToken:      rawToken,
 		ExtraSecrets:  []string{in.RootPassword, in.AWGMPassword, strings.TrimSpace(in.AWGMAPIKey)},
@@ -800,20 +802,6 @@ func respondProvisionJobStarted(w http.ResponseWriter, d Deps, jobID string, kin
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(dashboardJobStartResp{JobID: jobID, Steps: steps})
-}
-
-// resolvedRelayPath returns the awgm-relay.py path to hand the engine: a
-// wizard-installed override when configured, else the well-known path a
-// wizard install would have used — mirrors agent_deploy_router.go/
-// agent_revive.go's identical fallback. provision.resolveRelayScript (its own
-// copy, see relay.go) still self-provisions the embedded relay to a temp file
-// whenever neither path exists on disk, so this is a pure preference, never a
-// hard requirement.
-func resolvedRelayPath(d Deps) string {
-	if d.AWGMRelayPath != "" {
-		return d.AWGMRelayPath
-	}
-	return defaultAWGMRelayPath
 }
 
 // resolveProvisionVersion returns the operator-requested version, trimmed, or

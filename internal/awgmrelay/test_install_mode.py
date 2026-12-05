@@ -15,7 +15,7 @@ class InstallModeTest(unittest.TestCase):
         captured = {}
 
         # Stub network/terminal so only orchestration + script-build runs.
-        relay.opener = lambda: (object(), object())
+        relay.opener = lambda cfg: (object(), object())
         relay.login_if_needed = lambda op, cfg: None
 
         # Track which api_paths were requested (for cleanup assertions).

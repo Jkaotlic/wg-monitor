@@ -2,7 +2,10 @@
 import base64
 import datetime
 import hashlib
+import hmac
+import http.client
 import http.cookiejar
+import ipaddress
 import json
 import os
 import re
@@ -25,6 +28,15 @@ DEFERRED_CONFIRM_POLL_SECONDS = 5
 DEFERRED_HEARTBEAT_FRESH_SECONDS = 300
 DEFERRED_HEARTBEAT_FUTURE_SKEW_SECONDS = 120
 
+# Match the Revive Go probe: exclude special-use ranges, including IPv6
+# transition ranges that can translate the destination address.
+GLOBAL_IPV6 = ipaddress.ip_network("2000::/3")
+NON_PUBLIC_PANEL_NETWORKS = tuple(ipaddress.ip_network(prefix) for prefix in (
+    "0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+    "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
+))
+
 class RelayError(Exception):
     pass
 
@@ -46,20 +58,131 @@ def auth_header(cfg):
     token = base64.b64encode((login + ":" + password).encode("utf-8")).decode("ascii")
     return "Basic " + token
 
-def insecure_tls_enabled(cfg):
-    return bool(cfg.get("insecure_tls")) or os.environ.get("AWGM_INSECURE_TLS", "").strip() == "1"
+def require_public_panel(cfg):
+    required = cfg.get("require_public_panel", False)
+    if not isinstance(required, bool):
+        raise RelayError("invalid AWG Manager public destination setting")
+    if required and urllib.parse.urlsplit(base_url(cfg)).scheme != "https":
+        raise RelayError("public AWG Manager panel requires HTTPS")
+    return required
 
-def tls_context(cfg):
-    if insecure_tls_enabled(cfg):
-        return ssl._create_unverified_context()
-    return ssl.create_default_context()
+def is_public_panel_address(family, address):
+    if family not in (socket.AF_INET, socket.AF_INET6) or (family == socket.AF_INET6 and address[3]):
+        return False
+    try:
+        ip = ipaddress.ip_address(socket.inet_pton(family, address[0]))
+    except OSError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if not ip.is_global or ip.is_multicast or (ip.version == 6 and ip not in GLOBAL_IPV6):
+        return False
+    return not any(ip in prefix for prefix in NON_PUBLIC_PANEL_NETWORKS)
 
-TLS_CONFIG = {}
+def connect_public_panel(host, port, timeout):
+    last_error = None
+    endpoints = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    for family, kind, proto, _, address in endpoints:
+        if not is_public_panel_address(family, address):
+            continue
+        sock = None
+        try:
+            sock = socket.socket(family, kind, proto)
+            sock.settimeout(timeout)
+            # Use the checked numeric sockaddr. The caller retains the original
+            # hostname for TLS and Host; connecting must not resolve it again.
+            sock.connect(address)
+            return sock
+        except OSError as e:
+            if sock is not None:
+                sock.close()
+            last_error = e
+    if last_error is not None:
+        raise last_error
+    raise RelayError("AWG Manager relay requires a public destination")
 
-def opener():
+def tls_fingerprint(cfg):
+    fingerprint = cfg.get("tls_fingerprint", "")
+    if not isinstance(fingerprint, str) or (fingerprint and not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", fingerprint)):
+        raise RelayError("invalid AWG Manager TLS certificate pin")
+    if fingerprint and urllib.parse.urlsplit(base_url(cfg)).scheme != "https":
+        raise RelayError("AWG Manager TLS certificate pin requires HTTPS")
+    return fingerprint.lower()
+
+def tls_context(fingerprint):
+    if not fingerprint:
+        return ssl.create_default_context()
+    # Pinned connections verify the leaf on the connected socket before any
+    # application data is sent. The operator supplies a previously recorded pin.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+def verify_tls_peer(sock, fingerprint):
+    leaf = sock.getpeercert(binary_form=True)
+    if not leaf or not hmac.compare_digest("sha256:" + hashlib.sha256(leaf).hexdigest(), fingerprint):
+        raise RelayError("AWG Manager TLS certificate pin mismatch")
+
+def wrap_tls_socket(raw, context, host, fingerprint):
+    try:
+        raw = context.wrap_socket(raw, server_hostname=host)
+        if fingerprint:
+            verify_tls_peer(raw, fingerprint)
+        return raw
+    except Exception:
+        raw.close()
+        raise
+
+class RelayHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, *, fingerprint, public_only, **kwargs):
+        self.tls = tls_context(fingerprint)
+        super().__init__(host, context=self.tls, **kwargs)
+        self.fingerprint = fingerprint
+        self.public_only = public_only
+
+    def connect(self):
+        if self.public_only:
+            if self._tunnel_host:
+                raise RelayError("public AWG Manager panel requires a direct connection")
+            raw = connect_public_panel(self.host, self.port, self.timeout)
+            self.sock = wrap_tls_socket(raw, self.tls, self.host, self.fingerprint)
+            return
+        super().connect()
+        try:
+            verify_tls_peer(self.sock, self.fingerprint)
+        except Exception:
+            self.close()
+            raise
+
+class RelayHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, fingerprint, public_only):
+        super().__init__()
+        self.fingerprint = fingerprint
+        self.public_only = public_only
+
+    def https_open(self, req):
+        return self.do_open(RelayHTTPSConnection, req, fingerprint=self.fingerprint, public_only=self.public_only)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def build_http_opener(*handlers):
+    return urllib.request.build_opener(NoRedirect(), *handlers)
+
+def opener(cfg):
     jar = http.cookiejar.CookieJar()
-    ctx = tls_context(TLS_CONFIG)
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), urllib.request.HTTPSHandler(context=ctx)), jar
+    fingerprint = tls_fingerprint(cfg)
+    public_only = require_public_panel(cfg)
+    if fingerprint or public_only:
+        https = RelayHTTPSHandler(fingerprint, public_only)
+    else:
+        https = urllib.request.HTTPSHandler(context=tls_context(""))
+    handlers = [urllib.request.HTTPCookieProcessor(jar), https]
+    if public_only:
+        handlers.append(urllib.request.ProxyHandler({}))
+    return build_http_opener(*handlers), jar
 
 def request(op, cfg, method, api_path, body=None):
     data = None
@@ -147,13 +270,15 @@ def read_until(sock, needle):
     return data
 
 def ws_connect(cfg, jar):
+    fingerprint = tls_fingerprint(cfg)
+    public_only = require_public_panel(cfg)
     target = urllib.parse.urlparse(ws_target(cfg))
     host = target.hostname
     port = target.port or (443 if target.scheme == "wss" else 80)
-    raw = socket.create_connection((host, port), timeout=20)
-    if target.scheme == "wss":
-        ctx = tls_context(cfg)
-        raw = ctx.wrap_socket(raw, server_hostname=host)
+    context = tls_context(fingerprint) if target.scheme == "wss" else None
+    raw = connect_public_panel(host, port, 20) if public_only else socket.create_connection((host, port), timeout=20)
+    if context is not None:
+        raw = wrap_tls_socket(raw, context, host, fingerprint)
     raw.settimeout(20)
     key = base64.b64encode(os.urandom(16)).decode("ascii")
     path_q = target.path or "/"
@@ -283,7 +408,7 @@ def local_wizard_request(cfg, method, path, body=None):
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request("http://127.0.0.1:8080" + path, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with build_http_opener().open(req, timeout=20) as resp:
             raw = resp.read(1024 * 1024)
     except urllib.error.HTTPError as e:
         raw = e.read(65536)
@@ -337,7 +462,7 @@ def deferred_agent_token_valid(cfg, raw_token):
         "Authorization": "Bearer " + raw_token,
     }, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with build_http_opener().open(req, timeout=10) as resp:
             return resp.status in (200, 204)
     except urllib.error.HTTPError as e:
         return e.code in (200, 204)
@@ -619,8 +744,6 @@ def write_deferred_receipt(path, content):
             pass
 
 def run_deferred_bootstrap(cfg, cfg_path):
-    global TLS_CONFIG
-    TLS_CONFIG = cfg
     expires = int(cfg.get("expires_at_unix") or 0)
     if expires and time.time() > expires:
         print("deferred AWGM job expired for " + (cfg.get("nickname") or "unknown"))
@@ -636,7 +759,7 @@ def run_deferred_bootstrap(cfg, cfg_path):
         print("deferred AWGM job already satisfied for %s at %s, removing" % (nick or "unknown", cfg.get("target_version") or "unknown"))
         os.remove(cfg_path)
         return
-    op, jar = opener()
+    op, jar = opener(cfg)
     login_if_needed(op, cfg)
     env = request(op, cfg, "GET", "/api/system/info")
     data = env.get("data") or {}
@@ -715,8 +838,6 @@ def run_deferred_bootstrap(cfg, cfg_path):
     os.remove(cfg_path)
 
 def run_install_bootstrap(cfg):
-    global TLS_CONFIG
-    TLS_CONFIG = cfg
     nick = cfg.get("nickname") or ""
     backend_url = cfg.get("backend_url") or ""
     raw_token = cfg.get("raw_token") or ""
@@ -725,7 +846,7 @@ def run_install_bootstrap(cfg):
     checksums = cfg.get("checksums") or {}
     if not isinstance(checksums, dict) or not checksums:
         raise RelayError("bootstrap_install requires a non-empty checksums map")
-    op, jar = opener()
+    op, jar = opener(cfg)
     login_if_needed(op, cfg)
     env = request(op, cfg, "GET", "/api/system/info")
     data = env.get("data") or {}
@@ -917,7 +1038,7 @@ def run_entware_recovery(cfg):
     count = 0
     warnings = []
     try:
-        op, _ = opener()
+        op, _ = opener(cfg)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             login_if_needed(op, cfg)
         before = package_status(read("/opt/lib/opkg/status"))
@@ -981,9 +1102,8 @@ def run_entware_recovery(cfg):
 
 
 def main():
-    global TLS_CONFIG, ERR_NONCE
+    global ERR_NONCE
     cfg = load_config(sys.argv[1])
-    TLS_CONFIG = cfg
     ERR_NONCE = job_err_nonce(cfg)
     if cfg.get("mode") == "entware_recover":
         run_entware_recovery(cfg)
@@ -994,7 +1114,7 @@ def main():
     if cfg.get("mode") == "bootstrap_install":
         run_install_bootstrap(cfg)
         return
-    op, jar = opener()
+    op, jar = opener(cfg)
     sock = None
     try:
         login_if_needed(op, cfg)

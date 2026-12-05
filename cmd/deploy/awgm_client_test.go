@@ -13,6 +13,16 @@ import (
 	"golang.org/x/net/websocket"
 )
 
+func TestDirectAWGMClientKeepsRedirectResponse(t *testing.T) {
+	client := NewAWGMClient("https://panel.example", "", "")
+	if client.HTTP.CheckRedirect == nil {
+		t.Fatal("AWG Manager client must have an explicit redirect policy")
+	}
+	if err := client.HTTP.CheckRedirect(&http.Request{}, nil); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("redirect policy returned %v", err)
+	}
+}
+
 func TestNewAWGMClientInsecureTLSIsExplicitOptIn(t *testing.T) {
 	t.Setenv("AWGM_INSECURE_TLS", "")
 	strict := NewAWGMClient("https://awg.example", "", "")
@@ -56,19 +66,6 @@ func TestAWGMClientInsecureTLSAppliesToWebsocketConfig(t *testing.T) {
 	}
 	if insecure.TlsConfig.VerifyConnection == nil {
 		t.Fatal("insecure websocket TLS config must pin the cert via VerifyConnection (SEC-02)")
-	}
-}
-
-func TestAWGMRelayPythonDoesNotDisableTLSUnconditionally(t *testing.T) {
-	if strings.Contains(awgmVPSRelayPython, "ctx = ssl._create_unverified_context()") {
-		t.Fatal("VPS relay must not disable TLS verification unconditionally")
-	}
-	if !strings.Contains(awgmVPSRelayPython, "if insecure_tls_enabled(cfg):") ||
-		!strings.Contains(awgmVPSRelayPython, "return ssl._create_unverified_context()") {
-		t.Fatal("VPS relay must keep insecure TLS behind an explicit flag")
-	}
-	if !strings.Contains(awgmVPSRelayPython, "ssl.create_default_context()") {
-		t.Fatal("VPS relay must use default TLS verification by default")
 	}
 }
 

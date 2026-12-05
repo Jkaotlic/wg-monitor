@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +53,45 @@ func TestAWGMHost(t *testing.T) {
 		if got := awgmHost(in); got != want {
 			t.Fatalf("awgmHost(%q)=%q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestAWGMRelayTLSFingerprintUsesExistingPin(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("HOME", cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Setenv("AWGM_INSECURE_TLS", "1")
+	const fingerprint = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if err := newAWGMPinStore().save(map[string]string{"panel.example.test": fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ url, want string }{
+		{"PANEL.example.test:8443/path", fingerprint},
+		{"https://unset.example.test", ""},
+		{"http://panel.example.test", ""},
+	} {
+		got, err := awgmRelayTLSFingerprint(tc.url)
+		if err != nil || got != tc.want {
+			t.Errorf("awgmRelayTLSFingerprint(%q) = %q, %v; want %q", tc.url, got, err, tc.want)
+		}
+	}
+	t.Setenv("AWGM_INSECURE_TLS", "")
+	if got, err := awgmRelayTLSFingerprint("https://panel.example.test"); got != "" || err != nil {
+		t.Fatalf("normal TLS must use system CAs: got %q, %v", got, err)
+	}
+}
+
+func TestAWGMRelayTLSFingerprintRejectsInvalidSavedPin(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("HOME", cache)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("LOCALAPPDATA", cache)
+	t.Setenv("AWGM_INSECURE_TLS", "1")
+	if err := newAWGMPinStore().save(map[string]string{"panel.example.test": "sha256:" + strings.Repeat("z", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := awgmRelayTLSFingerprint("https://panel.example.test"); err == nil {
+		t.Fatal("malformed saved fingerprint must fail configuration")
 	}
 }

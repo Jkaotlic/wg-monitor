@@ -13,20 +13,21 @@ package backend
 // runner that drove it directly — was removed once the dashboard switched to
 // that async engine (Task 14); only the job shape survived, reused as-is.
 type awgmInstallJob struct {
-	BaseURL          string            `json:"base_url"`
-	APIKey           string            `json:"api_key,omitempty"`
-	Login            string            `json:"login,omitempty"`
-	Password         string            `json:"password,omitempty"`
-	TerminalUser     string            `json:"terminal_user"`
-	TerminalPassword string            `json:"terminal_password"`
-	Mode             string            `json:"mode"`
-	Nickname         string            `json:"nickname"`
-	TargetVersion    string            `json:"target_version"`
-	BackendURL       string            `json:"backend_url"`
-	RawToken         string            `json:"raw_token"`
-	ReleaseBase      string            `json:"release_base"`
-	InitScript       string            `json:"init_script"`
-	Checksums        map[string]string `json:"checksums"`
+	BaseURL            string            `json:"base_url"`
+	RequirePublicPanel bool              `json:"require_public_panel,omitempty"`
+	APIKey             string            `json:"api_key,omitempty"`
+	Login              string            `json:"login,omitempty"`
+	Password           string            `json:"password,omitempty"`
+	TerminalUser       string            `json:"terminal_user"`
+	TerminalPassword   string            `json:"terminal_password"`
+	Mode               string            `json:"mode"`
+	Nickname           string            `json:"nickname"`
+	TargetVersion      string            `json:"target_version"`
+	BackendURL         string            `json:"backend_url"`
+	RawToken           string            `json:"raw_token"`
+	ReleaseBase        string            `json:"release_base"`
+	InitScript         string            `json:"init_script"`
+	Checksums          map[string]string `json:"checksums"`
 	// DownloadResolveIP, when set, pins the release-download host to this IPv4
 	// via curl --resolve (or an /etc/hosts fallback for busybox wget) in the
 	// bootstrap script, so a router whose DNS cannot resolve the backend host

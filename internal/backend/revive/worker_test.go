@@ -991,8 +991,8 @@ func TestBackToWaiting_DBWriteFailureAfterLaunchRecoversNextTick(t *testing.T) {
 // не видит адреса, записанного раньше через дашборд. Небезопасный записанный
 // адрес (http, локальный IP) -- запуска нет: пароль root туда не уходит.
 // Намерение закрывается неудачей с понятной причиной, секрет стирается,
-// человеку приходит уведомление. Опрос без учётных данных разрешён.
-func TestTick_UnsafeStoredPanelURLNeverLaunches(t *testing.T) {
+// человеку приходит уведомление. Сетевой опрос и запуск не выполняются.
+func TestTick_UnsafeStoredPanelURLIsNotProbed(t *testing.T) {
 	for _, stored := range []string{"http://192.168.31.1:2222", "https://192.168.31.1", "http://awg.example.com"} {
 		t.Run(stored, func(t *testing.T) {
 			env := newEnv(t)
@@ -1003,6 +1003,9 @@ func TestTick_UnsafeStoredPanelURLNeverLaunches(t *testing.T) {
 			env.seedWaiting(t)
 			for i := 0; i < 4; i++ {
 				env.tick(t)
+			}
+			if calls := env.probe.count(); calls != 0 {
+				t.Fatalf("опрос небезопасного адреса: %d", calls)
 			}
 			if calls := env.engine.calls(); len(calls) != 0 {
 				t.Fatalf("запуск по небезопасному адресу: %d", len(calls))

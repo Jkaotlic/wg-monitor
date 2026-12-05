@@ -68,7 +68,11 @@ func (e *AWGMHTTPError) Error() string {
 
 func NewAWGMClient(baseURL, login, password string) *AWGMClient {
 	normalized := normalizeAWGMURL(baseURL)
-	httpClient := &http.Client{Timeout: awgmClientTimeout}
+	httpClient := &http.Client{
+		Timeout: awgmClientTimeout,
+		// The panel's response must never redirect an authenticated request.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	if awgmInsecureTLS() {
 		httpClient.Transport = &http.Transport{
 			TLSClientConfig: awgmInsecureTLSConfig(awgmHost(normalized)),

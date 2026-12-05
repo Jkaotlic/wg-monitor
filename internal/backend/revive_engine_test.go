@@ -494,6 +494,15 @@ func TestReviveEngine_LaunchUsesCurrentAWGMURL(t *testing.T) {
 	}
 	waitForProvisionTerminal(t, d.Provision.Store, jobID, time.Second)
 	job := relay.capturedJobJSON()
+	var policy struct {
+		RequirePublicPanel bool `json:"require_public_panel"`
+	}
+	if err := json.Unmarshal(job, &policy); err != nil {
+		t.Fatal(err)
+	}
+	if !policy.RequirePublicPanel {
+		t.Error("automated Revive must request a public-only panel connection from the relay")
+	}
 	if !bytes.Contains(job, []byte("https://awg-new.example.com")) {
 		t.Fatalf("задание обязано нести НОВЫЙ адрес панели: %s", job)
 	}

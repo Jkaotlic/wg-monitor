@@ -25,7 +25,7 @@ class RecoveryTest(unittest.TestCase):
     if failure!='cleanup':files.pop(body['path'],None)
     return {'data':{'ok':True}}
    return {'data':{}}
-  r.request=request;r.opener=lambda:(object(),object());r.login_if_needed=lambda *a:None
+  r.request=request;r.opener=lambda cfg:(object(),object());r.login_if_needed=lambda *a:None
   cfg={'mode':'entware_recover','base_url':'https://router.example.com','recovery_script':'#!/opt/bin/busybox sh\nprintf safe\n','recovery_nonce':'abcdef12'}
   out=io.StringIO();err=None
   try:
@@ -41,7 +41,7 @@ class RecoveryTest(unittest.TestCase):
     err,out,calls,files=self.scenario(failure);self.assertIsNotNone(err);self.assertNotIn('__WG_RECOVERY_RESULT__',out)
     if failure=='running':self.assertFalse(any(c[1].endswith('/remove') for c in calls))
  def test_raw_server_error_and_credentials_never_printed(self):
-  r=load_relay();r.opener=lambda:(None,None)
+  r=load_relay();r.opener=lambda cfg:(None,None)
   def fail(*a):raise r.RelayError('HTTP 401: PASSWORD_SECRET https://private.example.com')
   r.login_if_needed=fail
   with self.assertRaises(Exception) as e:r.run_entware_recovery({'recovery_nonce':'abcdef12'})

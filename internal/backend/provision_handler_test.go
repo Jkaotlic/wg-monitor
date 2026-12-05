@@ -90,6 +90,12 @@ func (f *fakeProvisionRelay) capturedJobJSON() []byte {
 	return f.jobJSON
 }
 
+func (f *fakeProvisionRelay) capturedRelayPath() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.relayPath
+}
+
 // deadlineUntil returns how far in the future the captured context's
 // deadline was at call time, and whether a deadline was set at all.
 func (f *fakeProvisionRelay) deadlineUntil() (time.Duration, bool) {
@@ -296,6 +302,9 @@ func TestDashboardProvisionInstall_BuildsBootstrapJobWithVerifiedChecksumsAndPos
 
 	if got := relay.callCount(); got != 1 {
 		t.Fatalf("relay called %d times, want 1", got)
+	}
+	if got := relay.capturedRelayPath(); got != "" {
+		t.Errorf("provisioning must default to the embedded relay, got override %q", got)
 	}
 	var captured awgmInstallJob
 	if err := json.Unmarshal(relay.capturedJobJSON(), &captured); err != nil {
@@ -699,6 +708,9 @@ func TestDashboardRepairReinstall_BuildsBootstrapJobForExistingNick(t *testing.T
 	}
 	if captured.Checksums["wg-monitor-agent-linux-arm64"] != "cafebabe" {
 		t.Errorf("checksums missing: %v", captured.Checksums)
+	}
+	if captured.RequirePublicPanel {
+		t.Error("manual repair must support explicit LAN panel addresses")
 	}
 	if captured.DownloadResolveIP != "203.0.113.9" {
 		t.Errorf("download_resolve_ip = %q, want the configured PublicIP (repair path must also pin the download)", captured.DownloadResolveIP)

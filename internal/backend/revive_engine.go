@@ -64,6 +64,11 @@ func (e *reviveEngine) Launch(ctx context.Context, routerID int64, s revive.Secr
 	if err != nil {
 		return "", &revive.LaunchError{Text: "переустановка не запустилась"}
 	}
+	panelURL, ok := revive.NormalizePanelURL(stringValue(u.AWGMURL))
+	if !ok {
+		return "", &revive.LaunchError{Permanent: true, Text: "для оживления нужен внешний HTTPS-адрес панели"}
+	}
+	u.AWGMURL = &panelURL
 	version := strings.TrimSpace(targetVersion)
 	if version == "" {
 		version = reviveBackendVersion()
@@ -79,11 +84,12 @@ func (e *reviveEngine) Launch(ctx context.Context, routerID int64, s revive.Secr
 	// делает его Permanent -- окончательный отказ, который экран покажет
 	// оператору, а не тихий откат агента без его ведома.
 	jobID, _, serr := startRepairReinstall(launchCtx, e.d, u.Nickname, u, reinstallInput{
-		RootPassword: s.RootPassword(),
-		AWGMLogin:    s.AWGMLogin(),
-		AWGMPassword: s.AWGMPassword(),
-		AWGMAPIKey:   s.AWGMAPIKey(),
-		Version:      version,
+		RootPassword:       s.RootPassword(),
+		AWGMLogin:          s.AWGMLogin(),
+		AWGMPassword:       s.AWGMPassword(),
+		AWGMAPIKey:         s.AWGMAPIKey(),
+		Version:            version,
+		RequirePublicPanel: true,
 	})
 	if serr != nil {
 		return "", reviveLaunchError(serr)

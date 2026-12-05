@@ -2,6 +2,7 @@ package revive
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -47,6 +48,68 @@ func dialFails(err error) *http.Transport {
 	return &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, err }}
 }
 
+// newLocalTestProber uses the same probe logic with a transport for httptest.
+func newLocalTestProber(timeout time.Duration) *Prober {
+	p := NewProber(timeout)
+	p.Client.Transport = &http.Transport{}
+	return p
+}
+
+func TestProbe_UsesDedicatedDirectTransport(t *testing.T) {
+	transport, ok := NewProber(time.Second).Client.Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil || transport.DialContext == nil {
+		t.Fatal("опросу нужен собственный транспорт с прямым соединением и проверкой адреса")
+	}
+}
+
+func TestProbe_ChecksResolvedDestination(t *testing.T) {
+	tests := []struct {
+		name    string
+		address string
+		allowed bool
+	}{
+		{name: "public IPv4", address: "8.8.8.8:2222", allowed: true},
+		{name: "public IPv6", address: "[2606:4700::1111]:443", allowed: true},
+		{name: "mapped public IPv4", address: "[::ffff:8.8.8.8]:443", allowed: true},
+		{name: "IPv4 loopback", address: "127.0.0.1:443"},
+		{name: "IPv6 loopback", address: "[::1]:443"},
+		{name: "private IPv4", address: "192.168.1.1:443"},
+		{name: "mapped private IPv4", address: "[::ffff:10.0.0.1]:443"},
+		{name: "unique local", address: "[fd00::1]:443"},
+		{name: "IPv4 link-local", address: "169.254.1.1:443"},
+		{name: "IPv6 link-local", address: "[fe80::1%eth0]:443"},
+		{name: "shared address", address: "100.64.0.0:443"},
+		{name: "IPv4 multicast", address: "239.1.1.1:443"},
+		{name: "IPv6 multicast", address: "[ff02::1]:443"},
+		{name: "unspecified", address: "0.0.0.0:443"},
+		{name: "reserved", address: "240.0.0.0:443"},
+		{name: "IPv4 documentation", address: "192.0.2.1:443"},
+		{name: "IPv6 documentation", address: "[2001:db8::1]:443"},
+		{name: "translated", address: "[64:ff9b::a00:1]:443"},
+		{name: "hostname", address: "router.example.com:443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkProbeAddress("tcp", tt.address, nil)
+			if tt.allowed {
+				if err != nil {
+					t.Fatalf("public destination rejected: %v", err)
+				}
+			} else if !errors.Is(err, errNonPublicProbeAddress) {
+				t.Fatalf("wanted blocked destination, got %v", err)
+			}
+		})
+	}
+}
+
+func TestProbe_BlockedDestinationIsInvalidURL(t *testing.T) {
+	p := NewProber(time.Second)
+	p.Client.Transport = dialFails(&net.OpError{Op: "dial", Net: "tcp", Err: errNonPublicProbeAddress})
+	if got := p.Probe(context.Background(), "https://router.example.com"); got != ProbeInvalidURL {
+		t.Fatalf("got %q, want %q", got, ProbeInvalidURL)
+	}
+}
+
 func TestProbe_StatusCodes(t *testing.T) {
 	cases := []struct {
 		status int
@@ -63,7 +126,7 @@ func TestProbe_StatusCodes(t *testing.T) {
 	}
 	for _, c := range cases {
 		srv, hits := panel(t, c.status)
-		got := NewProber(time.Second).Probe(context.Background(), srv.URL+"/")
+		got := newLocalTestProber(time.Second).Probe(context.Background(), srv.URL+"/")
 		if got != c.want {
 			t.Fatalf("HTTP %d: %q, want %q", c.status, got, c.want)
 		}
@@ -84,7 +147,7 @@ func TestProbe_ConnectionRefusedIsOffline(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	u := srv.URL
 	srv.Close()
-	if got := NewProber(time.Second).Probe(context.Background(), u); got != awgmstate.Offline {
+	if got := newLocalTestProber(time.Second).Probe(context.Background(), u); got != awgmstate.Offline {
 		t.Fatalf("закрытый порт: %q", got)
 	}
 }
@@ -93,7 +156,7 @@ func TestProbe_TimeoutIsOffline(t *testing.T) {
 	block := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-block }))
 	t.Cleanup(func() { close(block); srv.Close() })
-	if got := NewProber(50*time.Millisecond).Probe(context.Background(), srv.URL); got != awgmstate.Offline {
+	if got := newLocalTestProber(50*time.Millisecond).Probe(context.Background(), srv.URL); got != awgmstate.Offline {
 		t.Fatalf("таймаут: %q", got)
 	}
 }
@@ -101,7 +164,7 @@ func TestProbe_TimeoutIsOffline(t *testing.T) {
 func TestProbe_UntrustedCertificateIsTLSError(t *testing.T) {
 	srv := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(srv.Close)
-	if got := NewProber(time.Second).Probe(context.Background(), srv.URL); got != awgmstate.TLSError {
+	if got := newLocalTestProber(time.Second).Probe(context.Background(), srv.URL); got != awgmstate.TLSError {
 		t.Fatalf("чужой сертификат: %q", got)
 	}
 }
@@ -161,7 +224,7 @@ func TestProbe_ContextCancelledByCallerIsNotOffline(t *testing.T) {
 	}()
 	// Таймаут клиента заведомо больше отмены -- если бы Probe путал свой
 	// собственный таймаут с отменой вызывающего, тест бы этого не различил.
-	if got := NewProber(5*time.Second).Probe(ctx, srv.URL); got != ProbeCancelled {
+	if got := newLocalTestProber(5*time.Second).Probe(ctx, srv.URL); got != ProbeCancelled {
 		t.Fatalf("got %q, want %q", got, ProbeCancelled)
 	}
 }
@@ -173,7 +236,7 @@ func TestProbe_ContextDeadlineFromCallerIsNotOffline(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if got := NewProber(5*time.Second).Probe(ctx, srv.URL); got != ProbeCancelled {
+	if got := newLocalTestProber(5*time.Second).Probe(ctx, srv.URL); got != ProbeCancelled {
 		t.Fatalf("got %q, want %q", got, ProbeCancelled)
 	}
 }
@@ -185,7 +248,7 @@ func TestProbe_ClientTimeoutStillOffline(t *testing.T) {
 	block := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-block }))
 	t.Cleanup(func() { close(block); srv.Close() })
-	if got := NewProber(50*time.Millisecond).Probe(context.Background(), srv.URL); got != awgmstate.Offline {
+	if got := newLocalTestProber(50*time.Millisecond).Probe(context.Background(), srv.URL); got != awgmstate.Offline {
 		t.Fatalf("got %q, want %q", got, awgmstate.Offline)
 	}
 }
@@ -201,7 +264,7 @@ func TestProbe_StripsUserinfoFromURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.User = url.UserPassword("admin", "s3cr3t")
-	if got := NewProber(time.Second).Probe(context.Background(), u.String()); got != awgmstate.Reachable {
+	if got := newLocalTestProber(time.Second).Probe(context.Background(), u.String()); got != awgmstate.Reachable {
 		t.Fatalf("got %q", got)
 	}
 	h := hits()

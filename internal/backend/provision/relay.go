@@ -151,18 +151,9 @@ func exitCode(err error) int {
 
 // resolveRelayScript returns the path to the awgm-relay.py to execute.
 //
-// Ported from backend.resolveRelayScript (internal/backend/agent_revive.go)
-// rather than called directly: package backend will import this package
-// (the provisioning engine + its HTTP handlers), so the reverse import would
-// cycle. The two copies must be kept in sync by hand until a later task
-// retires the original — agent_revive.go's resolveRelayScript/
-// runRelayProcess are untouched by this change, still serving the existing
-// dashboard "Revive via AWG Manager" path.
-//
-// A wizard-installed copy at override is used as-is when it exists;
-// otherwise the embedded relay is written to a 0700 temp file, so this path
-// needs no wizard step. cleanup removes the temp file (a no-op for the
-// override path).
+// Use the relay embedded in this release so upgrading the backend also
+// upgrades the relay. An explicit override is used when it exists.
+// cleanup removes the temporary embedded script.
 func resolveRelayScript(override string) (path string, cleanup func(), err error) {
 	if override != "" {
 		if _, statErr := os.Stat(override); statErr == nil {
