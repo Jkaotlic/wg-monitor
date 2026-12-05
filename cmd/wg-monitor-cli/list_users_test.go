@@ -3,6 +3,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +12,17 @@ import (
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 )
+
+func TestListUsersDoesNotCreateDB(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	err := runListUsers(listUsersOpts{DBPath: path, Out: &bytes.Buffer{}})
+	if err == nil {
+		t.Fatal("list-users accepted a missing database")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("list-users changed the filesystem: %v", err)
+	}
+}
 
 func TestListUsersEmpty(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "t.db")

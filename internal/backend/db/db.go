@@ -372,34 +372,77 @@ func migrateUpdateRemindersNotifiedAt(d *sql.DB) error {
 		`ALTER TABLE router_update_reminders ADD COLUMN notified_at TIMESTAMP`)
 }
 
-// migrateLatestEventsBackfill populates latest_events once when upgrading an
-// existing database that already contains historical rows in events.
+// migrateLatestEventsBackfill installs the insert trigger and fills the empty
+// snapshot in one write transaction. Acquire the writer lock before checking
+// for existing rows so another connection cannot seed a partial snapshot.
 func migrateLatestEventsBackfill(d *sql.DB) error {
-	var leCount int
-	if err := d.QueryRow(`SELECT count(*) FROM latest_events`).Scan(&leCount); err != nil {
+	ctx := context.Background()
+	conn, err := d.Conn(ctx)
+	if err != nil {
 		return err
 	}
-	if leCount > 0 {
-		return nil
-	}
-	var evExists int
-	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM events LIMIT 1)`).Scan(&evExists); err != nil {
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
 		return err
 	}
-	if evExists == 0 {
-		return nil
+	defer conn.ExecContext(ctx, `ROLLBACK`)
+
+	var needsBackfill bool
+	if err := conn.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM latest_events)
+		AND EXISTS(SELECT 1 FROM events)`).Scan(&needsBackfill); err != nil {
+		return err
 	}
-	_, err := d.Exec(`
-		INSERT OR IGNORE INTO latest_events(user_id, check_name, event_id, status, details_json, ts)
-		SELECT user_id, check_name, id, status, COALESCE(details_json, ''), ts
-		FROM (
-			SELECT id, user_id, check_name, status, details_json, ts,
-			       ROW_NUMBER() OVER (PARTITION BY user_id, check_name ORDER BY ts DESC, id DESC) AS rn
-			FROM events
-		)
-		WHERE rn = 1`)
+	if needsBackfill {
+		if _, err := conn.ExecContext(ctx, latestEventsBackfillSQL); err != nil {
+			return err
+		}
+	}
+	if _, err := conn.ExecContext(ctx, latestEventsTriggerSQL); err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(ctx, `COMMIT`)
 	return err
 }
+
+const latestEventsTriggerSQL = `
+	CREATE TRIGGER IF NOT EXISTS trg_events_latest_ai
+	AFTER INSERT ON events
+	BEGIN
+		INSERT INTO latest_events(user_id, check_name, event_id, status, details_json, ts)
+		VALUES (NEW.user_id, NEW.check_name, NEW.id, NEW.status, COALESCE(NEW.details_json, ''), NEW.ts)
+		ON CONFLICT(user_id, check_name) DO UPDATE SET
+			event_id = excluded.event_id,
+			status = excluded.status,
+			details_json = excluded.details_json,
+			ts = excluded.ts
+		WHERE excluded.ts > latest_events.ts
+		   OR (excluded.ts = latest_events.ts AND excluded.event_id >= latest_events.event_id);
+	END`
+
+// Seek to each user and check through the event indexes, then read the last
+// entry in that range. The ascending uq_events_user_check_ts also stores rowid
+// (events.id), so a reverse seek resolves both timestamp and ID ties.
+const latestEventsBackfillSQL = `
+	WITH RECURSIVE event_users(user_id) AS (
+		SELECT MIN(user_id) FROM events
+		UNION ALL
+		SELECT (SELECT user_id FROM events WHERE user_id > u.user_id ORDER BY user_id LIMIT 1)
+		FROM event_users AS u WHERE u.user_id IS NOT NULL
+	), event_checks(user_id, check_name) AS (
+		SELECT u.user_id, (SELECT check_name FROM events WHERE user_id = u.user_id ORDER BY check_name LIMIT 1)
+		FROM event_users AS u WHERE u.user_id IS NOT NULL
+		UNION ALL
+		SELECT c.user_id, (SELECT check_name FROM events
+			WHERE user_id = c.user_id AND check_name > c.check_name ORDER BY check_name LIMIT 1)
+		FROM event_checks AS c WHERE c.check_name IS NOT NULL
+	)
+	INSERT OR IGNORE INTO latest_events(user_id, check_name, event_id, status, details_json, ts)
+	SELECT e.user_id, e.check_name, e.id, e.status, COALESCE(e.details_json, ''), e.ts
+	FROM event_checks AS c JOIN events AS e ON e.id = (
+		SELECT id FROM events WHERE user_id = c.user_id AND check_name = c.check_name
+		ORDER BY ts DESC, id DESC LIMIT 1
+	)
+	WHERE c.check_name IS NOT NULL`
 
 func addColumnIfMissing(d *sql.DB, table, column, alter string) error {
 	var n int

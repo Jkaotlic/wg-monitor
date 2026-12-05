@@ -294,7 +294,7 @@ func doctorBackend(state *State, secrets *SecretStore, t *doctorTally) {
 	t.ok("SSH к VPS установлен")
 
 	yamlPath := "/etc/wg-monitor/backend.yaml"
-	dbPath := "/var/lib/wg-monitor/state.db"
+	dbPath := nativeStateDBPath
 	checkConfigFilesInContainer := false
 
 	// systemctl is-active, with a Docker-layout fallback for home/Pi backends.
@@ -384,7 +384,12 @@ func doctorBackend(state *State, secrets *SecretStore, t *doctorTally) {
 	// users DB ↔ wizard.toml agents reconciliation. The DB is the source
 	// of truth — populated by wg-monitor-cli add-user (called from the
 	// wizard's [3] Add/install Router action).
-	dbOut, _, rc2, err2 := s.Run(`sqlite3 ` + shellSingleQuote(dbPath) + ` "SELECT nickname || '|' || COALESCE(last_seen_at, '') FROM users;"`)
+	const usersQuery = "SELECT nickname || '|' || COALESCE(last_seen_at, '') FROM users;"
+	dbCommand := nativeSQLiteCommand(usersQuery, true)
+	if checkConfigFilesInContainer {
+		dbCommand = sqliteCommand(dbPath, usersQuery, true)
+	}
+	dbOut, _, rc2, err2 := s.Run(dbCommand)
 	have := map[string]bool{}
 	lastSeen := map[string]string{}
 	if err2 != nil || rc2 != 0 {

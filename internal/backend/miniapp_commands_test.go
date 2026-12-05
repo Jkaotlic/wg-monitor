@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,8 @@ import (
 
 	cmdpkg "github.com/Jkaotlic/wg-monitor/internal/backend/cmd"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
+	"github.com/Jkaotlic/wg-monitor/internal/backend/linkrepair"
+	"github.com/Jkaotlic/wg-monitor/internal/backend/provision"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -423,6 +426,124 @@ func TestMiniappCommandEnqueuesAllowedAction(t *testing.T) {
 	ops, err = d.Operations().List(ownedID, 10, 0)
 	if err != nil || ops[0].Outcome != "ok" || ops[0].ReasonCode != "command_completed" || ops[0].FinishedAt == nil {
 		t.Fatalf("finished operation = %+v err=%v", ops, err)
+	}
+}
+
+func seedLegacyBackupHold(t *testing.T, d *db.DB, nickname, check, policy string) {
+	t.Helper()
+	if err := d.KV().Set("linkrepair:attempts:"+nickname+":"+check, `{"backup_hold":true}`); err != nil {
+		t.Fatal(err)
+	}
+	raw := fmt.Sprintf(`{"hold_backup":true,"moves":[{"policy":%q,"backup":"awg10","origin":["awg12","awg10"],"expect":["awg10","awg12"]}]}`, policy)
+	if err := d.KV().Set("linkrepair:moved:"+nickname+":"+check, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertBackupHoldIntent(t *testing.T, d *db.DB, nickname, check string, want bool) {
+	t.Helper()
+	raw, err := d.KV().Get("linkrepair:attempts:" + nickname + ":" + check)
+	var history struct {
+		BackupHold bool `json:"backup_hold"`
+	}
+	if err != nil || json.Unmarshal([]byte(raw), &history) != nil || history.BackupHold != want {
+		t.Fatalf("persistent hold %v, want %v (%s, %v)", history.BackupHold, want, raw, err)
+	}
+}
+
+func TestOperatorPromotionReleasesOnlyItsVerifiedRoute(t *testing.T) {
+	for _, tt := range []struct {
+		name, target, status, output string
+		automatic, release, late     bool
+	}{
+		{"return original", "awg12", "ok", `{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg12"},{"tunnel_id":"awg10"}]}`, false, true, false},
+		{"confirm existing backup", "awg10", "ok", `{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg10"},{"tunnel_id":"awg12"}]}`, false, true, false},
+		{"refused", "awg12", "err", `{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg12"},{"tunnel_id":"awg10"}]}`, false, false, false},
+		{"wrong policy", "awg12", "ok", `{"name":"Other","interfaces":[{"tunnel_id":"awg12"},{"tunnel_id":"awg10"}]}`, false, false, false},
+		{"wrong first link", "awg12", "ok", `{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg10"},{"tunnel_id":"awg12"}]}`, false, false, false},
+		{"automatic", "awg12", "ok", `{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg12"},{"tunnel_id":"awg10"}]}`, true, false, false},
+		{"late success", "awg12", "ok", `{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg12"},{"tunnel_id":"awg10"}]}`, false, false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d, routerID, _, owner := seedMiniappFleet(t)
+			u, err := d.Users().GetByID(routerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repair := &linkrepair.Deps{Store: provision.NewStore(), Attempts: linkrepair.Attempts{KV: d.KV()}, Moves: linkrepair.NewMoveState()}
+			seedLegacyBackupHold(t, d, u.Nickname, "tunnel_awg12", "HydraRoute")
+			seedLegacyBackupHold(t, d, u.Nickname, "tunnel_awg10", "Other")
+			queue := cmdpkg.New()
+			h := NewMux(Deps{DB: d, Logger: slog.Default(), TelegramBotToken: "test-bot-token", CommandSink: queue, LinkRepair: repair})
+			if tt.automatic {
+				if err := queue.Enqueue(routerID, wire.Command{ID: "automatic-route", Action: "route_policy_promote", IssuedAt: time.Now(), Args: map[string]any{"policy_name": "HydraRoute", "tunnel_id": tt.target}}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				body := fmt.Sprintf(`{"action":"route_policy_promote","args":{"policy_name":"HydraRoute","tunnel_id":%q}}`, tt.target)
+				req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/v1/miniapp/routers/%d/commands", routerID), bytes.NewBufferString(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.AddCookie(miniappSessionCookieFor(t, "test-bot-token", owner))
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("enqueue: %d %s", rec.Code, rec.Body.String())
+				}
+			}
+			cmd, ok := queue.Dequeue(context.Background(), routerID, 0)
+			if !ok || cmd == nil {
+				t.Fatal("promotion was not dispatched")
+			}
+			if !repair.HasMove(u.Nickname, "tunnel_awg12") {
+				t.Fatal("dispatch alone discarded the hold")
+			}
+			if tt.late {
+				newer := cmd.IssuedAt.Add(time.Nanosecond).Format(time.RFC3339Nano)
+				if err := d.KV().Set("linkrepair:moved:"+u.Nickname+":tunnel_awg12", fmt.Sprintf(`{"at":%q,"hold_backup":true,"moves":[{"policy":"HydraRoute","backup":"awg10"}]}`, newer)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			busy := tt.name == "confirm existing backup"
+			if busy && !repair.Store.TryLock(u.Nickname) {
+				t.Fatal("router should be idle before the result")
+			}
+			body, err := json.Marshal(wire.CommandResult{ID: cmd.ID, Status: tt.status, Output: tt.output})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/cmd/result", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer tok-owned-0000000000000000000000000000000000000000000000000000")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("result: %d %s", rec.Code, rec.Body.String())
+			}
+			if busy {
+				whileLocked := repair.HasMove(u.Nickname, "tunnel_awg12")
+				repair.Store.Unlock(u.Nickname)
+				repair.WaitMoves()
+				if !whileLocked {
+					t.Fatal("promotion rewrote a held move while the router was locked")
+				}
+			}
+			if repair.HasMove(u.Nickname, "tunnel_awg12") == tt.release || !repair.HasMove(u.Nickname, "tunnel_awg10") {
+				t.Fatal("operator result changed the wrong held move")
+			}
+			assertBackupHoldIntent(t, d, u.Nickname, "tunnel_awg12", !tt.release)
+			assertBackupHoldIntent(t, d, u.Nickname, "tunnel_awg10", true)
+			if tt.release {
+				seedLegacyBackupHold(t, d, u.Nickname, "tunnel_awg12", "HydraRoute")
+				duplicate := httptest.NewRequest(http.MethodPost, "/v1/cmd/result", bytes.NewReader(body))
+				duplicate.Header = req.Header.Clone()
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, duplicate)
+				if rec.Code != http.StatusOK || !repair.HasMove(u.Nickname, "tunnel_awg12") {
+					t.Fatal("duplicate result altered the hold")
+				}
+				assertBackupHoldIntent(t, d, u.Nickname, "tunnel_awg12", true)
+			}
+		})
 	}
 }
 

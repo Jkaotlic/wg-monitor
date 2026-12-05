@@ -984,11 +984,27 @@ func TestDoubleDeployHint_NoHitWhenOnlyOneBoxHasAgent(t *testing.T) {
 func TestSQLiteDeleteUserCommandEnablesForeignKeys(t *testing.T) {
 	got := sqliteDeleteUserCommand("o'hare")
 	for _, want := range []string{
-		"PRAGMA foreign_keys=ON;",
-		"DELETE FROM users WHERE nickname='o''hare';",
+		"/usr/sbin/runuser -u wgmonitor --",
+		"/usr/bin/sqlite3 -batch -bail -init /dev/null -cmd '.timeout 5000'",
+		"file:/var/lib/wg-monitor/state.db?mode=rw",
+		shellSingleQuote("PRAGMA foreign_keys=ON; DELETE FROM users WHERE nickname='o''hare';"),
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("delete command missing %q: %s", want, got)
 		}
+	}
+}
+
+func TestDoctorSQLiteCommandsUseReadOnly(t *testing.T) {
+	const query = "SELECT nickname || '|' FROM users;"
+	native := nativeSQLiteCommand(query, true)
+	if !strings.Contains(native, "/usr/sbin/runuser -u wgmonitor --") ||
+		!strings.Contains(native, "-readonly '/var/lib/wg-monitor/state.db' "+shellSingleQuote(query)) {
+		t.Fatalf("native doctor command: %s", native)
+	}
+	const dockerPath = "/srv/monitor fixture/data/state.db"
+	docker := sqliteCommand(dockerPath, query, true)
+	if strings.Contains(docker, "runuser") || !strings.Contains(docker, "-readonly "+shellSingleQuote(dockerPath)+" "+shellSingleQuote(query)) {
+		t.Fatalf("Docker doctor command: %s", docker)
 	}
 }

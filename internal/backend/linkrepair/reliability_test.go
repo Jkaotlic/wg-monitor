@@ -2,10 +2,12 @@ package linkrepair
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Jkaotlic/wg-monitor/internal/backend/provision"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -268,5 +270,181 @@ func TestCooldownBackupHoldSurvivesFailedFirstMoveAndReportRetries(t *testing.T)
 	e.d.Moves = NewMoveState()
 	if e.d.ReturnDue(ladderReq(), ReportChains{"hydraroute": {"awg10", "awg12"}}) {
 		t.Fatal("retry backup would auto-failback after recovery")
+	}
+}
+
+func seedHeldMove(t *testing.T, d Deps, req StartReq) {
+	t.Helper()
+	if err := d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.saveMoved(req.Nickname, req.CheckName, movedRecord{
+		At:         d.now(),
+		HoldBackup: true,
+		Moves: []movedEntry{{
+			Policy: "HydraRoute", Backup: "awg10", BackupName: "Работа",
+			Origin: []string{"awg12", "awg10"}, Expect: []string{"awg10", "awg12"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManualRepairReleasesBackupHold(t *testing.T) {
+	for _, alreadyHealthy := range []bool{false, true} {
+		name := "repaired"
+		if alreadyHealthy {
+			name = "verified healthy without mutation"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newLadder(t, nil)
+			req := ladderReq()
+			req.Auto = false
+			seedHeldMove(t, e.d, req)
+			e.cmd.setReserve(true)
+			if alreadyHealthy {
+				e.cmd.hs = true
+				e.cmd.via = exitTunnel
+			} else {
+				fixOn(e.cmd, "tunnel_restart", 1, true)
+			}
+			job, _ := e.run(t, req)
+			if job.State != provision.StateSuccess {
+				t.Fatalf("manual repair did not succeed: %v", job.State)
+			}
+			if !e.d.ReturnDue(req, ReportChains{"hydraroute": {"awg10", "awg12"}}) {
+				t.Fatal("proved manual repair left the automatic return on hold")
+			}
+			history, err := e.d.Attempts.load(req.Nickname, req.CheckName)
+			if err != nil || history.BackupHold {
+				t.Fatalf("manual repair left pending backup hold: %+v %v", history, err)
+			}
+		})
+	}
+}
+
+func TestRecurrentRepairPersistsHeldRoute(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	req := ladderReq()
+	if err := e.d.Attempts.Record(req.Nickname, req.CheckName, true); err != nil {
+		t.Fatal(err)
+	}
+	fixOn(e.cmd, "tunnel_restart", 1, true)
+	e.run(t, req)
+	e.d.Moves = NewMoveState()
+	if !e.d.HasMove(req.Nickname, req.CheckName) || e.d.ReturnDue(req, ReportChains{"hydraroute": {"awg10", "awg12"}}) {
+		t.Fatal("recurrent repair did not persist the held route")
+	}
+}
+
+func TestPendingBackupHoldArrivesDuringAutomaticRepair(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	req := ladderReq()
+	e.cmd.on = map[string]func(*scriptCommander, int){"tunnel_restart": func(c *scriptCommander, _ int) {
+		c.hs, c.via = true, exitTunnel
+		if err := e.d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
+			t.Error(err)
+		}
+	}}
+	e.run(t, req)
+	if got := e.cmd.promotedTo(); len(got) != 1 || got[0] != "awg10" {
+		t.Fatalf("repair returned to the original tunnel after hold arrived: %v", got)
+	}
+	if !e.d.HasMove(req.Nickname, req.CheckName) || e.d.ReturnDue(req, nil) {
+		t.Fatal("repair did not preserve the later hold")
+	}
+}
+
+func TestPendingBackupHoldBlocksAnOlderOrdinaryReturn(t *testing.T) {
+	e := newLadder(t, nil)
+	req := ladderReq()
+	if err := e.d.saveMoved(req.Nickname, req.CheckName, movedRecord{
+		Moves: []movedEntry{{
+			Policy: "HydraRoute", Backup: "awg10", BackupName: "Работа",
+			Origin: []string{"awg12", "awg10"}, Expect: []string{"awg10", "awg12"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
+		t.Fatal(err)
+	}
+	e.d.Moves = NewMoveState()
+	if e.d.ReturnDue(req, ReportChains{"hydraroute": {"awg10", "awg12"}}) {
+		t.Error("an older move became eligible for return during the pending hold")
+	}
+	e.d.ReturnMoved(req) // A return may already have been scheduled before the hold.
+	e.d.WaitMoves()
+	if e.cmd.count() != 0 {
+		t.Error("a queued return reached the router after the pending hold")
+	}
+}
+
+func TestPendingBackupHoldArrivesWhileReadingReturnSnapshot(t *testing.T) {
+	e := newLadder(t, nil)
+	req := ladderReq()
+	if err := e.d.saveMoved(req.Nickname, req.CheckName, movedRecord{
+		Moves: []movedEntry{{
+			Policy: "HydraRoute", Backup: "awg10", BackupName: "Работа",
+			Origin: []string{"awg12", "awg10"}, Expect: []string{"awg10", "awg12"},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.cmd.snapshot = `{"policy_model":true,"policies":[{"name":"HydraRoute","interfaces":[{"tunnel_id":"awg10"},{"tunnel_id":"awg12"}]}]}`
+	e.cmd.on = map[string]func(*scriptCommander, int){"route_status": func(*scriptCommander, int) {
+		if err := e.d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
+			t.Error(err)
+		}
+	}}
+	e.d.ReturnMoved(req)
+	e.d.WaitMoves()
+	if len(e.cmd.promotedTo()) != 0 {
+		t.Fatalf("promoted after a hold arrived during the snapshot: %v", e.cmd.promotedTo())
+	}
+}
+
+type failedEvidenceKV struct{ KVStore }
+
+func (k failedEvidenceKV) Set(key, value string) error {
+	if strings.HasPrefix(key, "linkrepair:evidence:") {
+		return errors.New("evidence store unavailable")
+	}
+	return k.KVStore.Set(key, value)
+}
+
+func TestMoveOnlyEvidenceFailureLeavesNoUnsentMove(t *testing.T) {
+	for _, latestCheckFails := range []bool{true, false} {
+		name := "evidence write"
+		if latestCheckFails {
+			name = "latest check read"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newLadder(t, nil)
+			req := ladderReq()
+			if err := e.d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
+				t.Fatal(err)
+			}
+			e.cmd.via = exitTunnel
+			e.d.LatestCheck = func(int64, string) (wire.Check, error) {
+				if latestCheckFails {
+					return wire.Check{}, errors.New("check unavailable")
+				}
+				return wire.Check{Name: req.CheckName, Status: "fail"}, nil
+			}
+			e.d.Attempts.KV = failedEvidenceKV{e.d.Attempts.KV}
+			sc, _ := ScenarioFor(req.CheckName)
+			e.d.moveOnly(req, sc)
+			if len(e.cmd.promotedTo()) != 0 {
+				t.Fatal("promoted a route without preserving evidence")
+			}
+			if e.d.HasMove(req.Nickname, req.CheckName) {
+				t.Fatal("failed before dispatch but left a moved route")
+			}
+			history, err := e.d.Attempts.load(req.Nickname, req.CheckName)
+			if err != nil || !history.BackupHold {
+				t.Fatalf("lost the repeat incident's requirement for a verified backup: %+v %v", history, err)
+			}
+		})
 	}
 }

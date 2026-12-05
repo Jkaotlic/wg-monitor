@@ -118,9 +118,8 @@ type StartReq struct {
 	OptionID    string
 	OldTunnelID string
 	PolicyName  string
-	// AgentVersion -- последняя версия агента, о которой роутер сообщал сам
-	// (users.last_seen_agent_version). Пустая строка -- «не сообщал»,
-	// и это НЕ повод отказывать: см. MinAgentVersion.
+	// AgentVersion -- версия агента из users.last_deployed_version.
+	// Пустая строка означает, что версия неизвестна.
 	AgentVersion string
 	// IssueFunc overrides d.Cabinet.IssueConfig for providers outside
 	// Cabinet (awg3panel, selfhosted, direct .conf upload).
@@ -141,6 +140,9 @@ type StartReq struct {
 // при этом сам опирался на tunnel_power, которого там тоже нет, -- лишний
 // туннель оставался на роутере.
 const MinAgentVersion = "v0.18.0"
+
+// MinAgentExitProbe is the first agent with exit_ip_probe by tunnel_id.
+const MinAgentExitProbe = "v0.47.0"
 
 // Steps -- чеклист задания в порядке выполнения.
 func Steps() []provision.Step {
@@ -197,15 +199,8 @@ func (d Deps) handshakeWait() time.Duration {
 // Start заводит задание и уходит: сама работа идёт в фоне, потому что она
 // длиннее любого http-запроса.
 func (d Deps) Start(req StartReq) (string, error) {
-	// Проверка версии идёт до замка и до первого шага: единственное место,
-	// где отказ ничего не стоит.
-	//
-	// Нечитаемую или пустую версию пропускаем. Отказ по незнанию перекрыл бы
-	// работу исправным роутерам, а мастер и без того умеет падать с откатом;
-	// запрещаем только то, про что ТОЧНО известно, что оно не выполнится.
-	if upstream.SoftwareNewerThan(req.AgentVersion, MinAgentVersion) {
-		return "", fmt.Errorf("%w: на роутере агент %s, мастеру нужен %s или новее",
-			ErrAgentTooOld, req.AgentVersion, MinAgentVersion)
+	if err := req.checkAgentVersion(); err != nil {
+		return "", err
 	}
 	if !d.Store.TryLock(req.Nickname) {
 		return "", ErrAlreadyRunning
@@ -213,6 +208,20 @@ func (d Deps) Start(req StartReq) (string, error) {
 	job := d.Store.Create(KindReplaceConfig, req.Nickname, Steps())
 	go d.run(job.ID, req)
 	return job.ID, nil
+}
+
+func (req StartReq) checkAgentVersion() error {
+	// Отсекаем известную несовместимость до выпуска конфига и импорта.
+	// Неизвестная версия проверяется по ответу агента с обычным откатом.
+	minimum := MinAgentVersion
+	if req.PolicyName == "" {
+		minimum = MinAgentExitProbe
+	}
+	if upstream.SoftwareNewerThan(req.AgentVersion, minimum) {
+		return fmt.Errorf("%w: на роутере агент %s, мастеру нужен %s или новее",
+			ErrAgentTooOld, req.AgentVersion, minimum)
+	}
+	return nil
 }
 
 func (d Deps) run(jobID string, req StartReq) {
@@ -239,6 +248,10 @@ func (d Deps) RunOnJob(ctx context.Context, jobID string, req StartReq) error {
 			"option", req.OptionID, "old_tunnel", req.OldTunnelID, "policy", req.PolicyName)
 	}
 	state := &runState{}
+	if err := req.checkAgentVersion(); err != nil {
+		d.rollback(ctx, jobID, req, state, err)
+		return err
+	}
 	if err := d.execute(ctx, jobID, req, state); err != nil {
 		d.rollback(ctx, jobID, req, state, err)
 		return err
@@ -383,7 +396,12 @@ func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *ru
 	// 5. Рукопожатия мало: оно бывает и при не ходящем трафике. Критерий --
 	// адрес выхода сменился и отличается от прямого.
 	d.step(jobID, StepVerify, provision.StepActive, "смотрим, каким адресом видно снаружи")
-	verdict, err := d.VerifyExit(ctx, req.RouterID)
+	var verdict string
+	if req.PolicyName != "" && upstream.SoftwareNewerThan(req.AgentVersion, MinAgentExitProbe) {
+		verdict, err = d.VerifyExit(ctx, req.RouterID)
+	} else {
+		verdict, err = d.VerifyTunnelExit(ctx, req.RouterID, state.NewTunnelID)
+	}
 	if err != nil {
 		d.step(jobID, StepVerify, provision.StepFailed, err.Error())
 		return err

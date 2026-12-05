@@ -1671,6 +1671,10 @@ func cmdGetHandler(d Deps) http.HandlerFunc {
 	}
 }
 
+// Only the operator-facing enqueue path adds this tag. Automatic repair and
+// replacement also send route_policy_promote, but they cannot release a hold.
+const operatorRoutePromotionPrefix = "operator-route-"
+
 func cmdResultHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -1753,6 +1757,14 @@ func cmdResultHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		incCmdResult()
+		if d.LinkRepair != nil && res.Status == "ok" && strings.HasPrefix(res.ID, operatorRoutePromotionPrefix) {
+			if cmd, found := d.CommandSink.CommandByID(uid, res.ID); found && cmd.Action == "route_policy_promote" {
+				var verified wire.RoutePolicySummary
+				if err := json.Unmarshal([]byte(res.Output), &verified); err == nil {
+					d.LinkRepair.ManualRouteChoice(nick, argString(cmd.Args, "policy_name"), argString(cmd.Args, "tunnel_id"), verified, cmd.IssuedAt)
+				}
+			}
+		}
 		// The result POST is the authoritative terminal event. Polling is only a
 		// view concern and may never happen for background/canary commands.
 		if !finishJournal() {

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,37 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backup"
 )
+
+func TestDoctorDoesNotChangeDatabasePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix file modes")
+	}
+	path := filepath.Join(t.TempDir(), "state.db")
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runDoctor(doctorOpts{DBPath: path}, &out); err != nil {
+		t.Fatalf("runDoctor: %v\n%s", err, &out)
+	}
+	if !strings.Contains(out.String(), "[WARN] db_perms: mode 0640") {
+		t.Fatalf("mode warning missing:\n%s", &out)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o640 {
+		t.Fatalf("mode changed to %04o", info.Mode().Perm())
+	}
+}
 
 func TestDoctorHealthyDBAndBackupDir(t *testing.T) {
 	dir := t.TempDir()

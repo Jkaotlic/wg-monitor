@@ -29,7 +29,7 @@ func cmdListUsers(args []string) {
 }
 
 func runListUsers(o listUsersOpts) error {
-	d, err := db.Open(o.DBPath)
+	d, err := db.OpenReadOnly(o.DBPath)
 	if err != nil {
 		return fmt.Errorf("open db %s: %w", o.DBPath, err)
 	}

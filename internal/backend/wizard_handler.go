@@ -1629,6 +1629,9 @@ func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, a
 		writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "id gen: "+err.Error())
 		return false, ""
 	}
+	if action == "route_policy_promote" {
+		id = operatorRoutePromotionPrefix + id
+	}
 	if args == nil {
 		args = map[string]any{}
 	}

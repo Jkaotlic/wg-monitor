@@ -255,6 +255,83 @@ func TestAutorepair_PutEnableClearsBlock(t *testing.T) {
 	}
 }
 
+func TestAutorepair_OnlyReenableReleasesBackupHold(t *testing.T) {
+	env := autorepairEnv(t)
+	seedAutorepairTunnel(t, env, "awg12", "Дача")
+	nickname := env.nickname(t)
+	check := "tunnel_awg12"
+	path := "/v1/miniapp/routers/{id}/tunnels/awg12/autorepair"
+	repair := linkrepair.Deps{Attempts: linkrepair.Attempts{KV: env.d.KV()}}
+	req := linkrepair.StartReq{Nickname: nickname, CheckName: check}
+	chains := linkrepair.ReportChains{"hydraroute": {"awg10", "awg12"}}
+	put := func(body string) {
+		t.Helper()
+		if rec := env.do(t, cabOwner, http.MethodPut, path, body); rec.Code != http.StatusOK {
+			t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	put(`{"enabled":true}`)
+	seedLegacyBackupHold(t, env.d, nickname, check, "HydraRoute")
+	put(`{"enabled":true,"provider":"hidemyname","option":"nl"}`)
+	if repair.ReturnDue(req, chains) {
+		t.Fatal("an unrelated settings edit released the held route")
+	}
+	put(`{"enabled":false}`)
+	if repair.ReturnDue(req, chains) {
+		t.Fatal("disabling repair released the held route")
+	}
+	put(`{"enabled":true}`)
+	if !repair.ReturnDue(req, chains) {
+		t.Fatal("reenabling automatic repair did not release its held route")
+	}
+	assertBackupHoldIntent(t, env.d, nickname, check, false)
+}
+
+func TestAutorepair_FailedReenableKeepsHoldAndCanBeRetried(t *testing.T) {
+	for _, tt := range []struct{ name, trigger string }{
+		{"settings write", `CREATE TRIGGER fail_enable BEFORE UPDATE ON tunnel_repair_settings
+			WHEN NEW.enabled = 1 BEGIN SELECT RAISE(FAIL, 'settings unavailable'); END`},
+		{"hold release", `CREATE TRIGGER fail_enable BEFORE UPDATE ON tg_state
+			WHEN NEW.key LIKE 'linkrepair:moved:%' BEGIN SELECT RAISE(FAIL, 'hold unavailable'); END`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := autorepairEnv(t)
+			seedAutorepairTunnel(t, env, "awg12", "Дача")
+			if err := env.d.TunnelRepairSettings().Put(db.TunnelRepairSetting{UserID: env.ownedID, TunnelID: "awg12", TunnelName: "Дача"}); err != nil {
+				t.Fatal(err)
+			}
+			nickname := env.nickname(t)
+			check := "tunnel_awg12"
+			seedLegacyBackupHold(t, env.d, nickname, check, "HydraRoute")
+			if _, err := env.d.SQL().Exec(tt.trigger); err != nil {
+				t.Fatal(err)
+			}
+			path := "/v1/miniapp/routers/{id}/tunnels/awg12/autorepair"
+			rec := env.do(t, cabOwner, http.MethodPut, path, `{"enabled":true}`)
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("PUT: %d %s", rec.Code, rec.Body.String())
+			}
+			setting, _, err := env.d.TunnelRepairSettings().Get(env.ownedID, "awg12")
+			if err != nil || setting.Enabled {
+				t.Fatalf("failed re-enable changed settings: %+v %v", setting, err)
+			}
+			repair := linkrepair.Deps{Attempts: linkrepair.Attempts{KV: env.d.KV()}}
+			req := linkrepair.StartReq{Nickname: nickname, CheckName: check}
+			chains := linkrepair.ReportChains{"hydraroute": {"awg10", "awg12"}}
+			if repair.ReturnDue(req, chains) {
+				t.Fatal("failed re-enable released the route")
+			}
+			if _, err := env.d.SQL().Exec(`DROP TRIGGER fail_enable`); err != nil {
+				t.Fatal(err)
+			}
+			rec = env.do(t, cabOwner, http.MethodPut, path, `{"enabled":true}`)
+			if rec.Code != http.StatusOK || !repair.ReturnDue(req, chains) {
+				t.Fatalf("retry: %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestAutorepair_ListStates(t *testing.T) {
 	env := autorepairEnv(t)
 	repo := env.d.TunnelRepairSettings()

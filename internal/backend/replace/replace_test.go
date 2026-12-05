@@ -229,6 +229,7 @@ func startReq() StartReq {
 		RouterID: 1, Nickname: "testkeen",
 		Provider: "amnezia", OptionID: "nl",
 		OldTunnelID: "awg11", PolicyName: "HydraRoute",
+		AgentVersion: "v0.46.0",
 	}
 }
 
@@ -433,6 +434,7 @@ func TestReplace_AllowsCurrentAndUnknownAgent(t *testing.T) {
 			"tunnel_import":    {Status: "ok", Output: `✅ Туннель "amnezia_nl" создан (id=awg21)`},
 			"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.19"},
 			"check_direct":     {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+			"exit_ip_probe":    {Status: "ok", Output: `{"vpn_ip":"203.0.113.19","direct_ip":"203.0.113.7","changed":true}`},
 		}}
 		notes := &noteLog{}
 		d := deps(t, cmd, fakeCabinet{conf: []byte("[Interface]\n")}, &fakeOrigin{}, notes)
@@ -444,7 +446,9 @@ func TestReplace_AllowsCurrentAndUnknownAgent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("версия %q: %v", v, err)
 		}
-		waitJob(t, d, id)
+		if job := waitJob(t, d, id); job.State != provision.StateSuccess {
+			t.Fatalf("версия %q: state=%s hint=%s", v, job.State, job.Hint)
+		}
 	}
 }
 
@@ -704,9 +708,8 @@ func TestReplace_ImportPartialStillImported(t *testing.T) {
 
 func TestReplace_RebindRulesWithoutPolicyAndSkipOrigin(t *testing.T) {
 	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
-		"tunnel_import":    {Status: "ok", Output: `✅ Туннель "my_tun" создан (id=awg21)`},
-		"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.19"},
-		"check_direct":     {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+		"tunnel_import": {Status: "ok", Output: `✅ Туннель "my_tun" создан (id=awg21)`},
+		"exit_ip_probe": {Status: "ok", Output: `{"vpn_ip":"203.0.113.19","direct_ip":"203.0.113.7","changed":true}`},
 	}}
 	origin := &fakeOrigin{}
 	notes := &noteLog{}
@@ -714,6 +717,7 @@ func TestReplace_RebindRulesWithoutPolicyAndSkipOrigin(t *testing.T) {
 	req := startReq()
 	req.Provider = "conf"
 	req.PolicyName = ""
+	req.AgentVersion = ""
 	req.RebindRules = true
 	req.SkipOrigin = true
 	req.IssueFunc = func(context.Context) (Issued, error) {
@@ -734,6 +738,9 @@ func TestReplace_RebindRulesWithoutPolicyAndSkipOrigin(t *testing.T) {
 	if cmd.argsOf("route_policy_promote") != nil {
 		t.Fatal("route_policy_promote must not run when PolicyName is empty")
 	}
+	if got := cmd.argsOf("exit_ip_probe"); got["tunnel_id"] != "awg21" {
+		t.Fatalf("exit_ip_probe args = %+v", got)
+	}
 	if len(origin.rows) != 0 {
 		t.Fatalf("SkipOrigin must skip origin write, got %+v", origin.rows)
 	}
@@ -743,13 +750,15 @@ func TestReplace_RebindRulesWithoutPolicyAndSkipOrigin(t *testing.T) {
 func TestReplace_RollbackRebindsRulesBackOnVerifyFailure(t *testing.T) {
 	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
 		"tunnel_import":    {Status: "ok", Output: `✅ Туннель "my_tun" создан (id=awg21)`},
-		"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+		"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.19"},
 		"check_direct":     {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+		"exit_ip_probe":    {Status: "ok", Output: `{"vpn_ip":"203.0.113.7","direct_ip":"203.0.113.7","changed":false}`},
 	}}
 	d := deps(t, cmd, fakeCabinet{}, &fakeOrigin{}, &noteLog{})
 	req := startReq()
 	req.Provider = "conf"
 	req.PolicyName = ""
+	req.AgentVersion = "v0.47.0"
 	req.RebindRules = true
 	req.SkipOrigin = true
 	req.IssueFunc = func(context.Context) (Issued, error) {
@@ -763,6 +772,12 @@ func TestReplace_RollbackRebindsRulesBackOnVerifyFailure(t *testing.T) {
 	if job.State != provision.StateFailed {
 		t.Fatalf("state=%s, want failed", job.State)
 	}
+	if got := cmd.argsOf("exit_ip_probe"); got["tunnel_id"] != "awg21" {
+		t.Fatalf("exit_ip_probe args = %+v", got)
+	}
+	if got := cmd.argsOf("tunnel_power"); got["tunnel_id"] != "awg21" || got["on"] != false {
+		t.Fatalf("rollback tunnel_power args = %+v", got)
+	}
 	var rebinds []map[string]any
 	cmd.mu.Lock()
 	for _, c := range cmd.sent {
@@ -773,6 +788,54 @@ func TestReplace_RollbackRebindsRulesBackOnVerifyFailure(t *testing.T) {
 	cmd.mu.Unlock()
 	if len(rebinds) != 2 || rebinds[1]["src_tunnel_id"] != "awg21" || rebinds[1]["dst_tunnel_id"] != "awg11" {
 		t.Fatalf("rollback route_rebind missing or wrong: %+v", rebinds)
+	}
+}
+
+func TestReplace_WithPolicyProbesTheImportedTunnel(t *testing.T) {
+	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
+		"tunnel_import": {Status: "ok", Output: `✅ Туннель "amnezia_nl" создан (id=awg21)`},
+		"exit_ip_probe": {Status: "ok", Output: `{"vpn_ip":"203.0.113.19","direct_ip":"203.0.113.7","changed":true}`},
+	}}
+	d := deps(t, cmd, fakeCabinet{conf: []byte("[Interface]\n")}, &fakeOrigin{}, &noteLog{})
+	req := startReq()
+	req.AgentVersion = "v0.47.0"
+	id, err := d.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job := waitJob(t, d, id); job.State != provision.StateSuccess {
+		t.Fatalf("state=%s hint=%s", job.State, job.Hint)
+	}
+	if got := cmd.argsOf("exit_ip_probe"); got["tunnel_id"] != "awg21" {
+		t.Fatalf("exit_ip_probe args = %+v", got)
+	}
+	if cmd.argsOf("check_via_tunnel") != nil {
+		t.Fatal("the global exit probe ran")
+	}
+}
+
+func TestReplace_RebindOnOldAgentDoesNotIssue(t *testing.T) {
+	cmd := &fakeCommander{}
+	d := deps(t, cmd, fakeCabinet{}, &fakeOrigin{}, &noteLog{})
+	req := startReq()
+	req.PolicyName = ""
+	req.RebindRules = true
+	req.IssueFunc = func(context.Context) (Issued, error) {
+		t.Error("issued a config without a per-tunnel probe on the agent")
+		return Issued{}, errors.New("unexpected config issuance")
+	}
+	if id, err := d.Start(req); !errors.Is(err, ErrAgentTooOld) || id != "" {
+		if id != "" {
+			waitJob(t, d, id)
+		}
+		t.Fatalf("Start = %q, %v, want ErrAgentTooOld", id, err)
+	}
+	job := d.Store.Create(KindReplaceConfig, req.Nickname, Steps())
+	if err := d.RunOnJob(context.Background(), job.ID, req); !errors.Is(err, ErrAgentTooOld) {
+		t.Fatalf("RunOnJob = %v, want ErrAgentTooOld", err)
+	}
+	if got := cmd.actions(); len(got) != 0 {
+		t.Fatalf("unexpected commands: %v", got)
 	}
 }
 

@@ -3,6 +3,7 @@ package linkrepair
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -33,8 +34,13 @@ type attemptLog struct {
 	LastStart time.Time   `json:"last_start,omitempty"`
 	// BackupHold records a repeat incident before a move is possible. It survives
 	// failed snapshots, unavailable backups, busy locks and backend restarts.
-	BackupHold bool `json:"backup_hold,omitempty"`
+	BackupHold   bool      `json:"backup_hold,omitempty"`
+	BackupHoldAt time.Time `json:"backup_hold_at,omitzero"`
 }
+
+// Attempt updates can arrive both from the router job and from a report
+// before that job acquires the router lock. Serialize their read-modify-write.
+var attemptUpdates sync.Mutex
 
 func (a Attempts) now() time.Time {
 	if a.Now != nil {
@@ -88,13 +94,7 @@ func (a Attempts) verdict(nickname, checkName string) (bool, string, bool, error
 	if log.Failed {
 		return false, "прошлая попытка починить не помогла — нужен человек", false, nil
 	}
-	cutoff := a.now().Add(-attemptWindow)
-	fresh := 0
-	for _, t := range log.At {
-		if t.After(cutoff) {
-			fresh++
-		}
-	}
+	fresh := a.attemptsInWindow(log)
 	if fresh >= attemptLimit {
 		return false, fmt.Sprintf("VPN-туннель уже чинили %d раза за 6 часов — дело не в нём", fresh), true, nil
 	}
@@ -111,6 +111,11 @@ func (a Attempts) overLimit(nickname, checkName string) (bool, int, error) {
 	if err != nil {
 		return false, 0, err
 	}
+	fresh := a.attemptsInWindow(log)
+	return fresh >= attemptLimit, fresh, nil
+}
+
+func (a Attempts) attemptsInWindow(log attemptLog) int {
 	cutoff := a.now().Add(-attemptWindow)
 	fresh := 0
 	for _, t := range log.At {
@@ -118,13 +123,15 @@ func (a Attempts) overLimit(nickname, checkName string) (bool, int, error) {
 			fresh++
 		}
 	}
-	return fresh >= attemptLimit, fresh, nil
+	return fresh
 }
 
 // Record запоминает попытку. ok=false запрещает следующую автопочинку до
 // вмешательства человека: раз автоматика не справилась, повторять её на том
 // же месте бессмысленно.
 func (a Attempts) Record(nickname, checkName string, ok bool) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, checkName)
 	if err != nil {
 		return err
@@ -150,6 +157,8 @@ func (a Attempts) Record(nickname, checkName string, ok bool) error {
 // не пишет, и без этого перезапуски давали бы бесконечный цикл «падает --
 // чиним». Итог -- Finish.
 func (a Attempts) Started(nickname, checkName string) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, checkName)
 	if err != nil {
 		return err
@@ -169,6 +178,8 @@ func (a Attempts) Started(nickname, checkName string) error {
 // Finish -- итог попытки, уже засчитанной Started: ok=false ставит стоп до
 // человека. Новой отметки в окне не добавляет.
 func (a Attempts) Finish(nickname, checkName string, ok bool) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, checkName)
 	if err != nil {
 		return err
@@ -196,6 +207,8 @@ func (a Attempts) Blocked(nickname, checkName string) (bool, string) {
 // флапающий VPN-туннель, который каждый раз чинится, всё равно упирается в
 // потолок за 6 часов.
 func (a Attempts) Clear(nickname, checkName string) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, checkName)
 	if err != nil {
 		return err
@@ -204,14 +217,12 @@ func (a Attempts) Clear(nickname, checkName string) error {
 		return nil
 	}
 	log.Failed = false
-	raw, err := json.Marshal(log)
-	if err != nil {
-		return err
-	}
-	return a.KV.Set(attemptKey(nickname, checkName), string(raw))
+	return a.save(nickname, checkName, log)
 }
 
 func (a Attempts) cancelUnmutated(nickname, check string) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, check)
 	if err != nil {
 		return err
@@ -227,20 +238,40 @@ func (a Attempts) recurrent(nickname, check string) bool {
 	if err != nil {
 		return true
 	}
-	count := 0
-	for _, at := range log.At {
-		if at.After(a.now().Add(-attemptWindow)) {
-			count++
-		}
-	}
-	return count > 1
+	return a.attemptsInWindow(log) > 1
 }
 
 func (a Attempts) retainBackup(nickname, check string) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, check)
 	if err != nil {
 		return err
 	}
 	log.BackupHold = true
+	log.BackupHoldAt = a.now().UTC()
+	return a.save(nickname, check, log)
+}
+
+// releaseBackup clears only an intent that existed at the operator's decision.
+// It preserves the attempt window and cooldown, even after a manual repair.
+func (a Attempts) releaseBackup(nickname, check string, decidedAt time.Time, clearFailed bool) error {
+	attemptUpdates.Lock()
+	defer attemptUpdates.Unlock()
+	log, err := a.load(nickname, check)
+	if err != nil {
+		return err
+	}
+	clearHold := log.BackupHold && !log.BackupHoldAt.After(decidedAt)
+	if !clearHold && !(clearFailed && log.Failed) {
+		return nil
+	}
+	if clearHold {
+		log.BackupHold = false
+		log.BackupHoldAt = time.Time{}
+	}
+	if clearFailed {
+		log.Failed = false
+	}
 	return a.save(nickname, check, log)
 }

@@ -1756,7 +1756,7 @@ func actionInstallAgentLegacySSH(state *State, secrets *SecretStore, dl *Downloa
 
 func sqliteDeleteUserCommand(nickname string) string {
 	escaped := strings.ReplaceAll(nickname, "'", "''")
-	return fmt.Sprintf(`sqlite3 /var/lib/wg-monitor/state.db "PRAGMA foreign_keys=ON; DELETE FROM users WHERE nickname='%s';"`, escaped)
+	return nativeSQLiteCommand(fmt.Sprintf("PRAGMA foreign_keys=ON; DELETE FROM users WHERE nickname='%s';", escaped), false)
 }
 
 func applyLegacySSHDeploySuccessIfConfirmed(report awgmInstallCompletionReport, ag *AgentState, version string, now time.Time) error {
@@ -2464,10 +2464,7 @@ var cliNicknameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,15}$`)
 // regex is loosened later.
 func vpsUserExists(bs *SSH, nick string) (bool, error) {
 	sqlNick := strings.ReplaceAll(nick, "'", "''")
-	cmd := fmt.Sprintf(
-		`sqlite3 /var/lib/wg-monitor/state.db %s`,
-		shellSingleQuote(fmt.Sprintf("SELECT 1 FROM users WHERE nickname = '%s' LIMIT 1;", sqlNick)),
-	)
+	cmd := nativeSQLiteCommand(fmt.Sprintf("SELECT 1 FROM users WHERE nickname = '%s' LIMIT 1;", sqlNick), true)
 	out, stderr, rc, err := bs.Run(cmd)
 	if err != nil {
 		return false, fmt.Errorf("ssh transport: %w", err)
@@ -2529,10 +2526,7 @@ func vpsUpdateAgentTokenHash(bs *SSH, nick, tokenHash string) error {
 	if len(tokenHash) != 64 {
 		return fmt.Errorf("invalid token hash length for %s", nick)
 	}
-	cmd := fmt.Sprintf(
-		`sqlite3 /var/lib/wg-monitor/state.db %s`,
-		shellSingleQuote(buildUpdateAgentTokenHashSQL(nick, tokenHash)),
-	)
+	cmd := nativeSQLiteCommand(buildUpdateAgentTokenHashSQL(nick, tokenHash), false)
 	out, stderr, rc, err := bs.Run(cmd)
 	if err != nil {
 		return fmt.Errorf("ssh transport: %w", err)
@@ -2555,10 +2549,7 @@ func vpsUpsertMigratedUser(bs *SSH, ag AgentState, tokenHash string) error {
 	if len(tokenHash) != 64 {
 		return fmt.Errorf("invalid token hash length for %s", ag.Nickname)
 	}
-	cmd := fmt.Sprintf(
-		`sqlite3 /var/lib/wg-monitor/state.db %s`,
-		shellSingleQuote(buildMigrateUserUpsertSQL(ag, tokenHash)),
-	)
+	cmd := nativeSQLiteCommand(buildMigrateUserUpsertSQL(ag, tokenHash), false)
 	out, stderr, rc, err := bs.Run(cmd)
 	if err != nil {
 		return fmt.Errorf("ssh transport: %w", err)

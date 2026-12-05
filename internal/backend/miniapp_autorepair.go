@@ -506,12 +506,42 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 			} else if !miniappAutorepairCheckSource(r.Context(), d, w, tg, routerID, req) {
 				return
 			}
+			repair := d.LinkRepair
+			resuming := !cur.Enabled && repair != nil && repair.Attempts.KV != nil
+			if resuming && repair.Store != nil {
+				if !repair.Store.TryLock(u.Nickname) {
+					writeJSONError(w, http.StatusConflict, "already_running", "На роутере уже идёт починка или переключение. Дождитесь окончания и включите автопочинку ещё раз.")
+					return
+				}
+				defer repair.Store.Unlock(u.Nickname)
+				cur, found, err = repo.Get(routerID, tid)
+				if err != nil {
+					writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "settings not read")
+					return
+				}
+				resuming = !cur.Enabled
+			}
 			if err := repo.Put(next); err != nil {
 				writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "settings not saved")
 				return
 			}
-			if d.LinkRepair != nil && d.LinkRepair.Attempts.KV != nil {
-				if err := d.LinkRepair.Attempts.Clear(u.Nickname, miniappTunnelPrefix+tid); err != nil && d.Logger != nil {
+			if resuming {
+				if err := repair.ResumeAutomaticReturn(u.Nickname, miniappTunnelPrefix+tid); err != nil {
+					var restoreErr error
+					if found {
+						restoreErr = repo.Put(cur)
+					} else {
+						restoreErr = repo.Delete(routerID, tid)
+					}
+					if d.Logger != nil {
+						d.Logger.Warn("autorepair: решение о возврате не записалось", "nickname", u.Nickname, "tunnel_id", tid, "err", err, "restore_err", restoreErr)
+					}
+					writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "automatic return not resumed")
+					return
+				}
+			}
+			if !resuming && repair != nil && repair.Attempts.KV != nil {
+				if err := repair.Attempts.Clear(u.Nickname, miniappTunnelPrefix+tid); err != nil && d.Logger != nil {
 					d.Logger.Warn("autorepair: стоп не снялся", "nickname", u.Nickname, "tunnel_id", tid, "err", err)
 				}
 			}

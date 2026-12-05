@@ -349,6 +349,10 @@ func (d Deps) AfterFailedReport(req StartReq, chains ReportChains, stuck bool) {
 	if !ok || d.Store == nil || d.Attempts.KV == nil || d.Moves.claimed(movedKey(req.Nickname, req.CheckName)) {
 		return
 	}
+	if !d.Store.TryLock(req.Nickname) {
+		return
+	}
+	defer d.Store.Unlock(req.Nickname)
 	rec, found, err := d.loadMoved(req.Nickname, req.CheckName)
 	if err != nil {
 		d.logWarn("linkrepair: запись об уводе не прочиталась", "nickname", req.Nickname, "check", req.CheckName, "err", err)
@@ -357,7 +361,7 @@ func (d Deps) AfterFailedReport(req StartReq, chains ReportChains, stuck bool) {
 	unknown := false
 	if found {
 		if chains != nil {
-			d.confirmMoves(req, rec, chains)
+			d.confirmMoves(req, rec, chains, false)
 		} else {
 			unknown = slices.ContainsFunc(rec.Moves, func(m movedEntry) bool { return m.Unconfirmed })
 		}
@@ -365,7 +369,7 @@ func (d Deps) AfterFailedReport(req StartReq, chains ReportChains, stuck bool) {
 	if !stuck && !unknown {
 		return
 	}
-	if d.Store.Locked(req.Nickname) || !d.tryDue(req) {
+	if !d.tryDue(req) {
 		return
 	}
 	if over, _, err := d.Attempts.overLimit(req.Nickname, req.CheckName); err == nil && over && d.saidAlready(req, sayLimit) {
@@ -375,26 +379,44 @@ func (d Deps) AfterFailedReport(req StartReq, chains ReportChains, stuck bool) {
 	d.startMoveOnly(req, sc)
 }
 
-// confirmMoves -- цепочка показала: неподтверждённая команда выполнена. Теперь это
-// настоящий увод: попытка считается, человеку правда.
-func (d Deps) confirmMoves(req StartReq, rec movedRecord, chains ReportChains) {
+// confirmMoves resolves pending commands under the router lock. A fresh
+// snapshot can also discard an old move that never reached the router.
+func (d Deps) confirmMoves(req StartReq, rec movedRecord, chains ReportChains, fresh bool) {
 	var names []string
-	for i, m := range rec.Moves {
-		if m.Unconfirmed && d.classify(req, m, chains) == moveReady {
-			rec.Moves[i].Unconfirmed = false
-			names = append(names, m.BackupName)
+	var discarded bool
+	reconciled := rec.Moves[:0]
+	for _, m := range rec.Moves {
+		if m.Unconfirmed {
+			switch d.classify(req, m, chains) {
+			case moveReady:
+				m.Unconfirmed = false
+				names = append(names, m.BackupName)
+			case moveNotDone:
+				if fresh {
+					discarded = true
+					continue
+				}
+			}
 		}
+		reconciled = append(reconciled, m)
+	}
+	if len(names) == 0 && !discarded {
+		return
+	}
+	rec.Moves = reconciled
+	if err := d.saveMoved(req.Nickname, req.CheckName, rec); err != nil {
+		d.logWarn("linkrepair: запись об уводе не обновилась", "nickname", req.Nickname, "check", req.CheckName, "err", err)
+		return
 	}
 	if len(names) == 0 {
 		return
 	}
-	if err := d.saveMoved(req.Nickname, req.CheckName, rec); err != nil {
-		d.logWarn("linkrepair: запись об уводе не обновилась", "nickname", req.Nickname, "check", req.CheckName, "err", err)
-	}
 	d.countAttempt(req)
 	d.clearTry(req)
 	ctx := d.baseCtx()
-	d.begin(ctx, req).Moved(context.WithoutCancel(ctx), movedText(names, orID(req.TunnelName, strings.TrimPrefix(req.CheckName, tunnelCheckPrefix)), ""))
+	history, err := d.Attempts.load(req.Nickname, req.CheckName)
+	broken := orID(req.TunnelName, strings.TrimPrefix(req.CheckName, tunnelCheckPrefix))
+	d.begin(ctx, req).Moved(context.WithoutCancel(ctx), movedText(names, broken, "", rec.HoldBackup, err != nil || history.BackupHold))
 }
 
 func (d Deps) countAttempt(req StartReq) {
@@ -403,8 +425,13 @@ func (d Deps) countAttempt(req StartReq) {
 	}
 }
 
-func movedText(backups []string, broken, tail string) string {
+func movedText(backups []string, broken, tail string, held, pendingHold bool) string {
 	text := "Увёл трафик на запасной VPN-туннель «" + joinBackupNames(backups) + "»: VPN-туннель «" + broken + "» не отвечает. Верну трафик, когда он оживёт."
+	if held {
+		text = "Повторный сбой VPN-туннеля «" + broken + "»: трафик оставил на проверенном запасном VPN-туннеле «" + joinBackupNames(backups) + "». Автовозврат отключён. Выберите основной VPN-туннель вручную."
+	} else if pendingHold {
+		text = "Трафик ушёл на запасной VPN-туннель «" + joinBackupNames(backups) + "». После повторного сбоя автовозврат приостановлен. Выберите основной VPN-туннель вручную."
+	}
 	if tail != "" {
 		text += " Но " + tail + "."
 	}
@@ -414,19 +441,9 @@ func movedText(backups []string, broken, tail string) string {
 // lockForMove ждёт замок роутера не дольше moveLockWait. waited -- замок был занят:
 // за это время снимок мог устареть.
 func (d Deps) lockForMove(ctx context.Context, nickname string) (locked, waited bool) {
-	t := time.NewTimer(moveLockWait)
-	defer t.Stop()
-	for !d.Store.TryLock(nickname) {
-		waited = true
-		select {
-		case <-ctx.Done():
-			return false, waited
-		case <-t.C:
-			return false, waited
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-	return true, waited
+	ctx, cancel := context.WithTimeout(ctx, moveLockWait)
+	defer cancel()
+	return d.waitRouterLock(ctx, nickname)
 }
 
 // Группы сообщений об отказе. Отказ и молчание -- один эпизод: повторы идут раз в
@@ -505,7 +522,7 @@ func (d Deps) sayRefused(ctx context.Context, req StartReq, group, text string) 
 func (d Deps) moveOnly(req StartReq, sc Scenario) {
 	ctx := d.baseCtx()
 	plan, cands, ok := d.planMove(ctx, req, sc)
-	if !ok {
+	if !ok && (plan.chains == nil || plan.incomplete || !d.HasMove(req.Nickname, req.CheckName)) {
 		return
 	}
 	locked, waited := d.lockForMove(ctx, req.Nickname)
@@ -515,9 +532,15 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 	}
 	defer d.Store.Unlock(req.Nickname)
 	if waited {
-		if plan, cands, ok = d.planMove(ctx, req, sc); !ok {
-			return
+		plan, cands, ok = d.planMove(ctx, req, sc)
+	}
+	if plan.chains != nil && !plan.incomplete {
+		if rec, found, err := d.loadMoved(req.Nickname, req.CheckName); err == nil && found {
+			d.confirmMoves(req, rec, plan.chains, true)
 		}
+	}
+	if !ok {
+		return
 	}
 	broken := orID(plan.name, req.TunnelName, sc.TunnelID)
 	refuse := func(group, what string, err error) {
@@ -540,44 +563,23 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 		refuse(sayStore, "не смог прочитать, куда уводил", err)
 		return
 	}
-	// The hold belongs to the incident, not to one goroutine's request. Both a
-	// pending incident and an existing held move require proof for every new backup.
+	// Both a pending incident and an existing held move require proof for every
+	// new backup. Read the persisted state under the router lock so a retry
+	// cannot reapply a hold that an operator has already released.
 	history, err := d.Attempts.load(req.Nickname, req.CheckName)
 	if err != nil {
 		refuse(sayStore, WhyAttemptsUnread, err)
 		return
 	}
-	req.holdBackup = req.holdBackup || history.BackupHold || rec.HoldBackup
+	holdBackup := history.BackupHold || rec.HoldBackup
 
-	if req.holdBackup {
+	if holdBackup {
 		// A repeat during repair cooldown may move traffic, but only to a backup
 		// whose exit is independently proven. It does not restart/reissue the line.
-		verified := cands[:0]
-		for _, c := range cands {
-			if agentCanExitProbe(req.AgentVersion) {
-				if _, err := d.Probe.VerifyTunnelExit(ctx, req.RouterID, c.backup); err == nil {
-					verified = append(verified, c)
-				}
-			}
-		}
-		cands = verified
+		cands = d.verifiedBackups(ctx, req, cands)
 		if len(cands) == 0 {
 			return
 		}
-	}
-
-	rec.At, rec.HeldSaid = d.now().UTC(), false
-	rec.HoldBackup = rec.HoldBackup || req.holdBackup
-	for _, c := range cands {
-		chain := plan.chains[policyChainKey(c.policy)]
-		rec.Moves = slices.DeleteFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == c.policy })
-		rec.Moves = append(rec.Moves, movedEntry{Policy: c.policy, Backup: c.backup, BackupName: c.backupNm,
-			Origin: chain, Expect: promoted(chain, c.backup), Unconfirmed: true})
-	}
-	if err := d.saveMoved(req.Nickname, req.CheckName, rec); err != nil {
-		// Без записи увод стал бы безвозвратным: не уводим.
-		refuse(sayStore, "не смог записать, куда увожу", err)
-		return
 	}
 
 	if d.LatestCheck != nil {
@@ -589,6 +591,20 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 			refuse(sayStore, "не смог сохранить данные сбоя до увода", err)
 			return
 		}
+	}
+
+	rec.At, rec.HeldSaid = d.now().UTC(), false
+	rec.HoldBackup = holdBackup
+	for _, c := range cands {
+		chain := plan.chains[policyChainKey(c.policy)]
+		rec.Moves = slices.DeleteFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == c.policy })
+		rec.Moves = append(rec.Moves, movedEntry{Policy: c.policy, Backup: c.backup, BackupName: c.backupNm,
+			Origin: chain, Expect: promoted(chain, c.backup), Unconfirmed: true})
+	}
+	if err := d.saveMoved(req.Nickname, req.CheckName, rec); err != nil {
+		// Без записи увод стал бы безвозвратным: не уводим.
+		refuse(sayStore, "не смог записать, куда увожу", err)
+		return
 	}
 
 	var moved, refused, silent []string
@@ -639,11 +655,7 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 		} else {
 			d.clearTry(req)
 		}
-		if rec.HoldBackup {
-			d.begin(ctx, req).Moved(context.WithoutCancel(ctx), "Повторный сбой VPN-туннеля «"+broken+"»: трафик оставил на проверенном запасном VPN-туннеле «"+joinBackupNames(moved)+"». Автовозврат отключён; выберите основной VPN-туннель вручную.")
-		} else {
-			d.begin(ctx, req).Moved(context.WithoutCancel(ctx), movedText(moved, broken, what))
-		}
+		d.begin(ctx, req).Moved(context.WithoutCancel(ctx), movedText(moved, broken, what, rec.HoldBackup, false))
 		return
 	}
 	// Часть трафика уже ушла раньше, или выполнена ли команда -- неизвестно: «не увёл,
@@ -660,7 +672,7 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 }
 
 // planMove -- снимок и кого уводить. ok=false -- уводить нечего или не из чего решать
-// (движок молчит, см. moveOnly). Неподтверждённый увод снимок заодно подтверждает.
+// (движок молчит, см. moveOnly).
 func (d Deps) planMove(ctx context.Context, req StartReq, sc Scenario) (policyPlan, []backupCand, bool) {
 	plan, err := d.findPolicies(ctx, req.RouterID, sc.TunnelID)
 	if err != nil {
@@ -670,9 +682,6 @@ func (d Deps) planMove(ctx context.Context, req StartReq, sc Scenario) (policyPl
 	if plan.incomplete {
 		d.logWarn("linkrepair: увод не начат, снимок неполный", "nickname", req.Nickname, "check", req.CheckName)
 		return plan, nil, false
-	}
-	if rec, found, err := d.loadMoved(req.Nickname, req.CheckName); err == nil && found {
-		d.confirmMoves(req, rec, plan.chains)
 	}
 	if plan.reserve {
 		return plan, nil, false
@@ -700,18 +709,43 @@ func (d Deps) ReturnDue(req StartReq, chains ReportChains) bool {
 		d.logWarn("linkrepair: запись об уводе не прочиталась", "nickname", req.Nickname, "check", req.CheckName, "err", err)
 		return false
 	}
-	if !found || rec.HoldBackup {
+	if !found {
 		return false
+	}
+	if rec.HoldBackup {
+		return d.heldMoveCheckDue(req, rec, chains)
+	}
+	history, err := d.Attempts.load(req.Nickname, req.CheckName)
+	if err != nil {
+		d.logWarn("linkrepair: история попыток не прочиталась", "nickname", req.Nickname, "check", req.CheckName, "err", err)
+		return false
+	}
+	if history.BackupHold {
+		return d.heldMoveCheckDue(req, rec, chains)
 	}
 	if chains != nil && !slices.ContainsFunc(rec.Moves, func(m movedEntry) bool {
 		return d.classify(req, m, chains) != moveWaiting
 	}) {
 		return false
 	}
-	if over, _, err := d.Attempts.overLimit(req.Nickname, req.CheckName); err == nil && over && rec.HeldSaid {
+	if rec.HeldSaid && d.Attempts.attemptsInWindow(history) >= attemptLimit {
 		return false // сказано; снова спрашивать роутер незачем, пока окно не отпустит
 	}
 	return d.tryDue(req)
+}
+
+func (d Deps) heldMoveCheckDue(req StartReq, rec movedRecord, chains ReportChains) bool {
+	pending := slices.ContainsFunc(rec.Moves, func(m movedEntry) bool {
+		if !m.Unconfirmed {
+			return false
+		}
+		if chains == nil {
+			return true
+		}
+		verdict := d.classify(req, m, chains)
+		return verdict == moveNotDone || verdict == moveReady
+	})
+	return pending && d.tryDue(req)
 }
 
 // ReturnMoved -- VPN-туннель снова живой (Д2): вернуть цепочку к порядку до увода.
@@ -757,15 +791,20 @@ func (d Deps) returnMoved(req StartReq, sc Scenario) {
 		warn("запись об уводе", err)
 		return
 	}
-	if !found || rec.HoldBackup {
+	if !found {
 		return
 	}
-	over, _, err := d.Attempts.overLimit(req.Nickname, req.CheckName)
+	history, err := d.Attempts.load(req.Nickname, req.CheckName)
 	if err != nil {
 		warn("история попыток", err)
 		return
 	}
-	if over && rec.HeldSaid {
+	held := rec.HoldBackup || history.BackupHold
+	if held && !slices.ContainsFunc(rec.Moves, func(m movedEntry) bool { return m.Unconfirmed }) {
+		return
+	}
+	over := d.Attempts.attemptsInWindow(history) >= attemptLimit
+	if !held && over && rec.HeldSaid {
 		return
 	}
 	res, err := d.command(ctx, req.RouterID, "route_status", map[string]any{})
@@ -787,6 +826,20 @@ func (d Deps) returnMoved(req StartReq, sc Scenario) {
 		return
 	}
 	chains := snapshotChains(snap)
+	// The report path can persist a cooldown hold while route_status is in
+	// flight, before it gets a chance to acquire this router lock.
+	holdNow := func() bool {
+		latest, err := d.Attempts.load(req.Nickname, req.CheckName)
+		if err != nil {
+			warn("история попыток", err)
+			return true
+		}
+		return latest.BackupHold
+	}
+	if held || holdNow() {
+		d.confirmMoves(req, rec, chains, true)
+		return
+	}
 	var pending, waiting []movedEntry
 	for _, m := range rec.Moves {
 		switch d.classify(req, m, chains) {
@@ -832,6 +885,10 @@ func (d Deps) returnMoved(req StartReq, sc Scenario) {
 		cur := chains[policyChainKey(m.Policy)]
 		failed := false
 		for _, id := range restorePlan(cur, m.Origin) {
+			if holdNow() {
+				failed = true
+				break
+			}
 			if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
 				"policy_name": m.Policy,
 				"tunnel_id":   id,

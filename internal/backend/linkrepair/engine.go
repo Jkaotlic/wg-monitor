@@ -152,7 +152,7 @@ type StartReq struct {
 	// выключатель автопочинки и счётчик попыток: человек, нажавший
 	// «Починить», просил явно, и отказывать ему из-за счётчика неверно.
 	Auto bool
-	// holdBackup requests route-only safety during a repeated repair cooldown.
+	// holdBackup is read from persistent state under the router lock before repair.
 	holdBackup bool
 	// TunnelName -- имя VPN-туннеля, каким его знает запускающий: автозапуск
 	// берёт его из самой проверки, приложение -- из последних событий
@@ -359,7 +359,6 @@ func (d Deps) Start(req StartReq) (string, error) {
 				if err := d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
 					d.logWarn("linkrepair: backup hold intention not saved", "err", err)
 				} else {
-					req.holdBackup = true
 					d.stampTry(req)
 					d.startMoveOnly(req, sc)
 				}
@@ -381,7 +380,6 @@ func (d Deps) Start(req StartReq) (string, error) {
 	}
 	if req.Auto {
 		if allow, why, tooOften, err := d.Attempts.verdict(req.Nickname, req.CheckName); !allow {
-			d.Store.Unlock(req.Nickname)
 			cooldown := why == WhyRepairCooldown
 			if tooOften {
 				why += ". Что делать: " + ActTooOften
@@ -390,11 +388,11 @@ func (d Deps) Start(req StartReq) (string, error) {
 				if err := d.Attempts.retainBackup(req.Nickname, req.CheckName); err != nil {
 					d.logWarn("linkrepair: backup hold intention not saved", "err", err)
 				} else {
-					req.holdBackup = true
 					d.stampTry(req)
 					d.startMoveOnly(req, sc)
 				}
 			}
+			d.Store.Unlock(req.Nickname)
 			notStarted(why)
 			if err != nil {
 				d.logWarn("linkrepair: attempts under lock", "err", err)
@@ -473,6 +471,8 @@ func (d Deps) run(jobID string, req StartReq, sc Scenario, set Setting, renamedT
 				if err := d.Attempts.cancelUnmutated(req.Nickname, req.CheckName); err != nil {
 					d.logWarn("linkrepair: release read-only attempt", "err", err)
 				}
+			} else {
+				d.manualRepairSucceeded(req)
 			}
 			d.skip(jobID, "VPN-туннель работает: независимая проверка выхода успешна", StepFailover, StepRestart, StepReissue, StepRecreate, StepFailback)
 			d.Store.Update(jobID, func(j *provision.Job) { j.State = provision.StateSuccess })
@@ -489,6 +489,9 @@ func (d Deps) run(jobID string, req StartReq, sc Scenario, set Setting, renamedT
 	// Ступень 0. Увести трафик, пока чиним. Резерва может не быть -- это не
 	// провал: чинить всё равно надо, человек просто побудет без обхода.
 	// Упал резерв -- трафик и так идёт через первое звено, цепочку не трогаем.
+	if req.Auto {
+		req.holdBackup = d.backupHold(req)
+	}
 	moved := d.failover(ctx, jobID, req, sc.TunnelID, plan, &names, &log)
 
 	// Ступень 1. Поднять.
@@ -639,7 +642,7 @@ func noAnswer(nh *NeedHuman) bool { return nh != nil && errors.Is(nh, errNoAnswe
 // VPN-туннелю (exit_ip_probe tunnel_id, v0.47). Старше -- мерить нечем:
 // check_via_tunnel идёт через активное звено набора правил, а после увода
 // это резерв. Тогда доказательство -- только свежий обмен ключами.
-const MinAgentExitProbe = "v0.47.0"
+const MinAgentExitProbe = replace.MinAgentExitProbe
 
 // prove -- доказательство ступени: свежий обмен ключами и выход через
 // ИМЕННО этот VPN-туннель, отличный от прямого.
@@ -970,6 +973,13 @@ func (d Deps) failover(ctx context.Context, jobID string, req StartReq, tunnelID
 		d.step(jobID, StepFailover, provision.StepDone, "запасного VPN-туннеля нет — чиним как есть")
 		return nil
 	}
+	if req.holdBackup {
+		cands = d.verifiedBackups(ctx, req, cands)
+		if len(cands) == 0 {
+			d.step(jobID, StepFailover, provision.StepDone, "не удалось подтвердить выход через запасной VPN-туннель — чиним как есть")
+			return nil
+		}
+	}
 	all := make([]string, 0, len(cands))
 	for _, c := range cands {
 		all = append(all, c.backupNm)
@@ -986,7 +996,10 @@ func (d Deps) failover(ctx context.Context, jobID string, req StartReq, tunnelID
 			refused, lastErr = append(refused, c.backupNm), err
 			continue
 		}
-		moved = append(moved, policyMove{policy: c.policy, backup: c.backup, backupName: c.backupNm})
+		moved = append(moved, policyMove{
+			policy: c.policy, backup: c.backup, backupName: c.backupNm,
+			origin: plan.chains[policyChainKey(c.policy)],
+		})
 	}
 	movedNames := make([]string, 0, len(moved))
 	for _, m := range moved {
@@ -1035,8 +1048,14 @@ func (d Deps) backups(routerID int64, plan policyPlan, tunnelID string) []backup
 // finishOK -- ступень доказана: вернуть трафик (если уводили), снять стоп,
 // сказать людям.
 func (d Deps) finishOK(ctx context.Context, jobID string, req StartReq, th Thread, moved []policyMove, sc Scenario, names lineNames, log []string) {
-	if len(moved) > 0 && req.Auto && d.Attempts.recurrent(req.Nickname, req.CheckName) && d.backupsProven(ctx, req, moved) {
-		names.backupHeld = true
+	if len(moved) > 0 && req.Auto && (d.backupHold(req) || d.Attempts.recurrent(req.Nickname, req.CheckName)) && d.backupsProven(ctx, req, moved) {
+		if err := d.rememberHeldRoutes(req, moved); err != nil {
+			d.logWarn("linkrepair: удержание запасного маршрута не записалось", "nickname", req.Nickname, "check", req.CheckName, "err", err)
+		} else {
+			names.backupHeld = true
+		}
+	}
+	if names.backupHeld {
 		d.skip(jobID, "повторный сбой: трафик остаётся на проверенном запасном VPN-туннеле", StepFailback)
 	} else if len(moved) > 0 {
 		d.step(jobID, StepFailback, provision.StepActive, "возвращаю трафик на VPN-туннель «"+names.broken+"»")
@@ -1066,8 +1085,8 @@ func (d Deps) finishOK(ctx context.Context, jobID string, req StartReq, th Threa
 	}
 	if req.Auto {
 		d.finishAttempt(req, true)
-	} else if err := d.Attempts.Clear(req.Nickname, req.CheckName); err != nil {
-		d.logWarn("linkrepair: стоп после провала не снялся", "nickname", req.Nickname, "check", req.CheckName, "err", err)
+	} else {
+		d.manualRepairSucceeded(req)
 	}
 	d.Store.Update(jobID, func(j *provision.Job) { j.State = provision.StateSuccess })
 	th.Done(context.WithoutCancel(ctx), doneText(names, log))
@@ -1390,6 +1409,7 @@ type policyMove struct {
 	policy     string
 	backup     string
 	backupName string
+	origin     []string
 }
 
 // ifaceName -- имя звена набора по id VPN-туннеля; нет -- id.
@@ -1437,7 +1457,7 @@ func (d Deps) backupsProven(ctx context.Context, req StartReq, moved []policyMov
 }
 
 func agentCanExitProbe(version string) bool {
-	return version == "v0.47.0" || version == "0.47.0" || upstream.SoftwareNewerThan("v0.47.0", version)
+	return version == MinAgentExitProbe || version == strings.TrimPrefix(MinAgentExitProbe, "v") || upstream.SoftwareNewerThan(MinAgentExitProbe, version)
 }
 func structuralTrigger(c wire.Check) bool {
 	kind, _ := c.Details["failure_kind"].(string)

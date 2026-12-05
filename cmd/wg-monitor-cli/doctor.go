@@ -72,7 +72,7 @@ func runDoctor(opts doctorOpts, out io.Writer) error {
 		line("OK", "db_perms", fmt.Sprintf("skipped on %s", runtime.GOOS))
 	}
 
-	d, err := db.Open(opts.DBPath)
+	d, err := db.OpenReadOnly(opts.DBPath)
 	if err != nil {
 		line("FAIL", "db_open", err.Error())
 		return fmt.Errorf("%d check(s) failed", fails)
