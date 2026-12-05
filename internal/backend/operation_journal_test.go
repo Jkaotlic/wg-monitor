@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -74,7 +75,7 @@ func TestBeginAndFinishOperationByCommand(t *testing.T) {
 	if err := AttachOperationCommand(database, opID, "cmd-77"); err != nil {
 		t.Fatal(err)
 	}
-	if err := FinishOperationByCommand(database, "cmd-77", "ok", "command_completed", time.Now()); err != nil {
+	if err := FinishOperationByCommand(database, uid, "cmd-77", "ok", "command_completed", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	got, err := database.Operations().List(uid, 10, 0)
@@ -83,5 +84,42 @@ func TestBeginAndFinishOperationByCommand(t *testing.T) {
 	}
 	if got[0].RequestID != "req-77" || got[0].Outcome != "ok" || got[0].CommandID != "cmd-77" {
 		t.Fatalf("operation=%+v", got[0])
+	}
+}
+
+func TestFinishOperationByCommandScopesLookupToRouter(t *testing.T) {
+	database, first, second, _ := seedMiniappFleet(t)
+	for _, record := range []struct {
+		routerID  int64
+		commandID string
+	}{{first, "shared-id"}, {second, "shared-id"}, {second, "only-second"}} {
+		opID, err := BeginOperation(context.Background(), database, record.routerID, 77,
+			"tunnel_restart", "miniapp", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := AttachOperationCommand(database, opID, record.commandID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := func(routerID int64, commandID string) error {
+		return FinishOperationByCommand(database, routerID, commandID, "ok", "command_completed", time.Now())
+	}
+	if err := finish(first, "only-second"); !errors.Is(err, db.ErrOperationNotFound) {
+		t.Fatalf("lookup outside router scope: %v", err)
+	}
+	if err := finish(first, "shared-id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := finish(first, "shared-id"); !errors.Is(err, db.ErrOperationAlreadyFinished) {
+		t.Fatalf("retry should retain completed operation: %v", err)
+	}
+	local, err := database.Operations().List(first, 10, 0)
+	if err != nil || len(local) != 1 || local[0].FinishedAt == nil || local[0].Outcome != "ok" {
+		t.Fatalf("expected completed operation on selected router: %+v, %v", local, err)
+	}
+	other, err := database.Operations().List(second, 10, 0)
+	if err != nil || len(other) != 2 || other[0].FinishedAt != nil || other[1].FinishedAt != nil {
+		t.Fatalf("outside-scope operations changed: %+v, %v", other, err)
 	}
 }

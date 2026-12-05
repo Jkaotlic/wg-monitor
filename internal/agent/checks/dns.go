@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/redact"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -114,7 +115,7 @@ func (c DNS) Run(ctx context.Context, _ Deps) wire.Check {
 		if endpointProviderErr != nil {
 			// CHK-02: настройки не прочитались -- проверять было нечего, и
 			// «ok» тут было бы неправдой.
-			details["discovery_error"] = endpointProviderErr.Error()
+			details["discovery_error"] = redact.DoHText(endpointProviderErr.Error())
 			return Unverified(c.Name(), start, "dns endpoints could not be read", details)
 		}
 		return OK(c.Name(), start, details)
@@ -246,7 +247,7 @@ func (c DNS) Run(ctx context.Context, _ Deps) wire.Check {
 		"endpoints_detail": results,
 	}
 	if endpointProviderErr != nil {
-		details["discovery_error"] = endpointProviderErr.Error()
+		details["discovery_error"] = redact.DoHText(endpointProviderErr.Error())
 	}
 	if probed == 0 {
 		// Все адреса пропущены (нет интерфейса, проверка не успела) --
@@ -296,7 +297,7 @@ func epTarget(ep keenetic.DNSEndpoint) string {
 	case "plain", "dot":
 		return net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port))
 	case "doh":
-		return ep.URL
+		return redact.DoHURL(ep.URL)
 	}
 	return "?"
 }

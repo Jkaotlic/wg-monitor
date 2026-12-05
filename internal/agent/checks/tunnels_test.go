@@ -78,6 +78,8 @@ func TestTallyRouteCounts_NoDefaultRoute_FallThroughDropped(t *testing.T) {
 			]}`))
 		case "/api/static-routes/list":
 			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		case "/api/client-routes":
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
@@ -875,19 +877,22 @@ func TestTunnelsCheck_StaleProbeDoesNotOverrideHandshake(t *testing.T) {
 // CHK-01: «туннель без правил и с выключенным pingCheck» глушился, даже если
 // он звено политики доступа (несёт трафик политики или её резерв) или
 // назначенный выход awg-manager (routeTag). Мёртвый несущий туннель давал OK.
-func TestTunnelsCheck_DoesNotSuppressDeadTunnelThatCarriesPolicyOrDefault(t *testing.T) {
+func TestTunnelsCheck_DoesNotSuppressDeadTunnelThatCarriesTraffic(t *testing.T) {
 	cases := []struct {
-		name, policies, routeTag string
-		policiesStatus           int
-		wantStatus               string
+		name, policies, routeTag, clientRoutes string
+		policiesStatus, clientRoutesStatus     int
+		wantStatus                             string
 	}{
-		{"link of a policy chain", `[{"name":"HydraRoute","interfaces":[{"name":"Wireguard1","order":0}]}]`, "", 200, "fail"},
-		{"authoritative default egress", `[]`, "awg10", 200, "fail"},
+		{"link of a policy chain", `[{"name":"HydraRoute","interfaces":[{"name":"Wireguard1","order":0}]}]`, "", "", 200, 404, "fail"},
+		{"authoritative default egress", `[]`, "awg10", "", 200, 404, "fail"},
+		{"enabled client route", `[]`, "", `[{"id":"c1","clientIp":"192.0.2.10","tunnelId":"awg10","enabled":true}]`, 200, 200, "fail"},
+		{"disabled client route", `[]`, "", `[{"id":"c1","clientIp":"192.0.2.10","tunnelId":"awg10","enabled":false}]`, 200, 200, "ok"},
+		{"client routes unavailable", `[]`, "", "", 200, 503, "fail"},
 		// Ревью: одна ошибка чтения политик не роняет туннель в fail --
 		// ok + unverified с причиной.
-		{"policies unreadable", ``, "", 500, "ok+unverified"},
-		{"really unused", `[{"name":"HydraRoute","interfaces":[{"name":"Wireguard7","order":0}]}]`, "", 200, "ok"},
-		{"old build without policies", ``, "", 404, "ok"},
+		{"policies unreadable", ``, "", "", 500, 404, "ok+unverified"},
+		{"really unused", `[{"name":"HydraRoute","interfaces":[{"name":"Wireguard7","order":0}]}]`, "", "", 200, 404, "ok"},
+		{"old build without policies", ``, "", "", 404, 404, "ok"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -911,10 +916,13 @@ func TestTunnelsCheck_DoesNotSuppressDeadTunnelThatCarriesPolicyOrDefault(t *tes
 						return
 					}
 					_, _ = w.Write([]byte(`{"success":true,"data":` + tc.policies + `}`))
-				case "/api/monitoring/matrix":
-					w.WriteHeader(http.StatusNotFound)
-				case "/api/test/connectivity", "/api/client-routes":
-					// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
+				case "/api/client-routes":
+					if tc.clientRoutesStatus != http.StatusOK {
+						w.WriteHeader(tc.clientRoutesStatus)
+						return
+					}
+					_, _ = w.Write([]byte(`{"success":true,"data":` + tc.clientRoutes + `}`))
+				case "/api/monitoring/matrix", "/api/test/connectivity":
 					w.WriteHeader(http.StatusNotFound)
 				default:
 					t.Errorf("unexpected path: %s", r.URL.Path)

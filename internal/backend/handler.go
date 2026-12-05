@@ -1720,7 +1720,7 @@ func cmdResultHandler(d Deps) http.HandlerFunc {
 			if d.DB == nil {
 				return true
 			}
-			err := finishCommandOperation(d.DB, res.ID, res.Status, time.Now())
+			err := finishCommandOperation(d.DB, uid, res.ID, res.Status, time.Now())
 			if err == nil || errors.Is(err, db.ErrOperationNotFound) || errors.Is(err, db.ErrOperationAlreadyFinished) {
 				return true
 			}

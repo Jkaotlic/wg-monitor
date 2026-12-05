@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -157,17 +158,26 @@ func TestDNSResetSaysWhatDidNotApply(t *testing.T) {
 // уходит на бэкенд в выводе сброса -- ни в предпросмотре, ни в транскрипте
 // боевого прохода. Хост остаётся: человеку надо видеть, что оставлено/снято.
 func TestDNSResetMasksSecretDoHPaths(t *testing.T) {
-	const cfg = `dns-proxy
+	dohEndpoint := (&url.URL{
+		Scheme:   "https",
+		Host:     "dns.example.com",
+		User:     url.UserPassword("fakeuser", "fakepassword"),
+		Path:     "/dns-query",
+		RawQuery: "key=fake-query",
+		Fragment: "fake-fragment",
+	}).String()
+	cfg := fmt.Sprintf(`dns-proxy
     https upstream https://own.example.com/s3cr3t-own-path dnsm
     https upstream https://private.example.net/abc123-private-id
-    https upstream https://dns.example.com/dns-query
+    https upstream %s
+    https upstream https://other.example.com?key=fake-root-query
     tls upstream 9.9.9.9:853 sni dns.quad9.net
 !
-`
+`, dohEndpoint)
 	for _, dry := range []bool{true, false} {
 		f := &replayDNSExec{configs: []string{cfg, configAfterApplyWithPorts()}}
 		_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{DryRun: dry, KeepHosts: []string{"own.example.com"}})
-		for _, secret := range []string{"s3cr3t-own-path", "abc123-private-id"} {
+		for _, secret := range []string{"s3cr3t-own-path", "abc123-private-id", "fakeuser", "fakepassword", "fake-query", "fake-fragment", "fake-root-query"} {
 			if strings.Contains(out, secret) {
 				t.Errorf("dry=%v: секрет %q утёк в вывод:\n%s", dry, secret, out)
 			}

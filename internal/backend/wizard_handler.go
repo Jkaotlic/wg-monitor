@@ -1713,7 +1713,7 @@ func wizardCmdResultHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusNotFound, "result_not_ready", "no result yet — poll again")
 			return
 		}
-		if err := finishCommandOperation(d.DB, cmdID, res.Status, time.Now()); err != nil && !errors.Is(err, db.ErrOperationNotFound) && !errors.Is(err, db.ErrOperationAlreadyFinished) && d.Logger != nil {
+		if err := finishCommandOperation(d.DB, u.ID, cmdID, res.Status, time.Now()); err != nil && !errors.Is(err, db.ErrOperationNotFound) && !errors.Is(err, db.ErrOperationAlreadyFinished) && d.Logger != nil {
 			d.Logger.Error("operation journal finish failed", "cmd_id", cmdID, "err", err)
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

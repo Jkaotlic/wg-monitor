@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	cmdpkg "github.com/Jkaotlic/wg-monitor/internal/backend/cmd"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
@@ -368,7 +369,7 @@ func miniappCommandHandler(d Deps) http.HandlerFunc {
 		}
 		// Узкий круг по аргументам, а не по имени действия: запуск и остановка
 		// HydraRoute Neo -- только админ и владелец (цикл 4, решение 1).
-		if miniappOwnerOnlyCommand(req.Action, args) && !miniappIsOwner(d, telegramUserID, routerID) {
+		if cmdpkg.RequiresOwner(req.Action, args) && !miniappIsOwner(d, telegramUserID, routerID) {
 			writeJSONError(w, http.StatusForbidden, "owner_only",
 				"this action changes the device itself and is available to the router's owner only")
 			return
@@ -483,54 +484,21 @@ func miniappCommandResultHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusBadRequest, errCodeBadJSON, "cmd_id required")
 			return
 		}
-		// Граница по роли стоит и здесь, а не только на постановке команды.
-		// Ответ агента на agent_config_get несёт адрес панели роутера -- а
-		// это ровно то, чего владельцу в мини-аппе не показывают (ему
-		// «панель известна» и кнопка «Открыть»). Без этой проверки владелец,
-		// у которого есть идентификатор команды, дочитал бы адрес из чужого
-		// ответа, хотя саму команду поставить не может.
-		//
-		// Действие берётся у очереди и НЕ зависит от записи о выдаче:
-		// RecordResult кладёт action рядом с результатом, поэтому оно живёт
-		// ровно столько же, сколько сам результат.
-		//
-		// Раньше здесь стоял расчёт «действие забыто -- значит и результата
-		// нет», и он был НЕВЕРЕН: Sweep чистит issued по issuedAt, а results
-		// по recordedAt одним cutoff, и issuedAt всегда раньше. Запись о
-		// выдаче уходила первой, и гейт открывался ровно на время задержки
-		// ответа агента -- у спящего мобильного роутера это минуты. Сторожит
-		// TestMiniappResultRoleGateSurvivesSweep.
-		//
-		// Отказ повторяет постановку для каждого действия: admin-only -- 404
-		// not_found (по коду ответа владельцу незачем узнавать, что действие
-		// существует), owner-only -- 403 owner_only.
+		// The queue retains the information needed for access checks for as
+		// long as the result exists, even after Sweep removes the issued entry.
 		cmd, known := d.CommandSink.CommandByID(routerID, cmdID)
-		if !known && !miniappIsAdmin(telegramUserID, d.TelegramAdminUserID) {
-			// SEC-02: действие неизвестно (очередь знает и ждущие, и
-			// выданные, и отвеченные команды) -- роль проверить не по чему.
-			// Не ждём ответа, который потом нечем было бы загородить.
+		if !known {
 			writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
 			return
 		}
-		if known {
-			if miniappAdminOnlyActions[cmd.Action] && !miniappIsAdmin(telegramUserID, d.TelegramAdminUserID) {
-				writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
-				return
-			}
-			// Второй гейт (miniappOwnerOnlyActions) проверяется тоже, а не
-			// только admin-only: с v0.47 в карте awgm_logs -- журнал
-			// awg-manager, хроника сети владельца; его вывод читает только
-			// владелец, и гейт держит это и на постановке, и здесь, на
-			// опросе результата. Обслуживание (включая firmware_install)
-			// по-прежнему открыто админу, владельцу и оператору (решение
-			// оператора 14.09): необратимость держит набор имени роутера, а не
-			// роль. Новое owner-only действие с чувствительным выводом
-			// заводится в эту же карту, а не отдельной веткой.
-			if (miniappOwnerOnlyActions[cmd.Action] || miniappOwnerOnlyCommand(cmd.Action, cmd.Args)) && !miniappIsOwner(d, telegramUserID, routerID) {
-				writeJSONError(w, http.StatusForbidden, "owner_only",
-					"this action changes the device itself and is available to the router's owner only")
-				return
-			}
+		switch miniappCommandResultAccess(d, telegramUserID, routerID, cmd) {
+		case http.StatusNotFound:
+			writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
+			return
+		case http.StatusForbidden:
+			writeJSONError(w, http.StatusForbidden, "owner_only",
+				"the result of this command is available to the router's owner only")
+			return
 		}
 		wait := miniappMaxCommandWaitSec
 		if q := r.URL.Query().Get("wait_sec"); q != "" {
@@ -552,12 +520,29 @@ func miniappCommandResultHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusNotFound, "result_not_ready", "no result yet — poll again")
 			return
 		}
-		if err := finishCommandOperation(d.DB, cmdID, res.Status, time.Now()); err != nil && !errors.Is(err, db.ErrOperationNotFound) && !errors.Is(err, db.ErrOperationAlreadyFinished) && d.Logger != nil {
+		if err := finishCommandOperation(d.DB, routerID, cmdID, res.Status, time.Now()); err != nil && !errors.Is(err, db.ErrOperationNotFound) && !errors.Is(err, db.ErrOperationAlreadyFinished) && d.Logger != nil {
 			d.Logger.Error("operation journal finish failed", "cmd_id", cmdID, "err", err)
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(res)
 	}
+}
+
+func miniappCommandResultAccess(d Deps, telegramUserID, routerID int64, command wire.Command) int {
+	action := command.Action
+	// Tunnel import and delete use separate dispatch endpoints. Their results
+	// still use this polling endpoint and retain the same per-router role checks.
+	if !miniappCommandAllowlist[action] && action != "tunnel_import" && action != "tunnel_delete" {
+		return http.StatusNotFound
+	}
+	if miniappAdminOnlyActions[action] && !miniappIsAdmin(telegramUserID, d.TelegramAdminUserID) {
+		return http.StatusNotFound
+	}
+	if (action == "tunnel_delete" || miniappOwnerOnlyActions[action] || cmdpkg.RequiresOwner(action, command.Args)) &&
+		!miniappIsOwner(d, telegramUserID, routerID) {
+		return http.StatusForbidden
+	}
+	return http.StatusOK
 }
 
 // miniappIsOwner -- владелец роутера или админ бота. Роль читается тем же
@@ -624,26 +609,13 @@ func miniappResolveTunnelArgs(d Deps, routerID int64, tunnelID string) (map[stri
 // miniappServiceRestartNames -- что мини-апп вправе перезапустить, запустить
 // или остановить. Список -- граница: имя вне него до агента не доезжает.
 // hrneo_start и hrneo_stop добавлены циклом 4 (блок HydraRoute Neo во
-// вкладке «Маршруты») и уже круга остальных (miniappOwnerOnlyCommand).
+// вкладке «Маршруты») и уже круга остальных (cmdpkg.RequiresOwner).
 var miniappServiceRestartNames = map[string]bool{
 	"hrneo":       true,
 	"hrneo_start": true,
 	"hrneo_stop":  true,
 	"awgmgr":      true,
 	"router":      true,
-}
-
-// miniappOwnerOnlyCommand -- действие, которое оператору не положено из-за
-// аргументов: запуск и остановка HydraRoute Neo. Остановка выключает правила
-// по имени сайта на весь роутер, поэтому круг -- админ и владелец, как у
-// удаления VPN-туннеля (цикл 4, решение 1). Проверяется и на постановке, и на
-// опросе результата.
-func miniappOwnerOnlyCommand(action string, args map[string]any) bool {
-	if action != "service_restart" {
-		return false
-	}
-	name, _ := args["name"].(string)
-	return name == "hrneo_start" || name == "hrneo_stop"
 }
 
 // sanitizeOpkgFeedURL -- адрес мёртвого фида для opkg_feed_disable. Агент только

@@ -142,7 +142,7 @@ func (t TunnelsCheck) Run(ctx context.Context, _ Deps) []wire.Check {
 	// the blast radius ("this tunnel carries N DNS rules"). Fall-through
 	// HR-Neo rules (routes=nil, hydraroute backend) are credited to the
 	// default-route tunnel — mirrors what RouteRebind would migrate.
-	// Any list error → empty map → alert silently omits the line.
+	// An incomplete inventory must never be treated as zero routes.
 	//
 	// activeDefaultID names the tunnel awg-manager actually routes default
 	// traffic through (settings.download.routeTag). Several tunnels can each
@@ -201,7 +201,7 @@ func (t TunnelsCheck) Run(ctx context.Context, _ Deps) []wire.Check {
 		rc := routeCounts[tu.InterfaceName]
 		// nil -- списки правил не прочитались: ноль у туннеля тогда значит
 		// «не знаем», а не «правил нет».
-		rc.Unknown = routeCounts == nil
+		rc.Unknown = rc.Unknown || routeCounts == nil
 		chk := evalTunnel(tu, pcByID[tu.ID], rc, start, maxAge, screenDefault, matrix, carrier, probeBlind)
 		if graced[tu.ID] && chk.Details != nil {
 			// Остановлен недавно: правила за ним сохранены окном терпимости.
@@ -216,7 +216,7 @@ func (t TunnelsCheck) Run(ctx context.Context, _ Deps) []wire.Check {
 	return out
 }
 
-// tunnelCarrierLookup -- несёт ли туннель трафик в обход правил DNS/static:
+// tunnelCarrierLookup -- несёт ли туннель трафик помимо правил маршрутизации:
 // звено цепочки политики доступа или назначенный выход awg-manager
 // (routeTag). Политики читаются лениво -- только когда туннель вот-вот
 // «заглушат» как неиспользуемый. known=false -- не удалось узнать.
@@ -282,10 +282,11 @@ type routeCounts struct {
 	Unknown bool
 }
 
-// tallyRouteCounts queries dns-routes + static-routes (+ client-routes
-// best-effort) and returns counts per interface name (e.g. "nwg1"). Fall-through
+// tallyRouteCounts queries DNS, static and client routes and returns counts
+// per interface name (e.g. "nwg1"). Fall-through
 // HR-Neo rules (routes=nil, hrPolicyName set) are credited to the policy carrier
-// or default-route tunnel. Either dns/static list failing returns nil.
+// or default-route tunnel. Either DNS/static list failing returns nil. A
+// client-routes error marks counts incomplete while retaining known counts.
 // graced -- туннели в окне терпимости (RunGrace): для правил они всё ещё
 // работают.
 func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tunnel, activeDefaultID string, graced map[string]bool) map[string]routeCounts {
@@ -297,9 +298,13 @@ func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tu
 	if err != nil {
 		return nil
 	}
-	clients, _ := c.ListClientRoutes(ctx)
+	clients, clientsErr := c.ListClientRoutes(ctx)
 	ifaceByAlias := make(map[string]string, len(tunnels)*3)
+	out := map[string]routeCounts{}
 	for _, tu := range tunnels {
+		if clientsErr != nil {
+			out[tu.InterfaceName] = routeCounts{Unknown: true}
+		}
 		if tu.InterfaceName == "" {
 			continue
 		}
@@ -311,7 +316,6 @@ func tallyRouteCounts(ctx context.Context, c *awgmgr.Client, tunnels []awgmgr.Tu
 	}
 	defaultIface := resolveDefaultIface(tunnels, activeDefaultID, graced)
 	policyCarrier := newPolicyCarrierLookup(ctx, c, tunnels)
-	out := map[string]routeCounts{}
 	bump := func(target string, dns, hr, stat, client int) {
 		target = strings.TrimSpace(target)
 		if target == "" {
@@ -643,7 +647,7 @@ func tunnelRouteFallbackUsable(tu awgmgr.Tunnel) bool {
 func suppressUnusedTunnelFailure(tu awgmgr.Tunnel, pc awgmgr.PingCheckTunnel, rc routeCounts, reasons []string) bool {
 	// «Туннель без правил» из непрочитанных списков не следует: глушить его
 	// падение значило бы молча терять тревоги на роутере с большим списком.
-	if rc.Unknown || rc.DNS != 0 || rc.Static != 0 {
+	if rc.Unknown || rc.DNS != 0 || rc.Static != 0 || rc.Client != 0 {
 		return false
 	}
 	if !pingCheckDisabled(tu, pc) {

@@ -107,11 +107,11 @@ func FinishOperation(database *db.DB, operationID, outcome, reasonCode string, a
 	return database.Operations().Finish(operationID, db.OperationFinish{FinishedAt: at.UTC(), Outcome: outcome, ReasonCode: reasonCode})
 }
 
-func FinishOperationByCommand(database *db.DB, commandID, outcome, reasonCode string, at time.Time) error {
-	return database.Operations().FinishByCommand(commandID, db.OperationFinish{FinishedAt: at.UTC(), Outcome: outcome, ReasonCode: reasonCode})
+func FinishOperationByCommand(database *db.DB, routerID int64, commandID, outcome, reasonCode string, at time.Time) error {
+	return database.Operations().FinishByCommand(routerID, commandID, db.OperationFinish{FinishedAt: at.UTC(), Outcome: outcome, ReasonCode: reasonCode})
 }
 
-func finishCommandOperation(database *db.DB, commandID, status string, at time.Time) error {
+func finishCommandOperation(database *db.DB, routerID int64, commandID, status string, at time.Time) error {
 	outcome, reason := "failed", "command_failed"
 	switch status {
 	case "ok":
@@ -121,5 +121,5 @@ func finishCommandOperation(database *db.DB, commandID, status string, at time.T
 	case "locked":
 		reason = "command_locked"
 	}
-	return FinishOperationByCommand(database, commandID, outcome, reason, at)
+	return FinishOperationByCommand(database, routerID, commandID, outcome, reason, at)
 }

@@ -47,6 +47,9 @@ type resultEntry struct {
 	// «неизвестным» при живом результате. Здесь оно живёт ровно столько же,
 	// сколько сам результат.
 	action string
+	// Authorization for service_restart also depends on the target. Store only
+	// an allowlisted owner-only name for that check after issued is swept.
+	ownerOnlyService string
 }
 
 type commandEntry struct {
@@ -70,7 +73,7 @@ type Queue struct {
 	pending map[int64][]wire.Command // userID → FIFO
 	results map[int64]map[string]resultEntry
 	issued  map[int64]map[string]commandEntry
-	signal  *sync.Cond // signals on Enqueue and RecordResult
+	changed chan struct{} // current notification, closed and cleared on change
 	onDrop  ExpiredCommandHandler
 	logger  *slog.Logger // optional; nil → slog.Default()
 	// limits -- потолок одновременных выдач по действию (SetDispatchLimit).
@@ -143,13 +146,35 @@ func (q *Queue) log() *slog.Logger {
 }
 
 func New() *Queue {
-	q := &Queue{
+	return &Queue{
 		pending: make(map[int64][]wire.Command),
 		results: make(map[int64]map[string]resultEntry),
 		issued:  make(map[int64]map[string]commandEntry),
 	}
-	q.signal = sync.NewCond(&q.mu)
-	return q
+}
+
+func (q *Queue) notifyLocked() {
+	if q.changed != nil {
+		close(q.changed)
+		q.changed = nil
+	}
+}
+
+// waitLocked captures the notification under the same lock as the predicate.
+// Closing the channel, cancelling the context, or firing the timer remains
+// observable even if it happens before this waiter reaches the select.
+func (q *Queue) waitLocked(ctx context.Context, timeout <-chan time.Time) {
+	if q.changed == nil {
+		q.changed = make(chan struct{})
+	}
+	changed := q.changed
+	q.mu.Unlock()
+	select {
+	case <-changed:
+	case <-ctx.Done():
+	case <-timeout:
+	}
+	q.mu.Lock()
 }
 
 func defaultCommandTTL(action string) time.Duration {
@@ -240,8 +265,10 @@ func (q *Queue) Enqueue(userID int64, cmd wire.Command) error {
 	q.mu.Lock()
 	pendingLen, dropped, err := q.enqueueLocked(userID, cmd)
 	onDrop := q.onDrop
+	if err == nil {
+		q.notifyLocked()
+	}
 	q.mu.Unlock()
-	q.signal.Broadcast()
 	notifyDroppedCommands(userID, onDrop, dropped)
 	if err != nil {
 		return err
@@ -285,29 +312,10 @@ func (q *Queue) DropPending(userID int64, action string) []wire.Command {
 // Dequeue returns the head command for userID. If empty, waits up to
 // holdTimeout for an Enqueue or until ctx is done. Returns (nil, false) if
 // timed out or ctx cancelled. Otherwise (cmd, true).
-//
-// Implemented via cond.Broadcast + tick-driven re-check rather than per-user
-// channels: simpler, and the broadcast cost is negligible at fleet scale.
 func (q *Queue) Dequeue(ctx context.Context, userID int64, holdTimeout time.Duration) (*wire.Command, bool) {
 	deadline := time.Now().Add(holdTimeout)
-
-	// Spawn a goroutine that wakes the cond when ctx is done or deadline hits,
-	// so the cond.Wait below can unblock without a busy-loop. Use NewTimer +
-	// Stop instead of time.After so the underlying timer is GC'd promptly when
-	// the early-exit `stop` channel fires (PERF-05/BUG-21).
-	stop := make(chan struct{})
-	defer close(stop)
 	timer := time.NewTimer(holdTimeout)
 	defer timer.Stop()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-timer.C:
-		case <-stop:
-			return
-		}
-		q.signal.Broadcast()
-	}()
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -365,7 +373,7 @@ func (q *Queue) Dequeue(ctx context.Context, userID int64, holdTimeout time.Dura
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return nil, false
 		}
-		q.signal.Wait()
+		q.waitLocked(ctx, timer.C)
 	}
 }
 
@@ -396,8 +404,8 @@ func (q *Queue) ReturnUndelivered(userID int64, cmd wire.Command) {
 	if back {
 		q.pending[userID] = append([]wire.Command{cmd}, q.pending[userID]...)
 	}
+	q.notifyLocked()
 	q.mu.Unlock()
-	q.signal.Broadcast()
 	q.log().Info("queue return undelivered", "user_id", userID, "cmd_id", cmd.ID, "action", cmd.Action, "requeued", back)
 }
 
@@ -436,22 +444,24 @@ func (q *Queue) RecordResult(userID int64, result wire.CommandResult) error {
 		q.log().Debug("queue duplicate result ignored", "user_id", userID, "cmd_id", result.ID, "status", result.Status)
 		return ErrDuplicateResult
 	}
-	issuedBucket, ok := q.issued[userID]
-	if !ok || issuedBucket[result.ID].cmd.ID == "" {
+	issued, ok := q.issued[userID][result.ID]
+	if !ok {
 		q.mu.Unlock()
 		q.log().Warn("queue record result rejected", "reason", "cmd-not-issued", "user_id", userID, "cmd_id", result.ID)
 		return ErrUnissuedResult
 	}
-	// Действие берём здесь, где запись о выдаче ещё точно есть, и кладём
-	// рядом с результатом: переживать issued должно оно, а не наоборот.
-	action := issuedBucket[result.ID].cmd.Action
 	if bucket == nil {
 		bucket = make(map[string]resultEntry)
 		q.results[userID] = bucket
 	}
-	bucket[result.ID] = resultEntry{result: result, recordedAt: time.Now(), action: action}
+	bucket[result.ID] = resultEntry{
+		result:           result,
+		recordedAt:       time.Now(),
+		action:           issued.cmd.Action,
+		ownerOnlyService: ownerOnlyServiceName(issued.cmd.Action, issued.cmd.Args),
+	}
+	q.notifyLocked()
 	q.mu.Unlock()
-	q.signal.Broadcast()
 	q.log().Debug("queue record result", "user_id", userID, "cmd_id", result.ID, "status", result.Status)
 	return nil
 }
@@ -470,16 +480,27 @@ func (q *Queue) ResultRecordedAt(userID int64, id string) (time.Time, bool) {
 	return r.recordedAt, true
 }
 
-// CommandByID returns the command last dequeued for (userID, id). It lets the
-// result handler recover action/args for commands enqueued without a Telegram
-// origin ref, such as VPS deferred self_update jobs.
-//
-// Пока жив результат, действие узнаётся и по нему -- даже когда запись о
-// выдаче уже вымело Sweep (он чистит issued по issuedAt раньше, чем results
-// по recordedAt). Тогда возвращается команда с идентификатором и действием,
-// но без аргументов: аргументы живут только в issued, а звонящим за границей
-// по роли нужно именно действие. Без этого возврата граница на опросе
-// результата открывалась бы ровно в окно между выдачей и ответом агента.
+// RequiresOwner reports whether a command's arguments require the owner's role.
+func RequiresOwner(action string, args map[string]any) bool {
+	return ownerOnlyServiceName(action, args) != ""
+}
+
+func ownerOnlyServiceName(action string, args map[string]any) string {
+	if action != "service_restart" {
+		return ""
+	}
+	name, _ := args["name"].(string)
+	switch name {
+	case "hrneo_start", "hrneo_stop":
+		return name
+	default:
+		return ""
+	}
+}
+
+// CommandByID returns the pending or issued command for (userID, cmdID).
+// Once Sweep removes the issued command, the recorded result supplies the
+// identity and the arguments required to check access to it.
 func (q *Queue) CommandByID(userID int64, cmdID string) (wire.Command, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -498,7 +519,11 @@ func (q *Queue) CommandByID(userID int64, cmdID string) (wire.Command, bool) {
 	}
 	if bucket, ok := q.results[userID]; ok {
 		if entry, ok := bucket[cmdID]; ok && entry.action != "" {
-			return wire.Command{ID: cmdID, Action: entry.action}, true
+			c := wire.Command{ID: cmdID, Action: entry.action}
+			if entry.ownerOnlyService != "" {
+				c.Args = map[string]any{"name": entry.ownerOnlyService}
+			}
+			return c, true
 		}
 	}
 	return wire.Command{}, false
@@ -596,8 +621,10 @@ func (q *Queue) EnqueueIfNoActive(userID int64, cmd wire.Command) (bool, error) 
 	}
 	pendingLen, dropped, err := q.enqueueLocked(userID, cmd)
 	onDrop := q.onDrop
+	if err == nil {
+		q.notifyLocked()
+	}
 	q.mu.Unlock()
-	q.signal.Broadcast()
 	notifyDroppedCommands(userID, onDrop, dropped)
 	if err != nil {
 		return false, err
@@ -611,19 +638,8 @@ func (q *Queue) EnqueueIfNoActive(userID int64, cmd wire.Command) (bool, error) 
 // wants to display the action's outcome inline.
 func (q *Queue) AwaitResult(ctx context.Context, userID int64, id string, timeout time.Duration) (*wire.CommandResult, bool) {
 	deadline := time.Now().Add(timeout)
-	stop := make(chan struct{})
-	defer close(stop)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-timer.C:
-		case <-stop:
-			return
-		}
-		q.signal.Broadcast()
-	}()
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -638,7 +654,7 @@ func (q *Queue) AwaitResult(ctx context.Context, userID int64, id string, timeou
 			slog.Debug("AwaitResult timeout", "user_id", userID, "cmd_id", id, "waited", timeout)
 			return nil, false
 		}
-		q.signal.Wait()
+		q.waitLocked(ctx, timer.C)
 	}
 }
 

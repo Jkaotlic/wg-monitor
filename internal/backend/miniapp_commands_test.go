@@ -313,9 +313,12 @@ func TestMiniappCommandResultNotReadyIs404(t *testing.T) {
 // polling endpoint needs.
 func TestMiniappCommandResultReturnsResultWhenReady(t *testing.T) {
 	d, ownedID, _, telegramUserID := seedMiniappFleet(t)
-	sink := &dashboardActionSink{results: map[string]wire.CommandResult{
-		"deadbeef": {ID: "deadbeef", Status: "ok", Output: "reachable", DurationMs: 42},
-	}}
+	sink := &dashboardActionSink{
+		commands: map[string]wire.Command{"deadbeef": {ID: "deadbeef", Action: "check_direct"}},
+		results: map[string]wire.CommandResult{
+			"deadbeef": {ID: "deadbeef", Status: "ok", Output: "reachable", DurationMs: 42},
+		},
+	}
 	h := NewMux(Deps{DB: d, TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999, CommandSink: sink})
 
 	req := httptest.NewRequest(http.MethodGet,
@@ -344,9 +347,10 @@ func TestMiniappCommandResultReturnsResultWhenReady(t *testing.T) {
 // -- proving the 404 comes from the ACL gate, not merely from an empty sink.
 func TestMiniappCommandResultStrangerGets404BeforeExistence(t *testing.T) {
 	d, ownedID, _, _ := seedMiniappFleet(t)
-	sink := &dashboardActionSink{results: map[string]wire.CommandResult{
-		"deadbeef": {ID: "deadbeef", Status: "ok"},
-	}}
+	sink := &dashboardActionSink{
+		commands: map[string]wire.Command{"deadbeef": {ID: "deadbeef", Action: "check_direct"}},
+		results:  map[string]wire.CommandResult{"deadbeef": {ID: "deadbeef", Status: "ok"}},
+	}
 	h := NewMux(Deps{DB: d, TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999, CommandSink: sink})
 
 	const strangerID = 999001
@@ -965,6 +969,35 @@ func TestMiniappResultRoleGateSurvivesSweep(t *testing.T) {
 				t.Errorf("%s после Sweep прочитал %q: %s", who.name, secret, res.Body.String())
 			}
 		}
+	}
+}
+
+func TestMiniappCommandResultAccess(t *testing.T) {
+	database, routerID, ownerID, _, _ := miniappRealQueueFleet(t)
+	d := Deps{DB: database, TelegramAdminUserID: 999}
+	for _, tc := range []struct {
+		name, action, service string
+		viewer                int64
+		want                  int
+	}{
+		{"regular command", "force_recheck", "", 555, http.StatusOK},
+		{"wizard action", "pingcheck_status", "", ownerID, http.StatusNotFound},
+		{"update has its own status", "self_update", "", 999, http.StatusNotFound},
+		{"import through dedicated endpoint", "tunnel_import", "", 555, http.StatusOK},
+		{"delete through dedicated endpoint", "tunnel_delete", "", ownerID, http.StatusOK},
+		{"delete requires owner", "tunnel_delete", "", 555, http.StatusForbidden},
+		{"service restart", "service_restart", "awgmgr", 555, http.StatusOK},
+		{"HydraRoute administration", "service_restart", "hrneo_start", 555, http.StatusForbidden},
+		{"HydraRoute owner", "service_restart", "hrneo_stop", ownerID, http.StatusOK},
+		{"config requires admin", "agent_config_get", "", ownerID, http.StatusNotFound},
+		{"unknown action", "", "", 999, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command := wire.Command{Action: tc.action, Args: map[string]any{"name": tc.service}}
+			if got := miniappCommandResultAccess(d, tc.viewer, routerID, command); got != tc.want {
+				t.Fatalf("result access = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

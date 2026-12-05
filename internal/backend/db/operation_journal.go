@@ -87,9 +87,13 @@ func (r *OperationsRepo) AttachCommand(id, commandID string) error {
 	return ErrOperationAlreadyFinished
 }
 
-func (r *OperationsRepo) FinishByCommand(commandID string, finish OperationFinish) error {
+func (r *OperationsRepo) FinishByCommand(routerID int64, commandID string, finish OperationFinish) error {
+	if commandID == "" {
+		return ErrOperationNotFound
+	}
 	var id string
-	if err := r.d.db.QueryRow(`SELECT operation_id FROM operation_journal WHERE command_id=? ORDER BY seq DESC LIMIT 1`, commandID).Scan(&id); errors.Is(err, sql.ErrNoRows) {
+	if err := r.d.db.QueryRow(`SELECT operation_id FROM operation_journal
+		WHERE command_id=? AND command_id<>'' AND router_id=? ORDER BY seq DESC LIMIT 1`, commandID, routerID).Scan(&id); errors.Is(err, sql.ErrNoRows) {
 		return ErrOperationNotFound
 	} else if err != nil {
 		return err

@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"regexp"
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/redact"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -89,25 +89,9 @@ func DNSResetProbed(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (stat
 	// приватные NextDNS/AdGuard) не покидают роутер. Маскируется весь
 	// транскрипт целиком: адрес повторяется и в командах, и в ответах ndmc.
 	for i := range res.Probes {
-		res.Probes[i].Error = maskDoHSecretPaths(res.Probes[i].Error)
+		res.Probes[i].Error = redact.DoHText(res.Probes[i].Error)
 	}
-	return status, maskDoHSecretPaths(output), res
-}
-
-// dohURLPattern -- https-адрес с путём; хост оставляем, путь решаем отдельно.
-var dohURLPattern = regexp.MustCompile(`https://([^/\s"'<>]+)(/[^\s"'<>]*)`)
-
-// maskDoHSecretPaths заменяет путь DoH-адреса на /***, кроме общепринятого
-// публичного /dns-query: он секретом не является и человеку понятнее видеть
-// его как есть. Тот же вид, что у маски в agent_config ("https://<host>/***").
-func maskDoHSecretPaths(s string) string {
-	return dohURLPattern.ReplaceAllStringFunc(s, func(m string) string {
-		sub := dohURLPattern.FindStringSubmatch(m)
-		if sub[2] == "/" || sub[2] == "/dns-query" {
-			return m
-		}
-		return "https://" + sub[1] + dnsWatchdogMaskedPath
-	})
+	return status, redact.DoHText(output), res
 }
 
 func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, output string, res wire.DNSResetResult) {

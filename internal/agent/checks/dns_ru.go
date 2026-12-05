@@ -15,6 +15,7 @@ import (
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/redact"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -231,7 +232,7 @@ func (c *DNSRu) Run(ctx context.Context, _ Deps) []wire.Check {
 			return nil
 		}
 		return []wire.Check{Unverified(DNSRuName, start, "dns settings could not be read",
-			map[string]any{"discovery_error": err.Error()})}
+			map[string]any{"discovery_error": redact.DoHText(err.Error())})}
 	}
 	ru := ruUpstreams(eps)
 	c.mu.Lock()
@@ -275,13 +276,11 @@ func (c *DNSRu) Run(ctx context.Context, _ Deps) []wire.Check {
 			case perr == nil || ServerAnswered(perr):
 				// «Такого имени нет» -- тоже ответ: сервер работает.
 				r.Reachable = true
-			case errors.Is(perr, ErrProbeSkipped) || probeInconclusive(ctx, perr):
+			default:
 				// Интерфейса VPN-туннеля сейчас нет (dns такой апстрим тоже
 				// пропускает) или бюджет кончился -- не провал.
-				r.Inconclusive = true
-				r.Err = perr.Error()
-			default:
-				r.Err = perr.Error()
+				r.Inconclusive = errors.Is(perr, ErrProbeSkipped) || probeInconclusive(ctx, perr)
+				r.Err = redact.DoHText(perr.Error())
 			}
 			results[i] = r
 		}(i, ep)

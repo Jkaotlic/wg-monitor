@@ -30,7 +30,7 @@ func AttachDeployExpiryHandler(q expiredCommandHandlerSetter, database *db.DB, l
 	q.SetExpiredCommandHandler(func(userID int64, cmd wire.Command) {
 		now := time.Now().UTC()
 		if database != nil {
-			err := FinishOperationByCommand(database, cmd.ID, "not_delivered", "", now)
+			err := FinishOperationByCommand(database, userID, cmd.ID, "not_delivered", "", now)
 			if err != nil && !errors.Is(err, db.ErrOperationNotFound) && !errors.Is(err, db.ErrOperationAlreadyFinished) && logger != nil {
 				logger.Warn("could not record undelivered command", "cmd_id", cmd.ID, "err", err)
 			}
