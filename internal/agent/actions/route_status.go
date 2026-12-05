@@ -225,10 +225,7 @@ func activeDefaultTunnelID(s *awgmgr.Settings) string {
 // An empty policies slice with policiesUnknown=false is the honest old-build
 // case and keeps the legacy per-rule behaviour.
 func routeSnapshotBase(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, routing []awgmgr.RoutingTunnel, activeDefaultID string, policies []awgmgr.AccessPolicy, polIfaces []awgmgr.PolicyInterface, policiesUnknown bool) (wire.RouteSnapshot, *routeEgressEnv) {
-	snap := wire.RouteSnapshot{Counts: make(map[string]wire.TunnelCounts)}
-	if hr != nil {
-		snap.HRNeo = wire.HRStatus{Installed: hr.Installed, Running: hr.Running}
-	}
+	snap := wire.RouteSnapshot{HRNeo: hrStatusSnapshot(hr), Counts: make(map[string]wire.TunnelCounts)}
 	byIface := make(map[string]string)
 	defaultIface := ""
 	authoritativeDefaultIface := ""
@@ -426,8 +423,9 @@ func buildRouteSnapshotWithEnv(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.Tunn
 		}
 		targets := append([]string{}, r.Domains...)
 		targets = append(targets, r.ManualDomains...)
+		targets = append(targets, r.Subnets...)
 		snap.Rules = append(snap.Rules, normalizeRouteRuleSummary(wire.RouteRuleSummary{
-			ID: r.ID, Name: r.Name, Kind: "dns", Backend: r.Backend, Enabled: r.Enabled, Bind: ruleBind, Targets: rawTargets(targets),
+			ID: r.ID, Name: r.Name, Kind: "dns", Backend: r.Backend, Enabled: r.Enabled, ReadOnly: r.ReadOnly, Bind: ruleBind, Targets: rawTargets(targets),
 		}))
 	}
 	for _, r := range statics {

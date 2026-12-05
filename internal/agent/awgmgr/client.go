@@ -506,10 +506,20 @@ func decodeMaybeEnvelope(body []byte, out any) error {
 // HydraRouteStatus returns /api/system/hydraroute-status data, falling back
 // to LocalHRNeo when awg-manager (2.21.x+) removed the HydraRoute endpoint.
 func (c *Client) HydraRouteStatus(ctx context.Context) (*HydraRouteStatus, error) {
+	status, err := c.HydraRouteRulesAPIStatus(ctx)
+	if errors.Is(err, ErrHRNeoRulesReadOnly) && c.LocalHRNeo != nil {
+		return c.LocalHRNeo.Status(), nil
+	}
+	return status, err
+}
+
+// HydraRouteRulesAPIStatus checks the AWG Manager integration without falling
+// back to the local daemon status. Rule mutations use this capability check.
+func (c *Client) HydraRouteRulesAPIStatus(ctx context.Context) (*HydraRouteStatus, error) {
 	var env Envelope[HydraRouteStatus]
 	if err := c.get(ctx, "/api/system/hydraroute-status", &env); err != nil {
-		if IsEndpointMissing(err) && c.LocalHRNeo != nil {
-			return c.LocalHRNeo.Status(), nil
+		if IsEndpointMissing(err) {
+			return nil, fmt.Errorf("%w: %w", ErrHRNeoRulesReadOnly, err)
 		}
 		return nil, err
 	}

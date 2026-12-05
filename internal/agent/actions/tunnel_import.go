@@ -423,7 +423,10 @@ func ImportTunnel(ctx context.Context, client *awgmgr.Client, exec ExecFunc, sle
 		slog.Warn("tunnel import: hydraroute status unknown", "name", name, "id", newID, "err", hsErr)
 		notInPolicy = fmt.Sprintf("⚠️ VPN-туннель «%s» %s, но проверить HydraRoute не вышло — убедитесь, что туннель есть в политике HydraRoute.", name, verb)
 	}
-	if hsErr == nil && hs.Installed {
+	if hsErr == nil && hs.Installed && hs.LocalOnly && targetID == "" {
+		fmt.Fprintf(&result, "\nHydraRoute Neo: привязки туннеля настраиваются в HRWeb.")
+	}
+	if hsErr == nil && hs.Installed && !hs.LocalOnly {
 		// Замена по target_id наборов правил не трогает: членство в них -- по
 		// id туннеля, а он тот же. Дописать туннель во все политики HydraRoute
 		// Neo значило бы вернуть его туда, откуда человек его убрал. Перезапуск

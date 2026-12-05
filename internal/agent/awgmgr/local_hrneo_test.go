@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -150,7 +151,8 @@ func TestClient_LocalHRNeoFallbackOn404AndNoDuplicateOnLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var apiReturnsHR bool
+	var apiReturnsHR atomic.Bool
+	var ruleWrites atomic.Int32
 	var controlCalled string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -158,11 +160,14 @@ func TestClient_LocalHRNeoFallbackOn404AndNoDuplicateOnLegacy(t *testing.T) {
 			http.Error(w, `{"error":true,"code":"NOT_FOUND","message":"эндпоинт не найден"}`, http.StatusNotFound)
 		case "/api/dns-routes/list":
 			w.Header().Set("Content-Type", "application/json")
-			if apiReturnsHR {
+			if apiReturnsHR.Load() {
 				_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"ndms1","backend":"ndms","enabled":true},{"id":"hr:Test","backend":"hydraroute","enabled":true,"hrPolicyName":"HydraRoute"}]}`))
 			} else {
 				_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"ndms1","backend":"ndms","enabled":true}]}`))
 			}
+		case "/api/dns-routes/create", "/api/dns-routes/update", "/api/dns-routes/delete":
+			ruleWrites.Add(1)
+			_, _ = w.Write([]byte(`{"success":true}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -182,22 +187,46 @@ func TestClient_LocalHRNeoFallbackOn404AndNoDuplicateOnLegacy(t *testing.T) {
 	}
 
 	st, err := c.HydraRouteStatus(context.Background())
-	if err != nil || !st.Installed || !st.Running {
+	if err != nil || !st.Installed || !st.Running || !st.LocalOnly {
 		t.Fatalf("HydraRouteStatus fallback got (%+v, %v)", st, err)
 	}
 	rules, err := c.ListDNSRoutes(context.Background())
 	if err != nil || len(rules) != 2 {
 		t.Fatalf("ListDNSRoutes fallback got (%d rules, %v)", len(rules), err)
 	}
-	if !strings.EqualFold(rules[1].Backend, "hydraroute") || rules[1].HRPolicyName != "HydraRoute" {
+	if !strings.EqualFold(rules[1].Backend, "hydraroute") || rules[1].HRPolicyName != "HydraRoute" || !rules[1].ReadOnly {
 		t.Fatalf("unexpected local rule: %+v", rules[1])
+	}
+	if err := c.UpdateDNSRoute(context.Background(), rules[1]); err == nil || !strings.Contains(err.Error(), "HRWeb") {
+		t.Errorf("local update should be rejected before calling API: %v", err)
+	}
+	if err := c.DeleteDNSRoute(context.Background(), rules[1].ID); err == nil || !strings.Contains(err.Error(), "HRWeb") {
+		t.Errorf("local delete should be rejected before calling API: %v", err)
+	}
+	if err := c.CreateDNSRoute(context.Background(), DNSRoute{Name: "new", Backend: "hydraroute"}); err == nil || !strings.Contains(err.Error(), "HRWeb") {
+		t.Errorf("local create should be rejected before calling API: %v", err)
+	}
+	if got := ruleWrites.Load(); got != 0 {
+		t.Fatalf("mutations sent to API for local rules: %d", got)
 	}
 
 	// Legacy <=2.20 already returns backend="hydraroute": must NOT duplicate.
-	apiReturnsHR = true
+	apiReturnsHR.Store(true)
 	rules, err = c.ListDNSRoutes(context.Background())
 	if err != nil || len(rules) != 2 {
 		t.Fatalf("expected no duplicate HR rules on legacy API, got %d (%+v), err=%v", len(rules), rules, err)
+	}
+	if rules[1].ReadOnly || rules[1].ID != "hr:Test" {
+		t.Fatalf("legacy API rule should be writable: %+v", rules[1])
+	}
+	if err := c.UpdateDNSRoute(context.Background(), rules[1]); err != nil {
+		t.Fatalf("legacy update rejected: %v", err)
+	}
+	if err := c.DeleteDNSRoute(context.Background(), rules[1].ID); err != nil {
+		t.Fatalf("legacy delete rejected: %v", err)
+	}
+	if got := ruleWrites.Load(); got != 2 {
+		t.Fatalf("mutations sent for the API rule: %d, want update and delete", got)
 	}
 
 	if err := c.HydraRouteControl(context.Background(), "reload"); err != nil || controlCalled != "reload" {

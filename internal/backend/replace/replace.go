@@ -266,6 +266,10 @@ const (
 	retireFailed      = "failed"
 )
 
+type routeRebindPreflightError string
+
+func (e routeRebindPreflightError) Error() string { return string(e) }
+
 func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *runState) error {
 	// 1. Конфиг выпускает сервер: клиент передал только выбор.
 	d.step(jobID, StepIssue, provision.StepActive, "спрашиваем кабинет")
@@ -355,7 +359,8 @@ func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *ru
 			"src_tunnel_id": req.OldTunnelID,
 			"dst_tunnel_id": state.NewTunnelID,
 		}); err != nil {
-			if req.PolicyName == "" {
+			var preflightErr routeRebindPreflightError
+			if req.PolicyName == "" || errors.As(err, &preflightErr) {
 				d.step(jobID, StepPromote, provision.StepFailed, err.Error())
 				return fmt.Errorf("не удалось перенести правила на новый VPN-туннель: %w", err)
 			}
@@ -568,6 +573,15 @@ func (d Deps) command(ctx context.Context, routerID int64, action string, args m
 	importedAnyway := action == "tunnel_import" && res.Status == "partial"
 	if res.Status != "ok" && !importedAnyway {
 		d.logCommandFailure(action, res.Status, res.Output)
+		if action == "route_rebind" && res.Status == "err" {
+			marker, _, _ := strings.Cut(res.Output, ": ")
+			switch marker {
+			case wire.RouteRebindReadOnlyMarker:
+				return nil, routeRebindPreflightError("локальные правила нужно перенести вручную через «HRWeb»")
+			case wire.RouteRebindInventoryUnavailableMarker:
+				return nil, routeRebindPreflightError("роутер не смог прочитать список правил маршрутизации")
+			}
+		}
 		return nil, &routerError{status: res.Status, text: RouterFailure(true, res.Status)}
 	}
 	return res, nil

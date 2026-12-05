@@ -53,6 +53,17 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 		}
 	}
 
+	// Read both inventories before the first write. This also lets the
+	// replacement workflow distinguish a failed preflight from a partial move.
+	dns, err := c.ListDNSRoutesForMutation(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", wire.RouteRebindInventoryUnavailableMarker, err)
+	}
+	statics, err := c.ListStaticRoutes(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", wire.RouteRebindInventoryUnavailableMarker, err)
+	}
+
 	// Политики, у которых есть СВОЯ цепочка интерфейсов, держат привязку у
 	// себя: правило такой политики привязано не интерфейсом в правиле, а
 	// порядком звеньев политики. Переписать ему интерфейс -- это сменить
@@ -61,15 +72,30 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 	// флагом defaultRoute помечены все четыре туннеля разом.
 	policyOwnsBinding, policiesErr := hrPoliciesWithOwnChain(ctx, c)
 
+	for _, r := range dns {
+		if !r.ReadOnly {
+			continue
+		}
+		// Local files store both policy names and direct interface targets in
+		// the same field. Catch a direct target even on a non-default tunnel.
+		target := strings.TrimSpace(r.HRPolicyName)
+		directSource := routeBindMatches(target, srcAliases)
+		legacyDefault := srcIsDefaultRoute && isMovableHRNeoFallthrough(r) && !policyOwnsBinding[strings.ToLower(target)]
+		otherSource := srcIsOther && routeBindIsOther(target, knownIfaces) && !(isMovableHRNeoFallthrough(r) && defaultIface != "")
+		if directSource || legacyDefault || otherSource {
+			return "", fmt.Errorf("%s: DNS rule %q: %w", wire.RouteRebindReadOnlyMarker, r.ID, awgmgr.ErrHRNeoRulesReadOnly)
+		}
+	}
+
 	hrTouched := false
-	res.DNS, res.HRNeo, hrTouched = rebindDNS(ctx, c, srcAliases, dstIface, dstDNSBindID, srcIsDefaultRoute, srcIsOther, defaultIface, knownIfaces, policyOwnsBinding, policiesErr)
-	res.Static = rebindStatic(ctx, c, srcAliases, dstIface, srcIsOther, knownIfaces)
+	res.DNS, res.HRNeo, hrTouched = rebindDNS(ctx, c, dns, srcAliases, dstIface, dstDNSBindID, srcIsDefaultRoute, srcIsOther, defaultIface, knownIfaces, policyOwnsBinding, policiesErr)
+	res.Static = rebindStatic(ctx, c, statics, srcAliases, dstIface, srcIsOther, knownIfaces)
 
 	if err := c.RoutingRefresh(ctx); err != nil {
 		appendErr(&res.Static, "routing/refresh: "+err.Error())
 	}
 	if hrTouched {
-		hr, err := c.HydraRouteStatus(ctx)
+		hr, err := c.HydraRouteRulesAPIStatus(ctx)
 		if err == nil && hr.Installed {
 			if err := c.HydraRouteControl(ctx, "restart"); err != nil {
 				appendErr(&res.HRNeo, "hr/control restart: "+err.Error())
@@ -133,14 +159,11 @@ func routeKnownIfaces(ctx context.Context, c *awgmgr.Client) (map[string]bool, s
 //
 // Returns: total category result, the HRNeo sub-count (subset of total),
 // and whether any hydraroute rule was actually written.
-func rebindDNS(ctx context.Context, c *awgmgr.Client, srcAliases map[string]bool, dstIface, dstDNSBindID string, srcIsDefaultRoute bool, srcIsOther bool, defaultIface string, knownIfaces map[string]bool, policyOwnsBinding map[string]bool, policiesErr error) (total wire.CategoryResult, hrNeo wire.CategoryResult, hrTouched bool) {
-	all, err := c.ListDNSRoutes(ctx)
-	if err != nil {
-		total.Failed = 1
-		total.Errors = []string{"dns/list: " + err.Error()}
-		return
-	}
+func rebindDNS(ctx context.Context, c *awgmgr.Client, all []awgmgr.DNSRoute, srcAliases map[string]bool, dstIface, dstDNSBindID string, srcIsDefaultRoute bool, srcIsOther bool, defaultIface string, knownIfaces map[string]bool, policyOwnsBinding map[string]bool, policiesErr error) (total wire.CategoryResult, hrNeo wire.CategoryResult, hrTouched bool) {
 	for _, r := range all {
+		if r.ReadOnly {
+			continue
+		}
 		isHR := isHydraRouteBackend(r)
 		updated := r
 		newRoutes, didChange := rewriteRoutes(r.Routes, srcAliases, dstIface, dstDNSBindID)
@@ -329,14 +352,8 @@ func routeBindIsOther(bind string, knownIfaces map[string]bool) bool {
 	return bind == "" || !knownIfaces[bind]
 }
 
-func rebindStatic(ctx context.Context, c *awgmgr.Client, srcAliases map[string]bool, dstIface string, srcIsOther bool, knownIfaces map[string]bool) wire.CategoryResult {
+func rebindStatic(ctx context.Context, c *awgmgr.Client, all []awgmgr.StaticRoute, srcAliases map[string]bool, dstIface string, srcIsOther bool, knownIfaces map[string]bool) wire.CategoryResult {
 	var res wire.CategoryResult
-	all, err := c.ListStaticRoutes(ctx)
-	if err != nil {
-		res.Failed = 1
-		res.Errors = []string{"static/list: " + err.Error()}
-		return res
-	}
 	for _, r := range all {
 		if srcIsOther {
 			if !routeBindIsOther(r.TunnelID, knownIfaces) {

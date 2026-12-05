@@ -775,3 +775,56 @@ func TestReplace_RollbackRebindsRulesBackOnVerifyFailure(t *testing.T) {
 		t.Fatalf("rollback route_rebind missing or wrong: %+v", rebinds)
 	}
 }
+
+func TestReplace_RebindPreflightKeepsOldTunnelAndRestoresPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		marker string
+		hint   string
+	}{
+		{wire.RouteRebindReadOnlyMarker, "HRWeb"},
+		{wire.RouteRebindInventoryUnavailableMarker, "список правил"},
+	} {
+		t.Run(tc.marker, func(t *testing.T) {
+			assertRebindPreflightRollback(t, tc.marker, tc.hint)
+		})
+	}
+}
+
+func assertRebindPreflightRollback(t *testing.T, marker, hint string) {
+	t.Helper()
+	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
+		"tunnel_import":    {Status: "ok", Output: "created (id=awg21)"},
+		"route_rebind":     {Status: "err", Output: marker + ": preflight denied"},
+		"check_via_tunnel": {Status: "ok", Output: "Exit IP: 203.0.113.19"},
+		"check_direct":     {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+	}}
+	d := deps(t, cmd, fakeCabinet{conf: []byte("[Interface]\n")}, &fakeOrigin{}, &noteLog{})
+	req := startReq()
+	req.RebindRules = true
+	id, err := d.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitJob(t, d, id)
+	if job.State != provision.StateFailed || !strings.Contains(job.Hint, hint) {
+		t.Fatalf("state=%s hint=%s, want failure mentioning %q", job.State, job.Hint, hint)
+	}
+
+	var promoted, powered []any
+	cmd.mu.Lock()
+	for _, c := range cmd.sent {
+		switch c.Action {
+		case "route_policy_promote":
+			promoted = append(promoted, c.Args["tunnel_id"])
+		case "tunnel_power":
+			powered = append(powered, c.Args["tunnel_id"])
+		}
+	}
+	cmd.mu.Unlock()
+	if len(promoted) != 2 || promoted[0] != "awg21" || promoted[1] != req.OldTunnelID {
+		t.Fatalf("expected a policy promotion and rollback, got %v", promoted)
+	}
+	if len(powered) != 1 || powered[0] != "awg21" {
+		t.Fatalf("expected only the new tunnel to be powered off, got %v", powered)
+	}
+}

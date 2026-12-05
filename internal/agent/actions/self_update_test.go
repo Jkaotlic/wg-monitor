@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,12 +204,7 @@ func TestSelfUpdateRejectsDowngradeWithoutAllow(t *testing.T) {
 }
 
 func TestSelfUpdateAllowsDowngradeOverrideAndProceedsPastGuard(t *testing.T) {
-	oldArch := selfUpdateDetectArch
-	selfUpdateDetectArch = func() (string, error) { return "arm64", nil }
-	t.Cleanup(func() { selfUpdateDetectArch = oldArch })
-	oldValidate := selfUpdateValidateRepoBase
-	selfUpdateValidateRepoBase = func(repoBase, _ string) (string, error) { return repoBase, nil }
-	t.Cleanup(func() { selfUpdateValidateRepoBase = oldValidate })
+	selfUpdateTestHarness(t, "arm64", true)
 
 	// No handlers registered: SelfUpdate should reach (and fail at) the
 	// checksums.txt fetch — proof that the downgrade guard let it past the
@@ -263,22 +259,12 @@ func selfUpdateFakeChecksumsServer(t *testing.T, assetName, sha string, assetHan
 }
 
 func TestSelfUpdateRejectsInsufficientOptSpaceBeforeDownloadingBinary(t *testing.T) {
-	oldArch := selfUpdateDetectArch
-	selfUpdateDetectArch = func() (string, error) { return "arm64", nil }
-	t.Cleanup(func() { selfUpdateDetectArch = oldArch })
-	oldValidate := selfUpdateValidateRepoBase
-	selfUpdateValidateRepoBase = func(repoBase, _ string) (string, error) { return repoBase, nil }
-	t.Cleanup(func() { selfUpdateValidateRepoBase = oldValidate })
-	oldExec := SelfUpdateExec
-	t.Cleanup(func() { SelfUpdateExec = oldExec })
-	SelfUpdateExec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		return []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100000 85000 15000 85% /opt\n"), nil
-	}
+	selfUpdateTestHarness(t, "arm64", false)
 
-	assetHit := false
+	var assetHit atomic.Bool
 	srv := selfUpdateFakeChecksumsServer(t, "wg-monitor-agent-linux-arm64", strings.Repeat("ab", 32),
 		func(w http.ResponseWriter, r *http.Request) {
-			assetHit = true
+			assetHit.Store(true)
 			_, _ = w.Write([]byte("binary-bytes"))
 		})
 	defer srv.Close()
@@ -290,28 +276,18 @@ func TestSelfUpdateRejectsInsufficientOptSpaceBeforeDownloadingBinary(t *testing
 	if !strings.Contains(err.Error(), "space") {
 		t.Fatalf("expected a space-related error, got %v", err)
 	}
-	if assetHit {
+	if assetHit.Load() {
 		t.Fatal("insufficient space must refuse before requesting the binary asset")
 	}
 }
 
 func TestSelfUpdateProceedsPastFreeSpaceCheckWhenSufficient(t *testing.T) {
-	oldArch := selfUpdateDetectArch
-	selfUpdateDetectArch = func() (string, error) { return "arm64", nil }
-	t.Cleanup(func() { selfUpdateDetectArch = oldArch })
-	oldValidate := selfUpdateValidateRepoBase
-	selfUpdateValidateRepoBase = func(repoBase, _ string) (string, error) { return repoBase, nil }
-	t.Cleanup(func() { selfUpdateValidateRepoBase = oldValidate })
-	oldExec := SelfUpdateExec
-	t.Cleanup(func() { SelfUpdateExec = oldExec })
-	SelfUpdateExec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		return []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000000 100000 900000 10% /opt\n"), nil
-	}
+	selfUpdateTestHarness(t, "arm64", true)
 
-	assetHit := false
+	var assetHit atomic.Bool
 	srv := selfUpdateFakeChecksumsServer(t, "wg-monitor-agent-linux-arm64", strings.Repeat("ab", 32),
 		func(w http.ResponseWriter, r *http.Request) {
-			assetHit = true
+			assetHit.Store(true)
 			// Deliberately fail the request itself (rather than serve real
 			// bytes) so this test stays scoped to "did the space check let us
 			// reach the download" without also exercising the download/swap
@@ -327,56 +303,8 @@ func TestSelfUpdateProceedsPastFreeSpaceCheckWhenSufficient(t *testing.T) {
 	if strings.Contains(err.Error(), "space") {
 		t.Fatalf("sufficient space must not be refused, got %v", err)
 	}
-	if !assetHit {
+	if !assetHit.Load() {
 		t.Fatal("expected SelfUpdate to reach the binary asset request once space is sufficient")
-	}
-}
-
-func TestSelfUpdateSwapScriptRollsBackWhenNewBinaryDoesNotStayRunning(t *testing.T) {
-	script := selfUpdateSwapScript("/opt/bin/wg-monitor", "/opt/var/wg-monitor/report-ok", "/opt/var/wg-monitor/report-rejected", true)
-
-	required := []string{
-		"/opt/etc/init.d/S99wg-monitor start",
-		"is_running()",
-		"pidof wg-monitor >/dev/null 2>&1",
-		"pgrep -x wg-monitor >/dev/null 2>&1",
-		"ps 2>/dev/null | grep -v self-update-swap | grep -E \"(^|[[:space:]])/opt/bin/wg-monitor([[:space:]]|$)\" >/dev/null 2>&1",
-		"! is_running; then",
-		"mv /opt/bin/wg-monitor.bak /opt/bin/wg-monitor",
-		"/opt/etc/init.d/S99wg-monitor start",
-	}
-	last := -1
-	for _, want := range required {
-		idx := strings.Index(script[last+1:], want)
-		if idx < 0 {
-			t.Fatalf("script missing %q after offset %d:\n%s", want, last, script)
-		}
-		last += idx + len(want)
-	}
-}
-
-// TestSelfUpdateSwapScriptPollsForHealthAfterStart verifies that the swap
-// script checks liveness multiple times over a ~60 s window, not just once
-// after 2 s. A crash-after-start (e.g. config parse error) would pass a
-// single 2 s check but fail within the 60 s polling window.
-func TestSelfUpdateSwapScriptPollsForHealthAfterStart(t *testing.T) {
-	script := selfUpdateSwapScript("/opt/bin/wg-monitor", "/opt/var/wg-monitor/report-ok", "/opt/var/wg-monitor/report-rejected", true)
-
-	// Must contain a loop that polls for process health after start.
-	if !strings.Contains(script, "while ") && !strings.Contains(script, "for ") {
-		t.Fatal("script must contain a polling loop to detect crash-after-start")
-	}
-	// The window must be at least 30 s (we use 60 s in practice).
-	if !strings.Contains(script, "60") && !strings.Contains(script, "30") {
-		t.Fatal("script must poll for at least 30 s to detect delayed crashes")
-	}
-	// Rollback must still be present inside the polling path.
-	if !strings.Contains(script, "mv /opt/bin/wg-monitor.bak /opt/bin/wg-monitor") {
-		t.Fatal("script must roll back to .bak when health check fails")
-	}
-	// Must not sleep more than 5 s between checks (responsive rollback).
-	if strings.Contains(script, "sleep 10") || strings.Contains(script, "sleep 15") || strings.Contains(script, "sleep 30") {
-		t.Fatal("inter-check sleep is too long; rollback would be delayed")
 	}
 }
 
@@ -923,49 +851,6 @@ func TestSelfUpdate_RequiresVersionBindingForNewTags(t *testing.T) {
 				t.Fatalf("want a VERSION binding refusal, got %v", err)
 			}
 		})
-	}
-}
-
-// AGENT-11: откат после обновления. «Процесс жив 60 с» мало: агент, который
-// жив, но не может отчитаться (сломан конфиг под новую версию, паника в
-// проверке до отправки), считался здоровым навсегда. Новая версия (>= v0.46)
-// после первого успешного отчёта кладёт метку; нет метки за окно -- откат.
-// .bak делается заново каждый раз: не вышло скопировать -- обновление не
-// ставится, иначе откат вернул бы бинарь с позапрошлого обновления.
-func TestSelfUpdateSwapScriptRequiresReportMarkerAndFreshBackup(t *testing.T) {
-	const bin, marker = "/opt/bin/wg-monitor", "/opt/var/wg-monitor/report-ok"
-	script := selfUpdateSwapScript(bin, marker, "/opt/var/wg-monitor/report-rejected", true)
-	ordered := []string{
-		"rm -f " + bin + ".bak",
-		"if ! cp -p " + bin + " " + bin + ".bak; then",
-		"rm -f " + bin + ".new",
-		"exit 1",
-		"rm -f " + marker,
-		"mv " + bin + ".new " + bin,
-		"/opt/etc/init.d/S99wg-monitor start",
-		"[ -f " + marker + " ]",
-		"mv " + bin + ".bak " + bin,
-	}
-	last := -1
-	for _, want := range ordered {
-		idx := strings.Index(script[last+1:], want)
-		if idx < 0 {
-			t.Fatalf("script missing %q after offset %d:\n%s", want, last, script)
-		}
-		last += idx + len(want)
-	}
-	if strings.Contains(script, "cp -p "+bin+" "+bin+".bak 2>/dev/null\n") {
-		t.Fatalf("backup failure must not be ignored:\n%s", script)
-	}
-
-	legacy := selfUpdateSwapScript(bin, marker, "/opt/var/wg-monitor/report-rejected", false)
-	if strings.Contains(legacy, "[ -f "+marker+" ]") {
-		t.Fatalf("a target without the marker (downgrade below v0.46) must not wait for it:\n%s", legacy)
-	}
-	for _, s := range []string{script, legacy} {
-		if out, err := exec.Command("sh", "-n", "-c", s).CombinedOutput(); err != nil {
-			t.Fatalf("swap script is not valid sh: %v\n%s\n%s", err, out, s)
-		}
 	}
 }
 

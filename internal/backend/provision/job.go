@@ -65,9 +65,8 @@ type Step struct {
 // template at Create time so the client can render the full checklist as
 // "pending" immediately, before the worker goroutine has made any progress.
 //
-// ended is unexported and deliberately excluded from JSON: it is bookkeeping
-// for Sweep's TTL eviction, not API surface. It is set once, by Update, the
-// first time a mutation moves State to a terminal value.
+// ended tracks terminal TTL and sequence tracks creation order. The
+// persistent store keeps both fields separately from the API representation.
 type Job struct {
 	ID       string   `json:"id"`
 	Nickname string   `json:"nickname"`
@@ -80,8 +79,9 @@ type Job struct {
 	// Target -- что именно чинит задание, если у вида задания есть цель
 	// (починка линии: имя проверки «tunnel_<id>»). Экрану нужно отличать
 	// починку своего VPN-туннеля от починки соседнего (MINI-05).
-	Target string `json:"target,omitempty"`
-	ended  time.Time
+	Target   string `json:"target,omitempty"`
+	ended    time.Time
+	sequence uint64
 }
 
 // jobTTL is how long a terminal (success/failed) Job is retained after it
@@ -93,11 +93,12 @@ const jobTTL = 30 * time.Minute
 // per-nickname single-flight locks that keep two concurrent provision/repair
 // runs from racing the same agent. Zero value is not usable; use NewStore.
 type Store struct {
-	mu    sync.Mutex
-	jobs  map[string]*Job
-	locks map[string]bool
-	now   func() time.Time // overridable for tests; nil -> time.Now
-	path  string           // файл заданий; пусто -- только память
+	mu       sync.Mutex
+	jobs     map[string]*Job
+	locks    map[string]bool
+	now      func() time.Time // overridable for tests; nil -> time.Now
+	path     string           // файл заданий; пусто -- только память
+	sequence uint64
 }
 
 // NewStore returns an empty, ready-to-use Store.
@@ -131,18 +132,15 @@ func (s *Store) Create(kind JobKind, nick string, steps []Step) *Job {
 		Steps:    copySteps(steps),
 	}
 
-	// Build the caller's return copy before stored is published into the
-	// map below. Once s.jobs[id] is set it is reachable by a concurrent
-	// Update, so reading stored's fields for the copy has to happen first —
-	// otherwise this unlocked read could race an Update's locked write to
-	// the very same *Job.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sequence++
+	stored.sequence = s.sequence
 	out := *stored
 	out.Steps = copySteps(stored.Steps)
 
-	s.mu.Lock()
 	s.jobs[stored.ID] = stored
 	s.saveLocked()
-	s.mu.Unlock()
 
 	return &out
 }
@@ -182,32 +180,28 @@ func (s *Store) Update(id string, mutate func(*Job)) {
 	s.saveLocked()
 }
 
-// TryLock acquires the single-flight lock for nick, returning true if it was
-// free (now held by the caller) or false if another run already holds it.
-// Callers must pair a successful TryLock with a later Unlock.
 // LatestFor возвращает задание этого агента: идущее, если оно есть, иначе
 // самое свежее завершённое. Экран спрашивает «что сейчас с роутером», а не
 // «что с заданием №такой-то»: операцию могли запустить с другого устройства,
 // и её идентификатора у спрашивающего нет.
 func (s *Store) LatestFor(nick string) (Job, bool) {
+	return s.latestFor(nick, "")
+}
+
+// LatestForKind applies the same ordering within one type of operation.
+func (s *Store) LatestForKind(nick string, kind JobKind) (Job, bool) {
+	return s.latestFor(nick, kind)
+}
+
+func (s *Store) latestFor(nick string, kind JobKind) (Job, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var best *Job
 	for _, job := range s.jobs {
-		if job.Nickname != nick {
+		if job.Nickname != nick || (kind != "" && job.Kind != kind) {
 			continue
 		}
-		if best == nil {
-			best = job
-			continue
-		}
-		// Идущее перебивает завершённое; среди однородных -- то, что создано
-		// позже (идентификаторы монотонны по времени создания).
-		if job.State == StateRunning && best.State != StateRunning {
-			best = job
-			continue
-		}
-		if job.State == best.State && job.ID > best.ID {
+		if best == nil || jobIsLater(job, best) {
 			best = job
 		}
 	}
@@ -219,6 +213,24 @@ func (s *Store) LatestFor(nick string) (Job, bool) {
 	return out, true
 }
 
+func jobIsLater(job, best *Job) bool {
+	if running, bestRunning := job.State == StateRunning, best.State == StateRunning; running != bestRunning {
+		return running
+	}
+	if job.sequence != best.sequence {
+		return job.sequence > best.sequence
+	}
+	// Legacy snapshots only recorded completion time. Break exact ties
+	// deterministically, since the ID itself does not encode creation time.
+	if !job.ended.Equal(best.ended) {
+		return job.ended.After(best.ended)
+	}
+	return job.ID > best.ID
+}
+
+// TryLock acquires the single-flight lock for nick, returning true if it was
+// free (now held by the caller) or false if another run already holds it.
+// Callers must pair a successful TryLock with a later Unlock.
 func (s *Store) TryLock(nick string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

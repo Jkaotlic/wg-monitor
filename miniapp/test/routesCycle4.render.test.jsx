@@ -261,6 +261,42 @@ describe('приёмка: «Маршруты»', () => {
 })
 
 describe('быстрые действия с маршрутами', () => {
+  it('показывает локальные правила, а обычный DNS добавляет через NDMS', async () => {
+    mocks.answers.route_status = {
+      status: 'ok',
+      output: JSON.stringify({
+        ...SNAP,
+        hr_neo: { installed: true, running: true, source: 'local' },
+        rules: [
+          { id: 'hr:local', kind: 'dns', backend: 'hydraroute', read_only: true, bind: 'nwg1', targets: [{ value: 'local.example' }] },
+          { id: 'static', kind: 'static', bind: 'nwg1', targets: [{ value: '203.0.113.0/24' }] },
+        ],
+      }),
+    }
+    const { root } = await mount()
+    const localRule = [...root.querySelectorAll('.rules-group li')].find((r) => r.textContent.includes('local.example'))
+    expect(localRule).toBeTruthy()
+    expect(byText(localRule, 'Убрать')).toBeUndefined()
+    expect(localRule.textContent).toContain('HRWeb')
+    expect(byText(root, 'В HydraRoute')).toBeUndefined()
+
+    await act(async () => byText(root, 'Добавить сайт или адрес').click())
+    await pickTarget(root, 'amsterdam')
+    expect(byText(root, 'Гео')).toBeUndefined()
+    await act(async () => byText(root, 'Вручную').click())
+    const targets = root.querySelector('#route-add-targets')
+    await act(async () => {
+      targets.value = 'new.example'
+      targets.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => byText(root, 'Показать, что изменится').click())
+    expect(mocks.calls).toContainEqual({
+      action: 'route_add_plan',
+      args: { kind: 'dns', tunnel_id: 'nwg1', targets: ['new.example'], name: 'new.example', use_hr_neo: false },
+    })
+    render(null, root)
+  })
+
   it('до проверки сайта можно выбрать источник и цель, затем подтвердить перенос', async () => {
     const { root, seen } = await mount()
     const lookup = root.querySelector('#route-lookup-site')

@@ -129,6 +129,7 @@ type Singbox struct {
 type HydraRouteStatus struct {
 	Installed bool `json:"installed"`
 	Running   bool `json:"running"`
+	LocalOnly bool `json:"-"` // Status came from Entware, without the AWG Manager status API.
 }
 
 // UpdateCheck mirrors GET /api/system/update/check (сверено с openapi.yaml

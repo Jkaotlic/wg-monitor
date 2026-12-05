@@ -42,10 +42,7 @@ func HRNeoInventoryJSON(ctx context.Context, c *awgmgr.Client) (string, error) {
 }
 
 func buildHRNeoInventory(hr *awgmgr.HydraRouteStatus, dns []awgmgr.DNSRoute) wire.HRNeoInventory {
-	var inv wire.HRNeoInventory
-	if hr != nil {
-		inv.Status = wire.HRStatus{Installed: hr.Installed, Running: hr.Running}
-	}
+	inv := wire.HRNeoInventory{Status: hrStatusSnapshot(hr)}
 	for _, route := range dns {
 		if !isHydraRouteBackend(route) {
 			continue
@@ -67,9 +64,21 @@ func buildHRNeoInventory(hr *awgmgr.HydraRouteStatus, dns []awgmgr.DNSRoute) wir
 		}
 		rule.Domains, rule.Routes = splitHRNeoTargets(route.Domains, rule.Routes)
 		rule.ManualDomains, rule.Routes = splitHRNeoTargets(route.ManualDomains, rule.Routes)
+		rule.Routes = dedupeRouteTargets(append(rule.Routes, route.Subnets...))
 		inv.Rules = append(inv.Rules, rule)
 	}
 	return inv
+}
+
+func hrStatusSnapshot(hr *awgmgr.HydraRouteStatus) wire.HRStatus {
+	if hr == nil {
+		return wire.HRStatus{}
+	}
+	source := "api"
+	if hr.LocalOnly {
+		source = "local"
+	}
+	return wire.HRStatus{Installed: hr.Installed, Running: hr.Running, Source: source}
 }
 
 func splitHRNeoTargets(values []string, routes []string) ([]string, []string) {

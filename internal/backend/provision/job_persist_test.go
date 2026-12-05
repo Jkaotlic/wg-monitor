@@ -1,12 +1,48 @@
 package provision
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPersistentStore_OrdersLegacyJobsAndContinuesAcrossRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	now := time.Now().UTC()
+	legacy := []persistedJob{
+		{Job: Job{ID: "ffffffffffffffff", Nickname: "router", Kind: KindProvision, State: StateSuccess}, Ended: now.Add(-time.Minute)},
+		{Job: Job{ID: "0000000000000001", Nickname: "router", Kind: KindProvision, State: StateSuccess}, Ended: now},
+	}
+	body, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertLatest := func(s *Store, want string) {
+		t.Helper()
+		if got, ok := s.LatestFor("router"); !ok || got.ID != want {
+			t.Fatalf("latest = %q, want %q", got.ID, want)
+		}
+	}
+	s := NewPersistentStore(path)
+	assertLatest(s, legacy[1].ID)
+	s.now = func() time.Time { return now.Add(-2 * time.Minute) }
+	third := s.Create(KindProvision, "router", nil)
+	s.Update(third.ID, func(j *Job) { j.State = StateFailed })
+	assertLatest(s, third.ID)
+
+	s = NewPersistentStore(path)
+	assertLatest(s, third.ID)
+	s.now = func() time.Time { return now.Add(-3 * time.Minute) }
+	fourth := s.Create(KindProvision, "router", nil)
+	s.Update(fourth.ID, func(j *Job) { j.State = StateSuccess })
+	assertLatest(NewPersistentStore(path), fourth.ID)
+}
 
 func TestPersistentStore_RunningJobComesBackFailedAfterRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "provision-jobs.json")

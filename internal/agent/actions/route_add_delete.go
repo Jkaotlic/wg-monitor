@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -65,6 +66,9 @@ func RouteAddJSON(ctx context.Context, c *awgmgr.Client, req wire.RouteAddReques
 			hrTouched = true
 		}
 		if err := c.CreateDNSRoute(ctx, rule); err != nil {
+			if errors.Is(err, awgmgr.ErrHRNeoRulesReadOnly) {
+				return "", err
+			}
 			reconciled, ok := reconcileAppliedRouteAdd(ctx, c, plan.Route)
 			if !ok {
 				return "", err
@@ -231,15 +235,13 @@ func allRouteTargetsCIDR(targets []string) bool {
 	return len(targets) > 0
 }
 
-// hrNeoActive -- установлен ли и работает ли HydraRoute Neo. Ошибка чтения
-// значит «нет»: старая сборка без эндпоинта и роутер без Neo ведут себя
-// одинаково, и правило уходит в NDMS, как и раньше.
-func hrNeoActive(ctx context.Context, c *awgmgr.Client) bool {
+// hrNeoAPIActive checks whether automatic rule creation can use HydraRoute Neo.
+func hrNeoAPIActive(ctx context.Context, c *awgmgr.Client) (bool, error) {
 	if c == nil {
-		return false
+		return false, nil
 	}
-	hr, err := c.HydraRouteStatus(ctx)
-	return err == nil && hr.Installed && hr.Running
+	hr, err := c.HydraRouteRulesAPIStatus(ctx)
+	return err == nil && hr.Installed && hr.Running, err
 }
 
 func RouteDeletePlanJSON(ctx context.Context, c *awgmgr.Client, req wire.RouteDeleteRequest) (string, error) {
@@ -264,17 +266,17 @@ func RouteDeleteJSON(ctx context.Context, c *awgmgr.Client, req wire.RouteDelete
 	}
 	hrTouched := strings.EqualFold(plan.Route.Backend, "hydraroute")
 	deleteReconciled := false
-	switch strings.ToLower(req.Kind) {
+	switch plan.Route.Kind {
 	case "dns":
-		if err := c.DeleteDNSRoute(ctx, req.RouteID); err != nil {
-			if !reconcileAppliedRouteDelete(ctx, c, req.Kind, req.RouteID) {
+		if err := c.DeleteDNSRoute(ctx, plan.Route.ID); err != nil {
+			if errors.Is(err, awgmgr.ErrHRNeoRulesReadOnly) || !reconcileAppliedRouteDelete(ctx, c, plan.Route.Kind, plan.Route.ID) {
 				return "", err
 			}
 			deleteReconciled = true
 		}
 	case "static":
-		if err := c.DeleteStaticRoute(ctx, req.RouteID); err != nil {
-			if !reconcileAppliedRouteDelete(ctx, c, req.Kind, req.RouteID) {
+		if err := c.DeleteStaticRoute(ctx, plan.Route.ID); err != nil {
+			if !reconcileAppliedRouteDelete(ctx, c, plan.Route.Kind, plan.Route.ID) {
 				return "", err
 			}
 			deleteReconciled = true
@@ -290,7 +292,7 @@ func RouteDeleteJSON(ctx context.Context, c *awgmgr.Client, req wire.RouteDelete
 	if refreshErr != nil {
 		warning = appendRouteWarning(warning, "route_delete applied, but post-change refresh failed: "+refreshErr.Error())
 	}
-	res := wire.RouteApplyResult{Action: "delete", Kind: req.Kind, RouteID: plan.Route.ID, RouteName: plan.Route.Name, HRNeoRestarted: hrRestarted, Warning: warning}
+	res := wire.RouteApplyResult{Action: "delete", Kind: plan.Route.Kind, RouteID: plan.Route.ID, RouteName: plan.Route.Name, HRNeoRestarted: hrRestarted, Warning: warning}
 	b, err := json.Marshal(res)
 	if err != nil {
 		return "", err
@@ -304,22 +306,21 @@ func buildRouteAddPlan(ctx context.Context, c *awgmgr.Client, req wire.RouteAddR
 	req.TunnelID = strings.TrimSpace(req.TunnelID)
 	req.TemplateID = strings.TrimSpace(req.TemplateID)
 	req.Targets = cleanRouteTargets(req.Targets)
-	// Движок DNS-правила -- свойство роутера, а не набора и не экрана: при
-	// установленном и работающем HydraRoute Neo правило идёт в него (жалоба
-	// оператора 27.10.2026 -- каталог молча заводил всё в NDMS, потому что
-	// экран решал по гео-тегам набора, а с awg-manager 2.17.2 их там нет).
-	// До разворота набора: с флагом он берёт и свои гео-теги.
-	//
-	// Сети -- туда же (оператор 28.10.2026: «гидра роут это поддерживает»):
-	// правило HR Neo несёт их в subnets, и статический маршрут NDMS при
-	// работающем Neo становится его правилом. Экран по-прежнему шлёт сети как
-	// static -- старый агент так заведёт их в NDMS, а не сломанным правилом.
-	switch {
-	case req.Kind == "static" && allRouteTargetsCIDR(req.Targets) && hrNeoActive(ctx, c):
-		req.Kind = "dns"
-		req.UseHRNeo = true
-	case !req.UseHRNeo && (req.Kind == "dns" || (req.Kind == "" && req.TemplateID != "")):
-		req.UseHRNeo = hrNeoActive(ctx, c)
+	// An active AWG Manager integration is the default for DNS and CIDR
+	// rules. Resolve the engine before expanding a preset's geo targets.
+	staticCandidate := req.Kind == "static" && allRouteTargetsCIDR(req.Targets)
+	dnsCandidate := req.Kind == "dns" || (req.Kind == "" && req.TemplateID != "")
+	var hrAPIErr error
+	if staticCandidate || dnsCandidate {
+		var active bool
+		active, hrAPIErr = hrNeoAPIActive(ctx, c)
+		if req.UseHRNeo && hrAPIErr != nil {
+			return wire.RouteAddPlan{}, fmt.Errorf("route_add_plan: %w", hrAPIErr)
+		}
+		if active {
+			req.Kind = "dns"
+			req.UseHRNeo = true
+		}
 	}
 	if req.TemplateID != "" {
 		var err error
@@ -337,11 +338,17 @@ func buildRouteAddPlan(ctx context.Context, c *awgmgr.Client, req wire.RouteAddR
 	if req.Kind == "dns" && !req.UseHRNeo {
 		for _, target := range req.Targets {
 			if _, _, geo := splitGeoTag(target); geo {
+				if errors.Is(hrAPIErr, awgmgr.ErrHRNeoRulesReadOnly) {
+					return wire.RouteAddPlan{}, fmt.Errorf("route_add_plan: geo tag %q: %w", target, hrAPIErr)
+				}
 				return wire.RouteAddPlan{}, fmt.Errorf("route_add_plan: geo tag %q needs HydraRoute Neo, and it is not running on this router", target)
 			}
 			// DNS-правило NDMS разворачивает только имена: сеть в нём молча
 			// ничего не ведёт. Без Neo сеть -- это статический маршрут.
 			if normalizeRouteTarget(target).Type == "cidr" {
+				if errors.Is(hrAPIErr, awgmgr.ErrHRNeoRulesReadOnly) {
+					return wire.RouteAddPlan{}, fmt.Errorf("route_add_plan: network %q: %w", target, hrAPIErr)
+				}
 				return wire.RouteAddPlan{}, fmt.Errorf("route_add_plan: network %q in a DNS rule needs HydraRoute Neo; without it use a static route", target)
 			}
 		}
@@ -459,6 +466,9 @@ func buildRouteDeletePlan(ctx context.Context, c *awgmgr.Client, req wire.RouteD
 	}
 	for _, rule := range rules {
 		if rule.Kind == req.Kind && rule.ID == req.RouteID {
+			if rule.ReadOnly {
+				return wire.RouteDeletePlan{}, fmt.Errorf("route_delete_plan: DNS rule %q: %w", rule.ID, awgmgr.ErrHRNeoRulesReadOnly)
+			}
 			rule = normalizeRouteRuleSummary(rule)
 			plan := wire.RouteDeletePlan{Route: rule, Warnings: deleteWarnings(rule), CanApply: true}
 			plan.Hash = routeHash(rule)
@@ -481,7 +491,7 @@ func reconcileAppliedRouteAdd(ctx context.Context, c *awgmgr.Client, expected wi
 		// возвращается с ndms-написанием ("OpkgTun12"). Это одно и то же
 		// имя, и строгое сравнение здесь не находило собственное правило
 		// сразу после его создания -- видно только на живом роутере.
-		if rule.Kind != expected.Kind || rule.Name != expected.Name || rule.Backend != expected.Backend {
+		if rule.ReadOnly || rule.Kind != expected.Kind || rule.Name != expected.Name || rule.Backend != expected.Backend {
 			continue
 		}
 		if !strings.EqualFold(rule.Bind, expected.Bind) {
@@ -573,7 +583,7 @@ func liveRouteSummaries(ctx context.Context, c *awgmgr.Client) ([]wire.RouteRule
 		// созданное правило из одних сетей.
 		targets := dedupeRouteTargets(append(append(append([]string{}, r.Domains...), r.ManualDomains...), r.Subnets...))
 		out = append(out, normalizeRouteRuleSummary(wire.RouteRuleSummary{
-			ID: r.ID, Name: r.Name, Kind: "dns", Backend: r.Backend, Enabled: r.Enabled, Bind: bind, Targets: rawTargets(targets),
+			ID: r.ID, Name: r.Name, Kind: "dns", Backend: r.Backend, Enabled: r.Enabled, ReadOnly: r.ReadOnly, Bind: bind, Targets: rawTargets(targets),
 		}))
 	}
 	for _, r := range statics {
@@ -610,7 +620,7 @@ func refreshRoutingAndMaybeHR(ctx context.Context, c *awgmgr.Client, hrTouched b
 	if !hrTouched {
 		return false, nil
 	}
-	hr, err := c.HydraRouteStatus(ctx)
+	hr, err := c.HydraRouteRulesAPIStatus(ctx)
 	if err != nil || !hr.Installed {
 		return false, nil
 	}

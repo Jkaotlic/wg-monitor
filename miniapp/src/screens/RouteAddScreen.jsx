@@ -14,6 +14,7 @@ import {
   geoTarget,
   geoRuleName,
   geoCountLabel,
+  hrNeoRouteWritesAvailable,
 } from '../routeAdd.js'
 import { confirmSheet } from '../sheet.js'
 import { tunnelTargetLabel } from '../labels.js'
@@ -54,7 +55,8 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
   const geo = useCommand(routerID)
   const plan = useCommand(routerID)
 
-  const hrNeoRunning = Boolean(snapshot?.hr_neo?.installed && snapshot?.hr_neo?.running)
+  const hrNeoRunning = hrNeoRouteWritesAvailable(snapshot)
+  const hrNeoRouting = { hrNeoRunning, hrNeoLocal: snapshot?.hr_neo?.source === 'local' }
   const tunnels = rebindTargets(tunnelRows(snapshot))
   const manualParsed = parseManualTargets(manual)
 
@@ -122,7 +124,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
     plan.run('route_add_plan', args, deadline).then((res) => {
       if (seq !== planSeq.current || res?.status !== 'ok') return
       try {
-        setSummary({ ...addPlanSummary(JSON.parse(res.output), { hrNeoRunning }), args })
+        setSummary({ ...addPlanSummary(JSON.parse(res.output), hrNeoRouting), args })
       } catch {
         setSummary(null)
         setPlanError('Не удалось разобрать ответ роутера.')
@@ -131,7 +133,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
   }
 
   function pickTemplate(tpl) {
-    const c = templateChoice(tpl, { hrNeoRunning })
+    const c = templateChoice(tpl, hrNeoRouting)
     if (!c.canApply) return
     askPlan({ ...c.args, tunnel_id: tunnel.id }, { title: c.name, sub: c.summary })
   }
@@ -240,7 +242,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
                   <Section key={g.category} title={g.category}>
                     <ul class="card list-reset">
                       {g.items.map((tpl) => {
-                        const c = templateChoice(tpl, { hrNeoRunning })
+                        const c = templateChoice(tpl, hrNeoRouting)
                         return (
                           <ListRow
                             key={tpl.id}

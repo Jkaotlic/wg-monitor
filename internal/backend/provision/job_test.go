@@ -314,3 +314,30 @@ func TestStore_LatestForPrefersRunning(t *testing.T) {
 		t.Fatalf("latest = %s, ждали идущее %s", got.ID, running.ID)
 	}
 }
+
+func TestStore_LatestForOrdersJobsByCreation(t *testing.T) {
+	for _, states := range [][2]JobState{
+		{StateRunning, StateRunning},
+		{StateSuccess, StateSuccess},
+		{StateSuccess, StateFailed},
+		{StateFailed, StateSuccess},
+	} {
+		t.Run(string(states[0])+" then "+string(states[1]), func(t *testing.T) {
+			s := NewStore()
+			first := s.Create(KindProvision, "router", nil)
+			second := s.Create(KindProvision, "router", nil)
+			// Reverse the ID order to distinguish creation order from spelling.
+			ids := [2]string{"ffffffffffffffff", "0000000000000001"}
+			for i, job := range []*Job{first, second} {
+				s.Update(job.ID, func(j *Job) {
+					j.ID = ids[i]
+					j.State = states[i]
+				})
+			}
+			got, ok := s.LatestFor("router")
+			if !ok || got.ID != ids[1] {
+				t.Fatalf("latest = %q (state %q), want the second job", got.ID, got.State)
+			}
+		})
+	}
+}

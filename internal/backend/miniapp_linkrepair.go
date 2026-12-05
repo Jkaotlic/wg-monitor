@@ -114,7 +114,7 @@ func miniappRepairStatusHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
 			return
 		}
-		if d.LinkRepair == nil {
+		if d.LinkRepair == nil || d.LinkRepair.Store == nil {
 			writeJSONError(w, http.StatusServiceUnavailable, errCodeInternal, "link repair is not configured")
 			return
 		}
@@ -123,8 +123,8 @@ func miniappRepairStatusHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
 			return
 		}
-		job, ok := d.LinkRepair.Store.LatestFor(u.Nickname)
-		if !ok || job.Kind != linkrepair.KindLinkRepair {
+		job, ok := d.LinkRepair.Store.LatestForKind(u.Nickname, linkrepair.KindLinkRepair)
+		if !ok {
 			// Починки не было -- это не ошибка. Пустой ответ честнее 404:
 			// экран рисует кнопку, а не сообщение о пропаже.
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")

@@ -31,7 +31,7 @@ function targetLine(route) {
 
 // Превью обязано называть цели ЦЕЛИКОМ: добавление и удаление правила меняют
 // то, что уходит в туннель, и "и ещё 4" здесь -- скрытая часть последствия.
-export function addPlanSummary(plan, { hrNeoRunning = false } = {}) {
+export function addPlanSummary(plan, { hrNeoRunning = false, hrNeoLocal = false } = {}) {
   const route = plan?.route ?? {}
   const lines = []
   const targets = targetLine(route)
@@ -50,7 +50,7 @@ export function addPlanSummary(plan, { hrNeoRunning = false } = {}) {
     // Хеш едет обратно с подтверждением: агент откажется применять план,
     // чьё превью устарело, и без хеша эта защита мертва.
     hash: plan?.hash ?? '',
-    ...planEngine(route, hrNeoRunning),
+    ...planEngine(route, { hrNeoRunning, hrNeoLocal }),
   }
 }
 
@@ -61,9 +61,14 @@ export function addPlanSummary(plan, { hrNeoRunning = false } = {}) {
 //
 // Neo работает, а план всё равно мимо него -- это старый агент (до выбора
 // движка на стороне агента): сказать «Neo не работает» было бы неправдой.
-function planEngine(route, hrNeoRunning) {
+const HRWEB_NOTE = 'Правила локального HydraRoute Neo настраиваются в «HRWeb».'
+
+function planEngine(route, { hrNeoRunning, hrNeoLocal }) {
   if (String(route?.backend ?? '').toLowerCase() === 'hydraroute') {
     return { engine: 'Через HydraRoute Neo', engineWarning: '' }
+  }
+  if (hrNeoLocal) {
+    return { engine: 'Через стандартную маршрутизацию роутера', engineWarning: HRWEB_NOTE }
   }
   if (hrNeoRunning) {
     return {
@@ -139,7 +144,7 @@ function looksLikeNet(value) {
 // идёт в него. Флаг раньше зависел ещё и от гео-тегов набора, а с awg-manager
 // 2.17.2 их в наборах нет -- и каталог молча заводил всё в NDMS (жалоба
 // оператора 27.10.2026).
-export function templateChoice(template, { hrNeoRunning = false } = {}) {
+export function templateChoice(template, { hrNeoRunning = false, hrNeoLocal = false } = {}) {
   const dns = (template?.dns ?? []).filter(Boolean)
   const hr = (template?.hr_neo ?? []).filter(Boolean)
   const useHRNeo = hrNeoRunning
@@ -155,7 +160,9 @@ export function templateChoice(template, { hrNeoRunning = false } = {}) {
     canApply,
     reason: canApply
       ? ''
-      : 'Набор состоит из гео-тегов, а их разворачивает только HydraRoute Neo — движок умной раздельной маршрутизации, а на этом роутере он не работает.',
+      : hrNeoLocal
+        ? `Набор состоит из гео-тегов. ${HRWEB_NOTE}`
+        : 'Набор состоит из гео-тегов, а их разворачивает только HydraRoute Neo — движок умной раздельной маршрутизации, а на этом роутере он не работает.',
   }
 }
 
@@ -236,11 +243,15 @@ export function geoCountLabel(tag) {
   return `${what} · ${n} ${pluralRu(n, 'запись', 'записи', 'записей')}`
 }
 
-// Кнопка «Перенести в HydraRoute Neo» -- только у статического маршрута и
-// только при работающем Neo: переносить больше некуда (оператор 28.10.2026:
-// «если включен гидра роут -- все туда»).
+// Локальный Neo виден в диагностике, но AWG Manager его правилами не управляет.
+export function hrNeoRouteWritesAvailable(snapshot) {
+  const hr = snapshot?.hr_neo
+  return Boolean(hr?.installed && hr?.running && hr.source !== 'local')
+}
+
+// Перенос в Neo доступен только для статического маршрута.
 export function canMigrateRule(rule, snapshot) {
-  return rule?.kind === 'static' && Boolean(snapshot?.hr_neo?.installed && snapshot?.hr_neo?.running)
+  return rule?.kind === 'static' && !rule.read_only && hrNeoRouteWritesAvailable(snapshot)
 }
 
 // Превью переноса (wire.RouteMigratePlan): какие сети переезжают и куда.

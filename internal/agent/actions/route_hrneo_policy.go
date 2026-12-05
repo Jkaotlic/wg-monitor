@@ -190,7 +190,7 @@ func hydraRoutePolicyTargets(ctx context.Context, c *awgmgr.Client, policies []a
 	names := map[string]bool{strings.ToLower(defaultHydraRoutePolicyName): true}
 	if rules, err := c.ListDNSRoutes(ctx); err == nil {
 		for _, r := range rules {
-			if !r.Enabled || !isHydraRouteBackend(r) || len(r.Routes) > 0 || isDirectProviderHRNeoPolicy(r) {
+			if r.ReadOnly || !r.Enabled || !isHydraRouteBackend(r) || len(r.Routes) > 0 || isDirectProviderHRNeoPolicy(r) {
 				continue
 			}
 			names[strings.ToLower(strings.TrimSpace(nonEmptyString(r.HRPolicyName, defaultHydraRoutePolicyName)))] = true
@@ -257,7 +257,7 @@ func addIfaceToHydraRouteRules(ctx context.Context, c *awgmgr.Client, iface stri
 	}
 	changed := 0
 	for _, rule := range all {
-		if !isHydraRoutePolicyRule(rule) || routePolicyHasInterface(rule, iface) {
+		if rule.ReadOnly || !isHydraRoutePolicyRule(rule) || routePolicyHasInterface(rule, iface) {
 			continue
 		}
 		existing := cleanRoutePolicyInterfaces(rule.HRPolicyInterfaces)

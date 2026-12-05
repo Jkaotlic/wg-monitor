@@ -639,7 +639,7 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
                 {g.rules.slice(0, 20).map((r) => (
                   <li key={r.id} class="row tunnel-row">
                     <span class="row-title rules-target">{ruleTargets(r)}</span>
-                    {canMutate && (
+                    {canMutate && !r.read_only && (
                       <button
                         type="button"
                         class="btn btn-ghost btn-row"
@@ -663,6 +663,7 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
                       {KIND_LABEL[r.kind] ?? r.kind}
                       {r.backend ? ` · ${ruleBackendLabel(r.backend)}` : ''}
                       {r.enabled === false ? ' · выключено' : ''}
+                      {r.read_only ? ' · управление в HRWeb' : ''}
                     </span>
                   </li>
                 ))}

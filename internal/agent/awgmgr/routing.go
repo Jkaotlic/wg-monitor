@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,9 +21,22 @@ import (
 // разбирается в память роутера.
 const routeListMaxBody = 8 << 20
 
+// ErrHRNeoRulesReadOnly applies when AWG Manager cannot manage local HR Neo rules.
+var ErrHRNeoRulesReadOnly = errors.New("HydraRoute Neo rules are read-only through this AWG Manager; manage them in HRWeb")
+
 // ListDNSRoutes returns /api/dns-routes/list .data, supplementing it from
 // LocalHRNeo when awg-manager (2.21.x+) stops returning HydraRoute Neo rules.
 func (c *Client) ListDNSRoutes(ctx context.Context) ([]DNSRoute, error) {
+	return c.listDNSRoutes(ctx, false)
+}
+
+// ListDNSRoutesForMutation requires the complete inventory, including any
+// local read-only rules that might prevent a bulk change.
+func (c *Client) ListDNSRoutesForMutation(ctx context.Context) ([]DNSRoute, error) {
+	return c.listDNSRoutes(ctx, true)
+}
+
+func (c *Client) listDNSRoutes(ctx context.Context, requireComplete bool) ([]DNSRoute, error) {
 	var env Envelope[[]DNSRoute]
 	if err := c.getLimited(ctx, "/api/dns-routes/list", &env, routeListMaxBody); err != nil {
 		return nil, err
@@ -32,13 +46,17 @@ func (c *Client) ListDNSRoutes(ctx context.Context) ([]DNSRoute, error) {
 	}
 	hasHR := false
 	for _, r := range env.Data {
-		if strings.EqualFold(r.Backend, "hydraroute") {
+		if strings.EqualFold(strings.TrimSpace(r.Backend), "hydraroute") {
 			hasHR = true
 			break
 		}
 	}
 	if !hasHR && c.LocalHRNeo != nil {
-		if localRules, lerr := c.LocalHRNeo.ParseDNSRoutes(); lerr == nil && len(localRules) > 0 {
+		localRules, err := c.LocalHRNeo.parseDNSRoutes(requireComplete)
+		if err != nil && requireComplete {
+			return nil, fmt.Errorf("read local HydraRoute Neo inventory: %w", err)
+		}
+		if err == nil {
 			env.Data = append(env.Data, localRules...)
 		}
 	}
@@ -53,6 +71,9 @@ func (c *Client) ListDNSRoutes(ctx context.Context) ([]DNSRoute, error) {
 // Telegram.org") — must be percent-encoded in the query, otherwise the HTTP
 // parser rejects the request with HTTP 400 before awg-manager sees it.
 func (c *Client) UpdateDNSRoute(ctx context.Context, rule DNSRoute) error {
+	if rule.ReadOnly {
+		return fmt.Errorf("DNS rule %q: %w", rule.ID, ErrHRNeoRulesReadOnly)
+	}
 	body, err := json.Marshal(rule)
 	if err != nil {
 		return err
@@ -63,6 +84,14 @@ func (c *Client) UpdateDNSRoute(ctx context.Context, rule DNSRoute) error {
 // CreateDNSRoute calls POST /api/dns-routes/create with the rule object as
 // the body.
 func (c *Client) CreateDNSRoute(ctx context.Context, rule DNSRoute) error {
+	if rule.ReadOnly {
+		return fmt.Errorf("DNS rule %q: %w", rule.ID, ErrHRNeoRulesReadOnly)
+	}
+	if strings.EqualFold(strings.TrimSpace(rule.Backend), "hydraroute") {
+		if _, err := c.HydraRouteRulesAPIStatus(ctx); err != nil {
+			return err
+		}
+	}
 	body, err := json.Marshal(rule)
 	if err != nil {
 		return err
@@ -73,6 +102,19 @@ func (c *Client) CreateDNSRoute(ctx context.Context, rule DNSRoute) error {
 // DeleteDNSRoute calls POST /api/dns-routes/delete?id=<id>. DNS route IDs can
 // contain spaces and colons, so the query value must be percent-encoded.
 func (c *Client) DeleteDNSRoute(ctx context.Context, id string) error {
+	// Legacy API IDs share these prefixes with the local projections. Use
+	// the listed rule's provenance before sending a delete to AWG Manager.
+	if c.LocalHRNeo != nil && (strings.HasPrefix(id, "hr:") || strings.HasPrefix(id, "hr-ip:")) {
+		rules, err := c.ListDNSRoutes(ctx)
+		if err != nil {
+			return err
+		}
+		for _, rule := range rules {
+			if rule.ID == id && rule.ReadOnly {
+				return fmt.Errorf("DNS rule %q: %w", id, ErrHRNeoRulesReadOnly)
+			}
+		}
+	}
 	return c.postJSON(ctx, "/api/dns-routes/delete?id="+url.QueryEscape(id), nil, nil)
 }
 

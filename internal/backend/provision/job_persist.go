@@ -36,7 +36,8 @@ func restartHint(kind JobKind) string {
 // очищен от них.
 type persistedJob struct {
 	Job
-	Ended time.Time `json:"ended,omitempty"`
+	Ended    time.Time `json:"ended,omitempty"`
+	Sequence uint64    `json:"sequence,omitempty"`
 }
 
 // NewPersistentStore -- Store, который хранит задания в файле path (каталог
@@ -90,6 +91,8 @@ func (s *Store) load() {
 		if j.ended.Before(cutoff) {
 			continue
 		}
+		j.sequence = list[i].Sequence
+		s.sequence = max(s.sequence, j.sequence)
 		s.jobs[j.ID] = &j
 	}
 	s.saveLocked()
@@ -103,7 +106,7 @@ func (s *Store) saveLocked() {
 	}
 	list := make([]persistedJob, 0, len(s.jobs))
 	for _, j := range s.jobs {
-		list = append(list, persistedJob{Job: *j, Ended: j.ended})
+		list = append(list, persistedJob{Job: *j, Ended: j.ended, Sequence: j.sequence})
 	}
 	body, err := json.Marshal(list)
 	if err != nil {

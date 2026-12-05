@@ -34,6 +34,7 @@ type DNSRoute struct {
 	HRRouteMode        string          `json:"hrRouteMode,omitempty"`
 	HRPolicyName       string          `json:"hrPolicyName,omitempty"`
 	HRPolicyInterfaces []string        `json:"hrPolicyInterfaces,omitempty"`
+	ReadOnly           bool            `json:"-"` // Projected from local HR Neo files, without an API rule ID.
 }
 
 func (r *DNSRoute) UnmarshalJSON(data []byte) error {

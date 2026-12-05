@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -63,6 +64,9 @@ func RouteMigrateJSON(ctx context.Context, c *awgmgr.Client, req wire.RouteMigra
 	rule := hrNeoPolicyRoute(static.Name, cleanRouteTargets(static.Subnets), ep.Iface, routeDNSBindID(ep))
 	rule.Enabled = static.Enabled
 	createErr := c.CreateDNSRoute(ctx, rule)
+	if errors.Is(createErr, awgmgr.ErrHRNeoRulesReadOnly) {
+		return "", fmt.Errorf("route_migrate: create HydraRoute Neo rule: %w", createErr)
+	}
 	// Сверка -- с тем правилом, что реально ушло на роутер: привязка взята
 	// после refresh, и правило из превью могло стоять на прежнем интерфейсе.
 	expected := plan.Route
@@ -110,7 +114,11 @@ func prepareRouteMigrate(ctx context.Context, c *awgmgr.Client, req wire.RouteMi
 	if sb, sberr := c.EffectiveSingboxRouter(ctx); sberr == nil && sb != nil && sb.Active {
 		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate: router routes via sing-box (deviceMode %q) — HR-Neo routes do not take effect here", sb.DeviceMode)
 	}
-	if !hrNeoActive(ctx, c) {
+	hrActive, err := hrNeoAPIActive(ctx, c)
+	if err != nil {
+		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate_plan: %w", err)
+	}
+	if !hrActive {
 		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate_plan: HydraRoute Neo is not running on this router — nothing to move the route into")
 	}
 	statics, err := c.ListStaticRoutes(ctx)

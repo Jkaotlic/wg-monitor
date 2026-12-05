@@ -95,12 +95,17 @@ func (f *LocalHRNeoFallback) Status() *HydraRouteStatus {
 	return &HydraRouteStatus{
 		Installed: installed,
 		Running:   running,
+		LocalOnly: true,
 	}
 }
 
 // ParseDNSRoutes reads HydraRoute Neo domain.conf and ip.list from ConfigDir
 // and projects them into the DNSRoute shape consumed by route checks/snapshots.
 func (f *LocalHRNeoFallback) ParseDNSRoutes() ([]DNSRoute, error) {
+	return f.parseDNSRoutes(false)
+}
+
+func (f *LocalHRNeoFallback) parseDNSRoutes(requireComplete bool) ([]DNSRoute, error) {
 	if f == nil {
 		return nil, nil
 	}
@@ -111,6 +116,9 @@ func (f *LocalHRNeoFallback) ParseDNSRoutes() ([]DNSRoute, error) {
 	}
 	ipGroups, err := parseHRNeoIPList(filepath.Join(dir, "ip.list"))
 	if err != nil {
+		if requireComplete {
+			return nil, err
+		}
 		// ip.list is supplementary; domain.conf alone still gives valid routing facts.
 		return rules, nil
 	}
@@ -264,6 +272,7 @@ func parseHRNeoDomainConf(path string) ([]DNSRoute, error) {
 			Backend:      "hydraroute",
 			HRRouteMode:  "policy",
 			HRPolicyName: target,
+			ReadOnly:     true,
 		})
 	}
 	if err := scanner.Err(); err != nil {
@@ -402,6 +411,7 @@ func mergeHRNeoIPGroups(rules []DNSRoute, ipGroups []hrNeoIPGroup) []DNSRoute {
 			Backend:      "hydraroute",
 			HRRouteMode:  "policy",
 			HRPolicyName: g.target,
+			ReadOnly:     true,
 		})
 	}
 	return rules

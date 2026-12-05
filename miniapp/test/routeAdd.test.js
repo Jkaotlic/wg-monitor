@@ -289,6 +289,15 @@ describe('canMigrateRule', () => {
     expect(canMigrateRule({ kind: 'static', id: 's1' }, { hr_neo: { installed: true, running: false } })).toBe(false)
     expect(canMigrateRule({ kind: 'static', id: 's1' }, null)).toBe(false)
   })
+
+  it('отдельный Neo управляет правилами через HRWeb, поэтому перенос через AWG Manager скрыт', () => {
+    const local = { hr_neo: { ...RUNNING.hr_neo, source: 'local' } }
+    expect(canMigrateRule({ kind: 'static', id: 's1' }, local)).toBe(false)
+    const plan = { route: { name: 'Офис', backend: 'ndms' } }
+    const s = addPlanSummary(plan, { hrNeoRunning: false, hrNeoLocal: true })
+    expect(s.engineWarning).toContain('HRWeb')
+    expect(s.engineWarning).not.toContain('не работает')
+  })
 })
 
 describe('migratePlanSummary', () => {

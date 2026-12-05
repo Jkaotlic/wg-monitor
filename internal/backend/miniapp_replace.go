@@ -289,7 +289,7 @@ func miniappReplaceStatusHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusNotFound, "not_found", "router not found")
 			return
 		}
-		job, ok := d.Replace.Store.LatestFor(u.Nickname)
+		job, ok := d.Replace.Store.LatestForKind(u.Nickname, replace.KindReplaceConfig)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		if !ok {
 			// Пустой ответ -- это «замен не было», а не ошибка.

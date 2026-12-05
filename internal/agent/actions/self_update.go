@@ -59,7 +59,7 @@ var selfUpdateValidateRepoBase = validateSelfUpdateRepoBase
 // reassigns it.
 var selfUpdateVerifyChecksumsSignature = releasesig.VerifyChecksumsSignature
 
-// selfUpdateStateDir holds the swap script + its log. A var (not const) so
+// selfUpdateStateDir holds the update lock, swap script and its log. A var so
 // tests point it at a t.TempDir()-backed sandbox instead of the real
 // /opt/var/wg-monitor.
 var selfUpdateStateDir = "/opt/var/wg-monitor"
@@ -118,8 +118,7 @@ const (
 // (isSelfUpdateDowngrade) unless allowDowngrade is set, and — after the
 // small checksums.txt/signature fetch but before streaming the ≤64 MB
 // binary — /opt must have enough free space (checkSelfUpdateFreeSpace).
-// Both guards return an error without touching the filesystem or network
-// beyond what they each individually need.
+// Both guards leave the installed binary and running agent untouched.
 //
 // On any failure prior to spawning the swap script, the running agent is
 // left untouched on the old binary.
@@ -168,6 +167,14 @@ func SelfUpdate(ctx context.Context, version, currentVersion string, allowDowngr
 	if err != nil {
 		return "", fmt.Errorf("self_update: %w", err)
 	}
+	lock, err := lockSelfUpdate()
+	if err != nil {
+		return "", err
+	}
+	// The swap shell inherits this file description. Closing our descriptor
+	// leaves the lock held until the shell finishes the health check.
+	defer lock.Close()
+
 	primary := &selfUpdateSource{
 		name:   "backend",
 		base:   repoBase,
@@ -217,7 +224,7 @@ func SelfUpdate(ctx context.Context, version, currentVersion string, allowDowngr
 		return "", fmt.Errorf("write %s: %w", scriptPath, err)
 	}
 
-	if err := launchSelfUpdateSwap(scriptPath); err != nil {
+	if err := launchSelfUpdateSwap(scriptPath, lock); err != nil {
 		_ = os.Remove(tmpPath)
 		return "", err
 	}
@@ -466,9 +473,6 @@ func selfUpdateSwapScriptPath() string {
 }
 
 func writeSelfUpdateSwapScript(path, script string) error {
-	if err := os.MkdirAll(selfUpdateStateDir, 0o700); err != nil {
-		return err
-	}
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		return err
 	}
@@ -476,30 +480,23 @@ func writeSelfUpdateSwapScript(path, script string) error {
 	return nil
 }
 
-func launchSelfUpdateSwap(scriptPath string) error {
+func launchSelfUpdateSwap(scriptPath string, lock *os.File) error {
 	logPath := selfUpdateStateDir + "/self-update-swap.log"
-	_ = os.MkdirAll(selfUpdateStateDir, 0o700)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		logFile = nil
-	} else {
+	if err == nil {
 		defer logFile.Close()
 	}
 
 	cmd := selfUpdateSwapCommand(scriptPath)
+	cmd.ExtraFiles = []*os.File{lock} // Go maps the first inherited file to fd 3.
 	if logFile != nil {
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
-	} else {
-		cmd.Stdout = io.Discard
-		cmd.Stderr = io.Discard
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("spawn swap script: %w", err)
 	}
-	if err := cmd.Process.Release(); err != nil {
-		return fmt.Errorf("release swap script: %w", err)
-	}
+	go func() { _ = cmd.Wait() }()
 	return nil
 }
 
@@ -896,65 +893,95 @@ func selfUpdateTargetWritesReportMarker(version string) bool {
 //     отчёты нового бинаря (метка report-rejected: 4xx) и успешного отчёта
 //     (report-ok) так и не было за 5 минут. Нет меток -- бэкенд или сеть
 //     недоступны, это не вина бинаря: он остаётся (иначе авария бэкенда
-//     откатывала бы весь парк).
+//     откатывала бы весь парк), а .bak сохраняется;
+//   - после подтверждения работоспособности .bak удаляется.
 func selfUpdateSwapScript(binPath, reportMarker, rejectedMarker string, requireReport bool) string {
-	markers := ""
+	prepareReports := ""
 	settled := `[ $_i -ge 12 ]`
 	verdict := ""
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
 	if requireReport {
-		markers = "rm -f " + reportMarker + " " + rejectedMarker + "\n"
-		settled = `[ $_i -ge 12 ] && [ -f ` + reportMarker + ` ]`
-		verdict = `if [ $_rollback -eq 0 ] && [ ! -f ` + reportMarker + ` ] && [ -f ` + rejectedMarker + ` ]; then
-	_rollback=1
+		prepareReports = `report_ok=` + quote(reportMarker) + `
+report_rejected=` + quote(rejectedMarker) + `
+if ! rm -f "$report_ok" "$report_rejected"; then
+	rm -f "$candidate"
+	start_agent
+	exit 1
+fi
+`
+		settled = `[ $_i -ge 12 ] && [ -f "$report_ok" ]`
+		verdict = `if [ ! -f "$report_ok" ] && [ -f "$report_rejected" ]; then
+	rollback
 fi
 `
 	}
 	return `#!/bin/sh
+bin=` + quote(binPath) + `
+candidate="$bin.new"
+backup="$bin.bak"
+
+# The init script may fork the agent. Its children must not keep the lock.
+start_agent() {
+	/opt/etc/init.d/S99wg-monitor start 3>&-
+}
+stop_agent() {
+	/opt/etc/init.d/S99wg-monitor stop 3>&- 2>/dev/null
+	killall -9 wg-monitor 2>/dev/null
+}
+is_running() {
+	# Check the installed executable inode, independent of argv and procps
+	# applets. An old instance still running from the replaced inode differs.
+	for exe in /proc/[0-9]*/exe; do
+		if [ "$exe" -ef "$bin" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
 sleep 3
-/opt/etc/init.d/S99wg-monitor stop 2>/dev/null
-killall -9 wg-monitor 2>/dev/null
-sleep 1
-rm -f ` + binPath + `.bak
-if ! cp -p ` + binPath + ` ` + binPath + `.bak; then
-	rm -f ` + binPath + `.new
-	/opt/etc/init.d/S99wg-monitor start
+if [ ! -f "$candidate" ] || ! chmod 755 "$candidate"; then
+	echo "self-update: cannot prepare staged binary" >&2
+	rm -f "$candidate"
 	exit 1
 fi
-` + markers + `mv ` + binPath + `.new ` + binPath + `
-chmod 755 ` + binPath + `
-/opt/etc/init.d/S99wg-monitor start
-is_running() {
-	if command -v pidof >/dev/null 2>&1 && pidof wg-monitor >/dev/null 2>&1; then
-		return 0
+if [ -d "$backup" ] || ! cp -p "$bin" "$backup.tmp" || ! mv -f "$backup.tmp" "$backup"; then
+	echo "self-update: cannot prepare fresh backup" >&2
+	rm -f "$candidate" "$backup.tmp"
+	exit 1
+fi
+
+stop_agent
+sleep 1
+` + prepareReports + `if ! mv -f "$candidate" "$bin"; then
+	rm -f "$candidate"
+	start_agent
+	exit 1
+fi
+start_agent
+
+rollback() {
+	stop_agent
+	if ! mv -f "$backup" "$bin"; then
+		start_agent
+		exit 1
 	fi
-	if command -v pgrep >/dev/null 2>&1 && pgrep -x wg-monitor >/dev/null 2>&1; then
-		return 0
-	fi
-	# Only the agent binary itself: the swap script lives in
-	# /opt/var/wg-monitor/ and would otherwise match "wg-monitor".
-	ps 2>/dev/null | grep -v self-update-swap | grep -E "(^|[[:space:]])` + binPath + `([[:space:]]|$)" >/dev/null 2>&1
+	start_agent
 }
 # Poll every 5 s: crash within the first 60 s (12 ticks) rolls back; with
 # report markers keep watching up to 300 s for report-ok / report-rejected.
-_rollback=0
 _i=0
 while [ $_i -lt 60 ]; do
 	sleep 5
 	_i=$((_i + 1))
 	if [ $_i -le 12 ] && ! is_running; then
-		_rollback=1
-		break
+		rollback
+		exit $?
 	fi
-	if ` + settled + `; then
-		break
+	if ` + settled + ` && is_running; then
+		rm -f "$backup"
+		exit $?
 	fi
 done
-` + verdict + `if [ $_rollback -eq 1 ]; then
-	/opt/etc/init.d/S99wg-monitor stop 2>/dev/null
-	killall -9 wg-monitor 2>/dev/null
-	mv ` + binPath + `.bak ` + binPath + `
-	chmod 755 ` + binPath + `
-	/opt/etc/init.d/S99wg-monitor start
-fi
-`
+` + verdict
 }

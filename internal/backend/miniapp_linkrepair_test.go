@@ -57,6 +57,51 @@ func linkRepairDeps(t *testing.T) (Deps, int64, int64) {
 	}, ownedID, telegramUserID
 }
 
+func TestMiniappStatusFindsLatestOfRequestedKind(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		wanted   provision.JobKind
+		other    provision.JobKind
+	}{
+		{"replace", replace.KindReplaceConfig, linkrepair.KindLinkRepair},
+		{"repair", linkrepair.KindLinkRepair, replace.KindReplaceConfig},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			deps, routerID, tgUser := linkRepairDeps(t)
+			router, err := deps.DB.Users().GetByID(routerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := deps.LinkRepair.Store
+			h := NewMux(deps)
+			status := func() miniappReplaceResp {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/miniapp/routers/%d/%s", routerID, tc.endpoint), nil)
+				req.AddCookie(miniappSessionCookieFor(t, "test-bot-token", tgUser))
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+				}
+				var resp miniappReplaceResp
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatal(err)
+				}
+				return resp
+			}
+			store.Create(tc.other, router.Nickname, nil)
+			if got := status(); got.JobID != "" || got.Running {
+				t.Fatalf("unrelated job in status: %+v", got)
+			}
+			wanted := store.Create(tc.wanted, router.Nickname, nil)
+			store.Update(wanted.ID, func(j *provision.Job) { j.State = provision.StateSuccess })
+			if got := status(); got.JobID != wanted.ID || got.Running {
+				t.Fatalf("status = %+v, want completed job %q", got, wanted.ID)
+			}
+		})
+	}
+}
+
 func doRepair(t *testing.T, h http.Handler, method, path string, tgUser int64, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, bytes.NewReader([]byte(body)))

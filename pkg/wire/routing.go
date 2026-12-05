@@ -63,8 +63,9 @@ type RouteLookupMatch struct {
 }
 
 type HRStatus struct {
-	Installed bool `json:"installed"`
-	Running   bool `json:"running"`
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	Source    string `json:"source,omitempty"` // api | local
 }
 
 // TunnelMeta is the subset of awgmgr.Tunnel the panel needs for rendering.
@@ -229,6 +230,14 @@ type CategoryResult struct {
 	Errors []string `json:"errors,omitempty"`
 }
 
+// RouteRebindReadOnlyMarker prefixes an error returned before moving any
+// rules when the old tunnel still carries locally managed HydraRoute rules.
+const RouteRebindReadOnlyMarker = "route_rebind_read_only"
+
+// RouteRebindInventoryUnavailableMarker prefixes an error returned before
+// moving any rules when the route inventory cannot be read.
+const RouteRebindInventoryUnavailableMarker = "route_rebind_inventory_unavailable"
+
 // RouteRebindResult is the payload of a route_rebind CommandResult.
 // Static is reported separately. HRNeo is the subset of DNS results where
 // backend=="hydraroute"; the count of pure-NDMS DNS results = DNS - HRNeo.
@@ -246,13 +255,14 @@ type RouteTarget struct {
 }
 
 type RouteRuleSummary struct {
-	ID      string        `json:"id"`
-	Name    string        `json:"name"`
-	Kind    string        `json:"kind"` // dns | static
-	Backend string        `json:"backend,omitempty"`
-	Enabled bool          `json:"enabled"`
-	Bind    string        `json:"bind,omitempty"`
-	Targets []RouteTarget `json:"targets,omitempty"`
+	ID       string        `json:"id"`
+	Name     string        `json:"name"`
+	Kind     string        `json:"kind"` // dns | static
+	Backend  string        `json:"backend,omitempty"`
+	Enabled  bool          `json:"enabled"`
+	ReadOnly bool          `json:"read_only,omitempty"`
+	Bind     string        `json:"bind,omitempty"`
+	Targets  []RouteTarget `json:"targets,omitempty"`
 }
 
 type RouteOverlap struct {
