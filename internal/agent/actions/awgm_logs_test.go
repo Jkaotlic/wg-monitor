@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
@@ -53,6 +54,33 @@ func TestAwgmLogsDefaultsNewestFirstNoSanitize(t *testing.T) {
 	}
 	if len(out.Entries) != 2 || out.Entries[0].Message != "вторая" || out.Entries[0].Repeats != 3 {
 		t.Fatalf("свежие сверху: %+v", out.Entries)
+	}
+}
+
+func TestAwgmLogsErrorFilterFindsErrorsBehindWarnings(t *testing.T) {
+	var requests atomic.Int32
+	cli := awgmgrFake(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Query().Get("level") != "error" {
+			t.Errorf("unexpected query: %s", r.URL.RawQuery)
+		}
+		warning := awgmgr.LogEntry{Timestamp: "2026-09-28T07:00:00Z", Level: "warn", Message: "warning"}
+		page := awgmgr.LogsPage{Enabled: true, Total: 202}
+		switch r.URL.Query().Get("offset") {
+		case "", "0":
+			for range 200 {
+				page.Logs = append(page.Logs, warning)
+			}
+		case "200":
+			page.Logs = []awgmgr.LogEntry{warning, {Timestamp: "2026-09-28T06:00:00Z", Level: "error", Message: "error"}}
+		default:
+			t.Errorf("unexpected offset: %s", r.URL.RawQuery)
+		}
+		_ = json.NewEncoder(w).Encode(awgmgr.Envelope[awgmgr.LogsPage]{Success: true, Data: page})
+	}))
+	res, out := runLogs(t, cli, map[string]any{"level": "error", "limit": 5})
+	if res.Status != "ok" || requests.Load() != 2 || len(out.Entries) != 1 || out.Entries[0].Level != "error" || out.Total != 1 || out.Truncated {
+		t.Fatalf("status=%s requests=%d entries=%d total=%d truncated=%v", res.Status, requests.Load(), len(out.Entries), out.Total, out.Truncated)
 	}
 }
 

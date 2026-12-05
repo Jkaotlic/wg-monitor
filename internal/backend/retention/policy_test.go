@@ -262,6 +262,29 @@ func TestPolicy_RunLoop_FixedPhase_NoDriftFromSlowOp(t *testing.T) {
 	}
 }
 
+func TestPolicy_RunLoop_BacksOffAfterSlowFailure(t *testing.T) {
+	p := &Policy{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	const backoff = 80 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var failedAt time.Time
+	p.runLoop(ctx, "test", backoff, 0, func(context.Context) error {
+		if failedAt.IsZero() {
+			time.Sleep(2 * backoff)
+			failedAt = time.Now()
+			return errors.New("maintenance timed out")
+		}
+		if elapsed := time.Since(failedAt); elapsed < backoff {
+			t.Errorf("retry started %v after failure, want at least %v", elapsed, backoff)
+		}
+		cancel()
+		return nil
+	})
+	if ctx.Err() != context.Canceled {
+		t.Fatal("retention did not retry within the test deadline")
+	}
+}
+
 func TestPolicy_Run_RespectsContextCancel(t *testing.T) {
 	d := newTestDB(t)
 	p := &Policy{

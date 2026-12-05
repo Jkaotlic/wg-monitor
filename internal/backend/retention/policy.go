@@ -102,7 +102,9 @@ func (p *Policy) runLoop(ctx context.Context, name string, every, initialDelay t
 		}
 		if err := fn(ctx); err != nil {
 			p.Logger.Warn("retention: operation failed", "op", name, "err", err)
-			next = next.Add(errorRetryDelay(every))
+			// A failed run may already have consumed its entire retry interval.
+			// Give the report writer the full backoff after maintenance releases it.
+			next = time.Now().Add(errorRetryDelay(every))
 		} else {
 			// Отметка ставится только на удачном проходе: неудачный должен
 			// повториться, а не считаться сделанным на неделю вперёд.
@@ -195,11 +197,8 @@ func (p *Policy) prune(ctx context.Context) error {
 	journalDeleted := p.pruneTableInBatches(ctx, "operation_journal", `started_at < ?`, journalCutoff)
 	rolloutCutoff := p.now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	rolloutDeleted := p.pruneTableInBatches(ctx, "rollout_jobs", `state IN ('complete','failed','cancelled') AND updated_at < ?`, rolloutCutoff)
-	// Free a small slice of pages right after prune using the primary pool if incremental mode is active.
-	var avMode int
-	if err := p.DB.SQL().QueryRowContext(ctx, "PRAGMA auto_vacuum").Scan(&avMode); err == nil && avMode == 2 {
-		_, _ = p.DB.SQL().ExecContext(ctx, "PRAGMA incremental_vacuum(1000)")
-	}
+	// Space reclamation runs in vacuum on its own connection. Prune will
+	// otherwise hold the same single writer connection as report ingestion.
 	p.Logger.Info("retention: pruned",
 		"before", cutoff.UTC(),
 		"events_deleted", deleted,
@@ -271,16 +270,24 @@ func (p *Policy) vacuum(ctx context.Context) error {
 		p.Logger.Info("retention: converted DB to incremental auto-vacuum", "duration_ms", p.now().Sub(start).Milliseconds())
 		return nil
 	}
-	for chunk := 0; chunk < 64; chunk++ {
+	// Keep the total page budget close to the previous 64×1000 while
+	// releasing the write lock more frequently on slow storage.
+	for chunk := 0; chunk < 1000; chunk++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, err := maint.ExecContext(ctx, "PRAGMA incremental_vacuum(1000)"); err != nil {
+		chunkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, err := maint.ExecContext(chunkCtx, "PRAGMA incremental_vacuum(64)")
+		cancel()
+		if err != nil {
 			p.Logger.Warn("retention: incremental_vacuum failed", "duration_ms", p.now().Sub(start).Milliseconds(), "err", err)
 			return err
 		}
 		var afterFree int64
-		if err := maint.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&afterFree); err != nil || afterFree == 0 {
+		if err := maint.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&afterFree); err != nil {
+			return fmt.Errorf("read freelist_count: %w", err)
+		}
+		if afterFree == 0 {
 			break
 		}
 		select {

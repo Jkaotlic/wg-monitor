@@ -78,9 +78,10 @@ func (c *Client) PingCheckLogs(ctx context.Context) ([]PingCheckLogEntry, error)
 // LogsQuery -- фильтры журнала. Поля sanitize здесь нет и не будет:
 // немаскированный журнал агент не умеет даже попросить.
 type LogsQuery struct {
-	Level string
-	Group string
-	Limit int
+	Level  string
+	Group  string
+	Limit  int
+	Offset int
 }
 
 // LogsPage -- /api/logs .data (С1: массив называется logs).
@@ -116,6 +117,9 @@ func (c *Client) Logs(ctx context.Context, q LogsQuery) (*LogsPage, error) {
 	}
 	if q.Limit > 0 {
 		v.Set("limit", strconv.Itoa(q.Limit))
+	}
+	if q.Offset > 0 {
+		v.Set("offset", strconv.Itoa(q.Offset))
 	}
 	var env Envelope[LogsPage]
 	if err := c.get(ctx, "/api/logs?"+v.Encode(), &env); err != nil {

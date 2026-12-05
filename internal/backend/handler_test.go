@@ -1782,6 +1782,147 @@ func TestHandleReport_ClearsHardForTunnelMissingFromFreshInventory(t *testing.T)
 	}
 }
 
+func TestHandleReport_MissingTunnelInventoryResetsOnlyVerifiedFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, previous, inventoryStatus, trigger, want string
+		unverified, present, outOfOrder                bool
+	}{
+		{name: "gone", previous: "fail", inventoryStatus: "ok", want: "ok"},
+		{name: "present", previous: "fail", inventoryStatus: "ok", present: true, want: "fail"},
+		{name: "failed inventory", previous: "fail", inventoryStatus: "fail", want: "fail"},
+		{name: "unverified inventory", previous: "hard", inventoryStatus: "ok", unverified: true, want: "hard"},
+		{name: "hook", previous: "fail", inventoryStatus: "ok", trigger: wire.TriggerHook, want: "fail"},
+		{name: "newer tunnel event", previous: "fail", inventoryStatus: "ok", outOfOrder: true, want: "fail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := db.Open(filepath.Join(t.TempDir(), "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			token := strings.Repeat("ab", 32)
+			uid, err := d.Users().Insert("router-a", token, "198.51.100.1", "awg0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const tunnel = "tunnel_awg11"
+			for _, check := range []string{tunnel, "dns"} {
+				if err := d.State().Save(uid, check, db.IncidentState{CurrentStatus: tc.previous, ConsecutiveFails: 2}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now := time.Now().UTC().Truncate(time.Second)
+			if tc.outOfOrder {
+				if err := d.Events().Insert(uid, tunnel, "fail", "{}", now.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			checks := []wire.Check{{Name: "tunnels", Status: tc.inventoryStatus, Details: map[string]any{"unverified": tc.unverified}}}
+			if tc.present {
+				checks = append(checks, wire.Check{Name: tunnel, Status: "fail", Details: map[string]any{"unverified": true}})
+			}
+			body, err := json.Marshal(wire.Report{Timestamp: now, AgentVersion: "test", Trigger: tc.trigger, Checks: checks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := NewMux(Deps{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), DB: d, Dispatcher: &fakeDisp{db: d}, Thresholds: state.Thresholds{Fail: 3, Recovery: 2}})
+			req := httptest.NewRequest(http.MethodPost, "/v1/report", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("report status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			got, err := d.State().Get(uid, tunnel)
+			if err != nil || got.CurrentStatus != tc.want || (tc.want == "ok" && got.ConsecutiveFails != 0) {
+				t.Fatalf("tunnel state = %+v, err=%v, want %s", got, err, tc.want)
+			}
+			dns, err := d.State().Get(uid, "dns")
+			if err != nil || dns.CurrentStatus != tc.previous {
+				t.Fatalf("unrelated DNS state changed: %+v, err=%v", dns, err)
+			}
+		})
+	}
+}
+
+type blockingReportDispatcher struct {
+	*fakeDisp
+	entered, release chan struct{}
+}
+
+func (d blockingReportDispatcher) Apply(uid int64, nick, check string, tr state.Transition, c wire.Check) (func(context.Context) error, error) {
+	if check == "tunnel_awg11" {
+		close(d.entered)
+		<-d.release
+	}
+	return d.fakeDisp.Apply(uid, nick, check, tr, c)
+}
+
+func TestHandleReport_NewInventoryCannotOvertakePendingFailure(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	token := strings.Repeat("ab", 32)
+	uid, err := d.Users().Insert("router-a", token, "198.51.100.1", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disp := blockingReportDispatcher{fakeDisp: &fakeDisp{db: d}, entered: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(disp.release) })
+	defer release()
+	mux := NewMux(Deps{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), DB: d, Dispatcher: disp, Thresholds: state.Thresholds{Fail: 3, Recovery: 2}})
+	send := func(ts time.Time, check wire.Check) <-chan int {
+		t.Helper()
+		data, err := json.Marshal(wire.Report{Timestamp: ts, AgentVersion: "test", Checks: []wire.Check{check}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/report", bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		done := make(chan int, 1)
+		go func() {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			done <- rec.Code
+		}()
+		return done
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	old := send(now.Add(-time.Second), wire.Check{Name: "tunnel_awg11", Status: "fail"})
+	select {
+	case <-disp.entered:
+	case <-time.After(time.Second):
+		t.Fatal("first report did not reach alert state transition")
+	}
+	fresh := send(now, wire.Check{Name: "tunnels", Status: "ok"})
+	select {
+	case code := <-fresh:
+		t.Errorf("new inventory overtook the unfinished report, status %d", code)
+		release()
+		<-old
+	case <-time.After(100 * time.Millisecond):
+		release()
+		for _, done := range []<-chan int{old, fresh} {
+			select {
+			case code := <-done:
+				if code != http.StatusOK {
+					t.Errorf("report status %d, want 200", code)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("report did not finish after releasing dispatcher")
+			}
+		}
+	}
+	got, err := d.State().Get(uid, "tunnel_awg11")
+	if err != nil || got.CurrentStatus != "ok" || got.ConsecutiveFails != 0 {
+		t.Fatalf("obsolete failure remained after newer inventory: state=%+v err=%v", got, err)
+	}
+}
+
 // guardReportHarness -- сервер отчётов и отправка отчёта с набором проверок.
 func guardReportHarness(t *testing.T, tok, nick string) (*fakeDisp, func(checks ...wire.Check), func(stale bool, checks ...wire.Check), *db.DB) {
 	t.Helper()

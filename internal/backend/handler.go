@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/Jkaotlic/wg-monitor/internal/backend/alerts"
 	cmdpkg "github.com/Jkaotlic/wg-monitor/internal/backend/cmd"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
@@ -914,24 +916,12 @@ func clearMissingCheckHard(d Deps, userID int64, nickname string, checks []wire.
 	d.Logger.Info("cleared hard: check gone from a fresh report", "nickname", nickname, "check", checkName)
 }
 
-func clearMissingTunnelHards(d Deps, userID int64, nickname string, checks []wire.Check, reportIsFresh bool) {
-	if !reportIsFresh || d.DB == nil {
-		return
-	}
-	inventoryOK := false
+func clearMissingTunnelHards(d Deps, userID int64, nickname string, checks []wire.Check, inventoryAt time.Time) {
 	liveTunnelChecks := map[string]bool{}
 	for _, c := range checks {
-		name := strings.TrimSpace(c.Name)
-		if name == "tunnels" && strings.ToLower(strings.TrimSpace(c.Status)) == "ok" {
-			inventoryOK = true
-			continue
+		if strings.HasPrefix(c.Name, miniappTunnelPrefix) {
+			liveTunnelChecks[c.Name] = true
 		}
-		if strings.HasPrefix(name, "tunnel_") {
-			liveTunnelChecks[name] = true
-		}
-	}
-	if !inventoryOK {
-		return
 	}
 	rows, err := d.DB.State().ActiveHardForUserStatus(userID)
 	if err != nil {
@@ -939,7 +929,15 @@ func clearMissingTunnelHards(d Deps, userID int64, nickname string, checks []wir
 		return
 	}
 	for _, row := range rows {
-		if !strings.HasPrefix(row.CheckName, "tunnel_") || liveTunnelChecks[row.CheckName] {
+		if !strings.HasPrefix(row.CheckName, miniappTunnelPrefix) || liveTunnelChecks[row.CheckName] {
+			continue
+		}
+		latest, found, err := d.DB.Events().LatestEvent(userID, row.CheckName)
+		if err != nil {
+			d.Logger.Warn("clear missing tunnel hard: latest event", "nickname", nickname, "check", row.CheckName, "err", err)
+			continue
+		}
+		if found && !latest.TS.Before(inventoryAt) {
 			continue
 		}
 		prev, err := d.DB.State().Get(userID, row.CheckName)
@@ -983,6 +981,7 @@ func reportUserByID(d Deps, uid int64) (*db.User, error) {
 }
 
 func reportHandler(d Deps) http.HandlerFunc {
+	var reportLocks sync.Map // router ID -> *semaphore.Weighted
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSONError(w, http.StatusMethodNotAllowed, errCodeMethodNotAll, "method not allowed")
@@ -1014,6 +1013,20 @@ func reportHandler(d Deps) http.HandlerFunc {
 		}
 		uid := UserIDFromContext(r.Context())
 		nick := NicknameFromContext(r.Context())
+		// One router's next inventory must wait for the previous report to
+		// finish updating alert state. Other routers can report independently.
+		// A disconnected client must not cancel an otherwise valid ingest.
+		ingestCtx, cancelIngest := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+		defer cancelIngest()
+		lock, _ := reportLocks.LoadOrStore(uid, semaphore.NewWeighted(1))
+		writer := lock.(*semaphore.Weighted)
+		if err := writer.Acquire(ingestCtx, 1); err != nil {
+			d.Logger.Warn("report: router ingest still busy", "nickname", nick, "err", err)
+			w.Header().Set("Retry-After", "5")
+			writeJSONError(w, http.StatusServiceUnavailable, errCodeInternal, "router ingest still busy")
+			return
+		}
+		defer writer.Release(1)
 		// BUG-01: без строки роутера отчёт не принимаем вслепую -- nil давал
 		// «свежий» отчёт (FSM двигался прошлым) и статический порог
 		// мобильному. Удалённый роутер -- 401, как у проверки токена; прочая
@@ -1063,12 +1076,6 @@ func reportHandler(d Deps) http.HandlerFunc {
 		// Транзакция гарантирует "всё или ничего" по части ingest-а; FSM-
 		// dispatch делается ОТДЕЛЬНО после commit'а — он имеет TG side
 		// effects, обернуть в DB-tx нельзя.
-		// Authentication and decoding are complete. Detach this bounded atomic
-		// DB section from a client disconnect so a lost response produces an
-		// idempotent retry, not `report tx begin: context canceled` and a lost
-		// report. The deadline still prevents a stuck writer from living on.
-		ingestCtx, cancelIngest := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
-		defer cancelIngest()
 		tx, err := d.DB.SQL().BeginTx(ingestCtx, nil)
 		if err != nil {
 			d.Logger.Warn("report tx begin", "nickname", nick, "err", err)
@@ -1096,9 +1103,11 @@ func reportHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "update last_seen")
 			return
 		}
+		advanced, _ := progress.RowsAffected()
 		// GHOST-01: время последнего успешного инвентаря туннелей -- у
 		// роутера, той же транзакцией. Экран судит по нему о призраках, не
 		// проходя events назад по строкам tunnels=fail.
+		verifiedTunnelInventory := false
 		for _, c := range rep.Checks {
 			if c.Name == miniappTunnelsInventoryCheck && c.Status == "ok" && !checkUnverified(c) {
 				if _, err := tx.ExecContext(ingestCtx, db.TunnelsInventoryOKAtSQL, ts, uid, ts); err != nil {
@@ -1107,6 +1116,7 @@ func reportHandler(d Deps) http.HandlerFunc {
 					writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "update tunnels inventory time")
 					return
 				}
+				verifiedTunnelInventory = true
 				break
 			}
 		}
@@ -1140,6 +1150,15 @@ func reportHandler(d Deps) http.HandlerFunc {
 			}
 		}
 		insertStmt.Close()
+		reconcileTunnels := verifiedTunnelInventory && reportIsFresh && advanced > 0 && rep.Trigger != wire.TriggerHook
+		if reconcileTunnels {
+			if _, err := tx.ExecContext(ingestCtx, db.ClearMissingTunnelFailuresSQL, uid, ts); err != nil {
+				tx.Rollback()
+				d.Logger.Warn("clear missing tunnel failures (tx rollback)", "nickname", nick, "err", err)
+				writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "clear missing tunnel failures")
+				return
+			}
+		}
 		// v0.47: серии пингчека awg-manager -- в той же транзакции, что события.
 		if _, err := upsertReportPingRuns(ingestCtx, tx, uid, rep.Facts); err != nil {
 			tx.Rollback()
@@ -1170,7 +1189,6 @@ func reportHandler(d Deps) http.HandlerFunc {
 			)
 		}
 		incReports()
-		advanced, _ := progress.RowsAffected()
 		if advanced > 0 {
 			if rep.Resumed && d.Resumer != nil {
 				d.Resumer.MarkResumed(uid)
@@ -1435,8 +1453,10 @@ func reportHandler(d Deps) http.HandlerFunc {
 		// dispatchChecks=nil выше. closeHardAsRecovery шлёт state.Recovery в
 		// FSM и настоящее уведомление о «починилось» через d.Dispatcher.Handle;
 		// пропустить его так же обязательно, как и обычный dispatch.
+		if reconcileTunnels {
+			clearMissingTunnelHards(d, uid, nick, rep.Checks, ts)
+		}
 		if rep.Trigger != wire.TriggerHook {
-			clearMissingTunnelHards(d, uid, nick, rep.Checks, reportIsFresh)
 			clearMissingResolverGuardHard(d, uid, nick, rep.Checks, reportIsFresh)
 			clearMissingDNSRuHard(d, uid, nick, rep.Checks, reportIsFresh)
 		}

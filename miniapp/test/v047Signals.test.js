@@ -120,6 +120,7 @@ describe('журнал awg-manager', () => {
     expect(logsView(ok({ unsupported: true, entries: [] })).note).toBe(SIGNAL_TEXTS.logsUnsupported)
     expect(logsView(ok({ enabled: false, entries: [] })).note).toBe(SIGNAL_TEXTS.logsDisabled)
     expect(logsView(ok({ enabled: true, entries: [] })).note).toBe(SIGNAL_TEXTS.logsEmpty)
+    expect(logsView(ok({ enabled: true, entries: [], truncated: true })).note).not.toBe(SIGNAL_TEXTS.logsEmpty)
     expect(logsView(null)).toBeNull()
   })
   it('записи: повторы и тон', () => {

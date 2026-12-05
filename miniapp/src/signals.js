@@ -129,7 +129,10 @@ export function logsView(result) {
   if (data.unsupported) return { state: 'unsupported', rows: [], note: SIGNAL_TEXTS.logsUnsupported }
   if (!data.enabled) return { state: 'disabled', rows: [], note: SIGNAL_TEXTS.logsDisabled }
   const entries = data.entries ?? []
-  if (!entries.length) return { state: 'empty', rows: [], note: SIGNAL_TEXTS.logsEmpty }
+  if (!entries.length) {
+    const note = data.truncated ? 'В просмотренной части журнала записей этого уровня нет.' : SIGNAL_TEXTS.logsEmpty
+    return { state: 'empty', rows: [], note }
+  }
   const rows = entries.map((e, i) => ({
     key: `${e.ts}-${i}`,
     title: [e.group, e.action].filter(Boolean).join(' · ') || e.level,

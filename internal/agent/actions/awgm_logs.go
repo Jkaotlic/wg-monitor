@@ -24,6 +24,7 @@ var (
 const (
 	awgmLogsDefaultLimit = 100
 	awgmLogsMaxLimit     = 200
+	awgmLogsMaxPages     = 10
 	awgmLogsMaxOutput    = 48 << 10
 	awgmLogMessageRunes  = 500
 )
@@ -79,41 +80,64 @@ func AwgmLogsJSON(ctx context.Context, c *awgmgr.Client, args map[string]any) (s
 		return "", fmt.Errorf("awgm_logs: limit must be 1..%d", awgmLogsMaxLimit)
 	}
 	out := wire.AwgmLogs{Entries: []wire.AwgmLogEntry{}}
-	page, err := c.Logs(ctx, awgmgr.LogsQuery{Level: level, Group: group, Limit: limit})
-	if err != nil {
-		if errors.Is(err, awgmgr.ErrUnsupportedByRouter) {
-			out.Unsupported = true
-			b, _ := json.Marshal(out)
-			return string(b), nil
-		}
-		return "", fmt.Errorf("awgm_logs: %w", err)
+	query := awgmgr.LogsQuery{Level: level, Group: group, Limit: limit}
+	// AWG Manager treats error and warn as the same visibility level. Scan
+	// additional pages for actual errors when warnings fill the first page.
+	if level == "error" {
+		query.Limit = awgmLogsMaxLimit
 	}
-	out.Enabled, out.Total = page.Enabled, page.Total
-	pageSanitized := page.Sanitized != nil && *page.Sanitized
 	type stamped struct {
 		e  wire.AwgmLogEntry
 		ts time.Time
 	}
-	items := make([]stamped, 0, len(page.Logs))
-	for _, e := range page.Logs {
-		target, message := e.Target, e.Message
-		// P5: по-записный флаг sanitized перекрывает флаг страницы -- запись
-		// с явным sanitized:false маскируется агентом, даже если страница в
-		// целом отдана как sanitized:true.
-		masked := pageSanitized
-		if e.Sanitized != nil {
-			masked = *e.Sanitized
+	items := make([]stamped, 0, limit)
+	for range awgmLogsMaxPages {
+		page, err := c.Logs(ctx, query)
+		if err != nil {
+			if errors.Is(err, awgmgr.ErrUnsupportedByRouter) {
+				out.Unsupported = true
+				b, _ := json.Marshal(out)
+				return string(b), nil
+			}
+			return "", fmt.Errorf("awgm_logs: %w", err)
 		}
-		if !masked {
-			target, message = redact.Text(target), redact.Text(message)
+		out.Enabled, out.Total = page.Enabled, page.Total
+		pageSanitized := page.Sanitized != nil && *page.Sanitized
+		for _, e := range page.Logs {
+			if level == "error" && e.Level != "error" {
+				continue
+			}
+			target, message := e.Target, e.Message
+			// P5: по-записный флаг sanitized перекрывает флаг страницы -- запись
+			// с явным sanitized:false маскируется агентом, даже если страница в
+			// целом отдана как sanitized:true.
+			masked := pageSanitized
+			if e.Sanitized != nil {
+				masked = *e.Sanitized
+			}
+			if !masked {
+				target, message = redact.Text(target), redact.Text(message)
+			}
+			ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+			items = append(items, stamped{ts: ts, e: wire.AwgmLogEntry{
+				TS: e.Timestamp, Level: e.Level, Group: e.Group, Action: e.Action,
+				Target: clipRunes(target, awgmLogMessageRunes), Message: clipRunes(message, awgmLogMessageRunes), Repeats: e.Repeats,
+			}})
 		}
-		ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
-		items = append(items, stamped{ts: ts, e: wire.AwgmLogEntry{
-			TS: e.Timestamp, Level: e.Level, Group: e.Group, Action: e.Action,
-			Target: clipRunes(target, awgmLogMessageRunes), Message: clipRunes(message, awgmLogMessageRunes), Repeats: e.Repeats,
-		}})
+		query.Offset += len(page.Logs)
+		out.Truncated = query.Offset < page.Total
+		if level != "error" || !out.Truncated || len(items) >= limit || len(page.Logs) == 0 || !page.Enabled {
+			break
+		}
+	}
+	if level == "error" {
+		out.Total = len(items)
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].ts.After(items[j].ts) })
+	if len(items) > limit {
+		items = items[:limit]
+		out.Truncated = true
+	}
 	for _, it := range items {
 		out.Entries = append(out.Entries, it.e)
 	}

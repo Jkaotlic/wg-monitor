@@ -30,6 +30,17 @@ type StateRepo struct{ d *DB }
 
 func (d *DB) State() *StateRepo { return &StateRepo{d: d} }
 
+// ClearMissingTunnelFailuresSQL resets soft failures after a verified inventory.
+// Run it in the report transaction after inserting the inventory's events.
+// A check seen at or after the inventory timestamp still belongs to the router.
+const ClearMissingTunnelFailuresSQL = `UPDATE incident_state
+   SET current_status = 'ok', consecutive_fails = 0, consecutive_oks = 0
+ WHERE user_id = ? AND current_status = 'fail' AND check_name GLOB 'tunnel_*'
+   AND NOT EXISTS (
+       SELECT 1 FROM latest_events AS e
+        WHERE e.user_id = incident_state.user_id AND e.check_name = incident_state.check_name AND e.ts >= ?
+   )`
+
 func (s *StateRepo) Get(userID int64, checkName string) (IncidentState, error) {
 	var got IncidentState
 	got.UserID = userID
