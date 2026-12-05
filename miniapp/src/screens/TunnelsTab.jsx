@@ -314,13 +314,22 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   const trafficOut = traffic.result?.status === 'ok' ? trafficSummary(traffic.result.output) : null
 
   // Заменить можно только то, что сервер найдёт: старт замены сверяет
-  // old_tunnel_id с событиями tunnel_<id> этого роутера
-  // (miniappResolveTunnelArgs), а агент пишет их лишь для типов awg/wg
-  // (checks/tunnels.go). Доказательство -- то же событие в checks.tunnels:
-  // нет его -- кнопка вела бы в гарантированный отказ unknown_tunnel.
-  const resolvable = Boolean(view.active && (checks?.tunnels ?? []).some((c) => c.tunnel_id === view.active.id))
+  // old_tunnel_id с событиями tunnel_<id> этого роутера. Событие видно в checks.tunnels.
+  const hasTunnelCheck = (id) => Boolean(id && checks?.tunnels?.some((check) => check.tunnel_id === id))
+  const resolvable = hasTunnelCheck(view.active?.id)
   const replaceFromHero = Boolean(openLayer && resolvable && view.policyName && !list.some((t) => t.id === view.active.id))
 
+  // Политику переносим только с её активного звена. Если снимок изменился
+  // после открытия мастера, проверяем ту же политику перед запуском.
+  const replacementPolicy = (id, name) => {
+    if (!id) return ''
+    const policy = (snapshot?.policies ?? []).find(
+      (p) => p.active_tunnel_id === id && p.name && (name == null || p.name === name),
+    )
+    return policy?.name ?? ''
+  }
+  const detailID = layerParams.tunnelID
+  const detailTunnel = listByID.get(detailID) ?? (view.active?.id === detailID ? view.active : null)
   const replaceTunnel = layerParams.tunnel ?? (resolvable ? view.active : null)
   const replaceBack = layerParams.returnTo === 'router' ? 'Роутер' : layerParams.returnTo === 'tunnel' ? 'VPN-туннель' : 'VPN-туннели'
   const openReplaceCabinet = (tab) => openLayer('cabinet', { tab, returnTo: 'replace', returnParams: layerParams })
@@ -529,7 +538,7 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
             {/* Несущий VPN-туннель не managed-типа не попадает в «Все VPN-туннели»,
                 а значит и на свой экран: замена конфига -- здесь (финал п. 1). */}
             {replaceFromHero && (
-              <button type="button" class="btn btn-ghost btn-wide hero-replace" onClick={() => openLayer('replace', { tunnel: view.active, policyName: view.policyName })}>
+              <button type="button" class="btn btn-ghost btn-wide hero-replace" onClick={() => openLayer('replace', { tunnel: view.active, policyName: replacementPolicy(view.active.id) })}>
                 Заменить конфиг
               </button>
             )}
@@ -647,15 +656,17 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
           verdictSnapshot={shown}
           eventTunnels={checks?.tunnels}
           freshnessOptions={freshnessOptions}
-          tunnelID={layerParams.tunnelID}
+          tunnelID={detailID}
           role={role}
           openSheet={openSheet}
           onClose={closeLayer}
           onChanged={refreshStatusAndChecks}
           onOpenRebind={onOpenRebind}
           onRestart={refreshStatusAndChecks}
-          canReplace={Boolean(listByID.has(layerParams.tunnelID) || (resolvable && view.active?.id === layerParams.tunnelID))}
-          onReplace={() => openLayer('replace', { tunnel: listByID.get(layerParams.tunnelID) ?? view.active, policyName: view.policyName, returnTo: 'tunnel', returnParams: { tunnelID: layerParams.tunnelID } })}
+          canReplace={Boolean(openLayer && detailTunnel && hasTunnelCheck(detailID))}
+          onReplace={() => openLayer('replace', {
+            tunnel: detailTunnel, policyName: replacementPolicy(detailID), returnTo: 'tunnel', returnParams: { tunnelID: detailID },
+          })}
         />
       )}
 
@@ -679,7 +690,8 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
         <ReplaceScreen
           routerID={routerID}
           tunnel={replaceTunnel}
-          policyName={layerParams.policyName ?? view.policyName}
+          policyName={replacementPolicy(replaceTunnel.id, layerParams.policyName)}
+          canStart={hasTunnelCheck(replaceTunnel.id)}
           backLabel={replaceBack}
           onClose={closeLayer}
           onDone={refreshStatusAndChecks}

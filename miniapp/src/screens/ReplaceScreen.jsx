@@ -22,7 +22,7 @@ export function ReplaceScreen(props) {
   return <RouterReplaceScreen key={props.routerID} {...props} />
 }
 
-function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, onOpenCabinet, onOpenTunnel, backLabel = 'VPN-туннели' }) {
+function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, onClose, onDone, onOpenCabinet, onOpenTunnel, backLabel = 'VPN-туннели' }) {
   const [job, setJob] = useState(null)
   const [accounts, setAccounts] = useState(null)
   const [awg3Panels, setAwg3Panels] = useState([])
@@ -102,7 +102,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
   const effectiveRebind = hasPolicy ? rebindRules : true
 
   function start() {
-    if (!pick || startInFlight.current) return
+    if (!pick || !canStart || startInFlight.current) return
     startInFlight.current = true
     // Запрос, уже ушедший до запуска, тоже мог увидеть прежнее состояние.
     pollGeneration.current++
@@ -252,8 +252,9 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, onClose, onDone, on
                 </label>
               </div>
             )}
+            {!canStart && <p class="state" role="status">Исходный VPN-туннель отсутствует в последних проверках.</p>}
             <div class="action-row">
-              <button type="button" class="btn btn-primary" disabled={starting} onClick={start}>
+              <button type="button" class="btn btn-primary" disabled={starting || !canStart} onClick={start}>
                 {starting ? 'Запускаем…' : 'Заменить конфиг'}
               </button>
               <button type="button" class="btn btn-ghost" onClick={() => setPick(null)}>

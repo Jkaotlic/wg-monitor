@@ -5,7 +5,7 @@ import { lazy } from 'preact/compat'
 import { LazyScreen } from '../ui/LazyScreen.jsx'
 import { SELFHOSTED_TEXTS } from '../selfhostedForm.js'
 import { Overlay } from '../ui/Overlay.jsx'
-import { FLEET_OVERLAYS, normalizeReturn, awg3ListParams, navPinned, fleetIsHome } from '../nav.js'
+import { FLEET_OVERLAYS, normalizeReturn, awg3ListParams, navPinned, fleetIsHome, layerFamily } from '../nav.js'
 import { jobTitle } from '../jobSteps.js'
 import { isStale } from '../staleness.js'
 
@@ -288,5 +288,5 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
 
 export function OverlayHost(props) {
   if (!props.nav?.overlay) return null
-  return <LazyScreen key={props.nav.overlay}><OverlayHostContent {...props} /></LazyScreen>
+  return <LazyScreen key={layerFamily(props.nav.overlay)}><OverlayHostContent {...props} /></LazyScreen>
 }

@@ -24,6 +24,7 @@ CMD.value = { busy: false, result: { status: 'ok', output: JSON.stringify(SNAP) 
 
 const { RoutesTab } = await import('../src/screens/RoutesTab.jsx')
 const { CabinetScreen } = await import('../src/screens/CabinetScreen.jsx')
+const { OverlayHost } = await import('../src/screens/OverlayHost.jsx')
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 async function mount(node) {
   const root = document.createElement('div')
@@ -91,5 +92,32 @@ describe('v0.52 fix 3: выход из cabinetissue перечитывает п�
     expect(spy.mock.calls.length).toBe(before + 1)
     cleanup(root)
     spy.mockRestore()
+  })
+
+  it('возврат из выпуска сохраняет выбранную вкладку кабинета', async () => {
+    const root = document.createElement('div')
+    const draw = async (overlay, overlayParams) => {
+      await act(async () => render(<OverlayHost
+        nav={{ routerID: 4, tab: 'tunnels', overlay, overlayParams }}
+        routers={[{ id: 4, nickname: 'test-router', status: 'online' }]}
+        dispatch={() => {}}
+      />, root))
+      await act(async () => { await vi.dynamicImportSettled() })
+      await flush()
+    }
+    try {
+      await draw('cabinet')
+      const tab = [...root.querySelectorAll('[role="tab"]')].find((t) => t.textContent.includes('HideMy'))
+      await act(async () => tab.click())
+      await draw('cabinetissue', {
+        pending: { provider: 'hidemyname', title: 'HideMy.name', option: { id: 'nl', label: 'Нидерланды' } },
+        returnTo: 'cabinet',
+      })
+      expect(root.textContent).toContain('Что произойдёт')
+      await draw('cabinet')
+      expect(root.querySelector('[aria-selected="true"]').textContent).toContain('HideMy')
+    } finally {
+      cleanup(root)
+    }
   })
 })
