@@ -1,9 +1,6 @@
 package main
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +37,7 @@ func TestBuildDeferredAgentUpdateConfigKeepsOnlyWizardAuth(t *testing.T) {
 func TestRenderDeferredAgentUpdateRunnerScriptWaitsForHeartbeatAndVersionFlip(t *testing.T) {
 	got := renderDeferredAgentUpdateRunnerScript()
 	for _, want := range []string{
-		`JOB_DIR + "/*.json"`,
+		"/var/lib/wg-monitor-ops/deferred-agent-update",
 		"/v1/wizard/agents",
 		"/deploy",
 		"last_deployed_version",
@@ -54,17 +51,21 @@ func TestRenderDeferredAgentUpdateRunnerScriptWaitsForHeartbeatAndVersionFlip(t 
 	}
 }
 
+func TestDeferredAgentUpdateServiceUsesPrivateOpsDirectory(t *testing.T) {
+	got := renderDeferredAgentUpdateService()
+	for _, line := range []string{
+		"ExecStart=/var/lib/wg-monitor-ops/deferred-agent-update/runner",
+		"ReadWritePaths=/var/lib/wg-monitor-ops/deferred-agent-update\n",
+		"ProtectSystem=strict",
+		"CapabilityBoundingSet=~CAP_SYS_ADMIN",
+		"UMask=0077",
+	} {
+		if !strings.Contains(got, line) {
+			t.Errorf("missing systemd setting %q in %s", line, got)
+		}
+	}
+}
+
 func TestDeferredAgentUpdateRunnerPythonCompiles(t *testing.T) {
-	python, err := exec.LookPath("python")
-	if err != nil {
-		t.Skip("python not on PATH")
-	}
-	path := filepath.Join(t.TempDir(), "deferred-agent-update.py")
-	if err := os.WriteFile(path, []byte(renderDeferredAgentUpdateRunnerScript()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(python, "-m", "py_compile", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("py_compile failed: %v\n%s", err, out)
-	}
+	compileDeferredPython(t, renderDeferredAgentUpdateRunnerScript())
 }

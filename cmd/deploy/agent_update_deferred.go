@@ -10,10 +10,8 @@ import (
 	"time"
 )
 
-const (
-	deferredAgentUpdateJobDir     = "/var/lib/wg-monitor/deferred-agent-update"
-	deferredAgentUpdateRunnerPath = "/usr/local/bin/wg-monitor-deferred-agent-update-runner"
-)
+const deferredAgentUpdateQueue = "deferred-agent-update"
+const deferredAgentUpdateJobDir = deferredOpsDir + "/" + deferredAgentUpdateQueue
 
 type deferredAgentUpdateConfigParams struct {
 	Agent         AgentState
@@ -58,47 +56,23 @@ func buildDeferredAgentUpdateConfig(p deferredAgentUpdateConfigParams) (deferred
 }
 
 func renderDeferredAgentUpdateRunnerScript() string {
-	return `#!/usr/bin/env python3
+	return "#!/usr/bin/python3 -I\n" + deferredOpsPython + `
+
 import datetime as dt
-import glob
 import json
-import os
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-JOB_DIR = "/var/lib/wg-monitor/deferred-agent-update"
+JOB_DIR = "` + deferredAgentUpdateJobDir + `"
 FRESH_SECONDS = 5 * 60
 REENQUEUE_SECONDS = 45 * 60
 FUTURE_SKEW_SECONDS = 2 * 60
 
 def log(msg):
     print("wg-monitor deferred-agent-update: " + msg, flush=True)
-
-def load_json(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-def save_json(path, data):
-    import tempfile
-    d = os.path.dirname(path) or "."
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=d)
-    try:
-        os.chmod(tmp, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
-            f.write("\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
 
 def request_json(method, url, token, payload=None):
     body = None
@@ -136,12 +110,12 @@ def heartbeat_fresh(agent, now):
     age = (now - ts).total_seconds()
     return age <= FRESH_SECONDS and age >= -FUTURE_SKEW_SECONDS
 
-def process_job(path):
-    cfg = load_json(path)
+def process_job(queue, name):
+    cfg = json.loads(read_safe(queue, name))
     now_unix = int(time.time())
     if int(cfg.get("expires_at_unix") or 0) <= now_unix:
-        log("expired " + path + ", removing")
-        os.remove(path)
+        log("expired " + name + ", removing")
+        remove_if_present(queue, name)
         return
 
     base = str(cfg["backend_url"]).rstrip("/")
@@ -151,7 +125,7 @@ def process_job(path):
 
     status, payload = request_json("GET", base + "/v1/wizard/agents", token)
     if status != 200:
-        log("GET agents failed status=%s job=%s" % (status, path))
+        log("GET agents failed status=%s job=%s" % (status, name))
         return
 
     agent = None
@@ -165,7 +139,7 @@ def process_job(path):
 
     if agent.get("last_deployed_version") == target:
         log("agent %s confirmed %s, removing job" % (nick, target))
-        os.remove(path)
+        remove_if_present(queue, name)
         return
 
     if not heartbeat_fresh(agent, dt.datetime.now(dt.timezone.utc)):
@@ -178,21 +152,25 @@ def process_job(path):
         return
 
     deploy_url = base + "/v1/wizard/agents/" + urllib.parse.quote(nick, safe="") + "/deploy"
-    status, payload = request_json("POST", deploy_url, token, {"target_version": target})
+    status, _ = request_json("POST", deploy_url, token, {"target_version": target})
     if status != 202:
-        log("deploy enqueue failed for %s status=%s payload=%s" % (nick, status, payload))
+        log("deploy enqueue failed for %s status=%s" % (nick, status))
         return
     cfg["enqueued_at_unix"] = now_unix
-    save_json(path, cfg)
+    write_atomic(queue, name, (json.dumps(cfg, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode())
     log("enqueued self_update for %s -> %s" % (nick, target))
 
 def main():
-    os.makedirs(JOB_DIR, mode=0o700, exist_ok=True)
-    for path in glob.glob(JOB_DIR + "/*.json"):
-        try:
-            process_job(path)
-        except Exception as exc:
-            log("job failed %s: %s" % (path, exc))
+    os.umask(0o077)
+    with open_queue(os.path.basename(JOB_DIR)) as queue:
+        fcntl.flock(queue, fcntl.LOCK_EX)
+        if not migration_complete(queue):
+            return 0
+        for name in active_jobs(queue):
+            try:
+                process_job(queue, name)
+            except Exception as exc:
+                log("job failed %s: %s" % (name, exc))
     return 0
 
 if __name__ == "__main__":
@@ -201,15 +179,15 @@ if __name__ == "__main__":
 }
 
 func renderDeferredAgentUpdateService() string {
-	return `[Unit]
-Description=wg-monitor deferred agent update runner
-After=network-online.target wg-monitor-backend.service
-Wants=network-online.target
+	return renderDeferredOpsService("wg-monitor deferred agent update runner", deferredAgentUpdateQueue, "")
+}
 
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/wg-monitor-deferred-agent-update-runner
-`
+func deferredAgentUpdateOpsBundle() deferredOpsBundle {
+	return deferredOpsBundle{
+		Runner:  []byte(renderDeferredAgentUpdateRunnerScript()),
+		Service: []byte(renderDeferredAgentUpdateService()),
+		Timer:   []byte(renderDeferredAgentUpdateTimer()),
+	}
 }
 
 func renderDeferredAgentUpdateTimer() string {
@@ -274,30 +252,10 @@ func installDeferredAgentUpdateViaVPS(state *State, secrets *SecretStore, ag *Ag
 	}
 	defer bs.Close()
 
-	if _, err := bs.MustRun("install -d -m 700 " + shellSingleQuote(deferredAgentUpdateJobDir)); err != nil {
-		return err
-	}
-	if err := bs.UploadStdin(deferredAgentUpdateRunnerPath, []byte(renderDeferredAgentUpdateRunnerScript())); err != nil {
-		return fmt.Errorf("upload deferred agent update runner: %w", err)
-	}
-	jobPath := deferredAgentUpdateJobDir + "/" + safeRelayName(ag.Nickname) + ".json"
-	if err := bs.UploadStdin(jobPath, cfgBytes); err != nil {
-		return fmt.Errorf("upload deferred agent update job: %w", err)
-	}
-	if err := bs.UploadStdin("/etc/systemd/system/wg-monitor-deferred-agent-update.service", []byte(renderDeferredAgentUpdateService())); err != nil {
-		return fmt.Errorf("upload deferred agent update service: %w", err)
-	}
-	if err := bs.UploadStdin("/etc/systemd/system/wg-monitor-deferred-agent-update.timer", []byte(renderDeferredAgentUpdateTimer())); err != nil {
-		return fmt.Errorf("upload deferred agent update timer: %w", err)
-	}
-	chmod := "chmod 700 " + shellSingleQuote(deferredAgentUpdateRunnerPath) +
-		" && chmod 600 " + shellSingleQuote(jobPath) +
-		" && chmod 644 /etc/systemd/system/wg-monitor-deferred-agent-update.service /etc/systemd/system/wg-monitor-deferred-agent-update.timer" +
-		" && systemctl daemon-reload && systemctl enable --now wg-monitor-deferred-agent-update.timer && systemctl start wg-monitor-deferred-agent-update.service"
-	if _, err := bs.MustRun(chmod); err != nil {
-		return err
-	}
-	return nil
+	bundle := deferredAgentUpdateOpsBundle()
+	bundle.JobName = safeRelayName(ag.Nickname) + ".json"
+	bundle.Job = cfgBytes
+	return installDeferredOps(bs, "schedule", map[string]deferredOpsBundle{deferredAgentUpdateQueue: bundle})
 }
 
 func canDeferAgentUpdateAfterReadinessError(err error) bool {

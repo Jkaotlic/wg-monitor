@@ -36,6 +36,7 @@ var backendUpdateAllowedRepoBases = []string{
 }
 
 const (
+	maxBackendUpdatePendingSize   = 64 << 10
 	maxBackendUpdateChecksumsSize = 1 << 20
 	maxBackendUpdateSignatureSize = 4 << 10
 	maxBackendUpdateArtifactSize  = 64 << 20
@@ -44,6 +45,7 @@ const (
 type backendUpdateRunnerOptions struct {
 	ConfigPath  string
 	PendingFile string
+	StatusFile  string
 	BinaryPath  string
 	RestartCmd  string
 }
@@ -61,6 +63,7 @@ func runBackendUpdateRunnerCommand(args []string) error {
 	opts := backendUpdateRunnerOptions{}
 	fs.StringVar(&opts.ConfigPath, "config", "/etc/wg-monitor/backend.yaml", "backend config path")
 	fs.StringVar(&opts.PendingFile, "pending-file", "", "pending backend update JSON path")
+	fs.StringVar(&opts.StatusFile, "status-file", "", "backend update status JSON path (defaults to pending file plus .last)")
 	fs.StringVar(&opts.BinaryPath, "binary", "", "backend binary path to replace")
 	fs.StringVar(&opts.RestartCmd, "restart-cmd", "", "shell command to restart backend after swap")
 	if err := fs.Parse(args); err != nil {
@@ -80,25 +83,45 @@ func runBackendUpdateRunnerCommand(args []string) error {
 }
 
 func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
-	body, err := os.ReadFile(opts.PendingFile)
-	if os.IsNotExist(err) {
+	pending, err := openBackendUpdatePending(opts.PendingFile)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	defer pending.Close()
+	info, err := pending.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("pending update %q is not a regular file", opts.PendingFile)
+	}
+	statusPath := opts.StatusFile
+	if statusPath == "" {
+		statusPath = opts.PendingFile + ".last"
+	}
 	var req backendUpdatePending
 	defer func() {
-		if retErr == nil {
-			return
+		if err := consumeBackendUpdatePending(opts.PendingFile, info); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("consume update request: %w", err))
 		}
-		if statusErr := writeBackendUpdateStatus(opts.PendingFile, req.TargetVersion, "err", retErr.Error()); statusErr != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("write update status: %w", statusErr))
+		status, message := "ok", ""
+		if retErr != nil {
+			status, message = "err", retErr.Error()
 		}
-		if removeErr := os.Remove(opts.PendingFile); removeErr != nil && !os.IsNotExist(removeErr) {
-			retErr = errors.Join(retErr, fmt.Errorf("consume failed update request: %w", removeErr))
+		if err := writeBackendUpdateStatus(statusPath, req.TargetVersion, status, message); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("write update status: %w", err))
 		}
 	}()
+	body, err := io.ReadAll(io.LimitReader(pending, maxBackendUpdatePendingSize+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > maxBackendUpdatePendingSize {
+		return fmt.Errorf("pending update %q is too large: exceeds %d bytes", opts.PendingFile, maxBackendUpdatePendingSize)
+	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return err
 	}
@@ -173,10 +196,37 @@ func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
 			return err
 		}
 	}
-	if err := os.Remove(opts.PendingFile); err != nil && !os.IsNotExist(err) {
+	return nil
+}
+
+func openBackendUpdatePending(path string) (*os.File, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("pending update %q is not a regular file", path)
+	}
+	return openBackendUpdatePendingFile(path)
+}
+
+func consumeBackendUpdatePending(path string, opened os.FileInfo) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	return writeBackendUpdateStatus(opts.PendingFile, req.TargetVersion, "ok", "")
+	// The producer can replace the pending path while this update runs.
+	if !os.SameFile(opened, info) {
+		return nil
+	}
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func backendUpdateTrustedURL(configPath string) string {
@@ -372,7 +422,7 @@ func runRestartCommand(cmd string) error {
 	return nil
 }
 
-func writeBackendUpdateStatus(pendingPath, version, status, message string) error {
+func writeBackendUpdateStatus(path, version, status, message string) error {
 	body, err := json.MarshalIndent(struct {
 		TargetVersion string `json:"target_version"`
 		Status        string `json:"status"`
@@ -382,5 +432,14 @@ func writeBackendUpdateStatus(pendingPath, version, status, message string) erro
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(pendingPath+".last", append(body, '\n'), 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".backend-update-status-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(append(body, '\n'))
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

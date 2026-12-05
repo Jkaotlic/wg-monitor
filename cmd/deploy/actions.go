@@ -461,32 +461,52 @@ func actionUpdateBackend(state *State, secrets *SecretStore, dl *Downloader) err
 	}
 	swapPlan := detectBackendSwapPlan(s, userOrDefault(state.Backend.User, "root"))
 	PrintInfo("backend runtime: " + nonEmpty(swapPlan.Name, swapPlan.RemotePath))
-	if err := stepUploadBackendAndRestart(s, localPath, swapPlan); err != nil {
-		return err
+	rootRunner := usesRootBackendUpdateRunner(state) || !strings.HasPrefix(swapPlan.Name, "docker:")
+	if rootRunner {
+		if err := prepareRootBackendUpdateRunner(s, localPath, swapPlan); err != nil {
+			return fmt.Errorf("prepare root backend update runner: %w", err)
+		}
+		if err := migrateInstalledDeferredRunners(s); err != nil {
+			return fmt.Errorf("migrate installed deferred timers: %w", err)
+		}
 	}
 
-	PrintStep(4, 4, "Verify /healthz")
-	if state.Backend.Domain == "" {
-		PrintWarn("домен не задан в wizard.toml — пропускаю /health проверку")
-	} else {
+	if err := updateBackendRuntime(s, localPath, swapPlan, func() error {
+		PrintStep(4, 4, "Verify /healthz")
+		if state.Backend.Domain == "" {
+			PrintWarn("домен не задан в wizard.toml — пропускаю /health проверку")
+			return nil
+		}
 		if err := stepVerifyBackendHealth(s, state.Backend.Domain); err != nil {
-			PrintWarn("healthcheck failed after backend swap; rolling back to previous binary")
-			if rbErr := stepRollbackBackendBinary(s, swapPlan); rbErr != nil {
-				PrintWarn("rollback after failed healthcheck also failed: " + rbErr.Error())
-			}
 			return err
 		}
-		if err := checkWizardEndpoint("https://" + state.Backend.Domain + "/v1/wizard/agents"); err != nil {
-			return err
-		}
+		return checkWizardEndpoint("https://" + state.Backend.Domain + "/v1/wizard/agents")
+	}); err != nil {
+		return err
 	}
-	if err := installBackendUpdateRunner(s, state, swapPlan); err != nil {
+	if rootRunner {
+		err = activateRootBackendUpdateRunner(s)
+	} else {
+		err = installUserBackendUpdateRunner(s, strings.TrimSpace(state.Backend.User), swapPlan)
+	}
+	if err != nil {
 		return fmt.Errorf("install remote backend update runner: %w", err)
 	}
 	PrintOK("remote backend update runner installed")
 
 	state.Backend.LastDeploy = time.Now().UTC().Format(time.RFC3339)
 	state.Backend.LastDeployedVersion = rel.TagName
+	return nil
+}
+
+func updateBackendRuntime(s remoteExec, localPath string, plan backendSwapPlan, verify func() error) error {
+	if err := stepUploadBackendAndRestart(s, localPath, plan); err != nil {
+		return err
+	}
+	if err := verify(); err != nil {
+		PrintWarn("backend verification failed; restoring previous binary")
+		return errors.Join(err, stepRollbackBackendBinary(s, plan))
+	}
 	return nil
 }
 

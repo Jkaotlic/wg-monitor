@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +45,7 @@ func TestRunBackendUpdateRunnerSwapsBinaryAndClearsPending(t *testing.T) {
 	dir := t.TempDir()
 	current := filepath.Join(dir, "wg-monitor-backend")
 	pending := filepath.Join(dir, "backend-update.json")
+	status := filepath.Join(t.TempDir(), "status.json")
 	if err := os.WriteFile(current, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +87,7 @@ func TestRunBackendUpdateRunnerSwapsBinaryAndClearsPending(t *testing.T) {
 
 	if err := runBackendUpdateRunnerCommand([]string{
 		"--pending-file", pending,
+		"--status-file", status,
 		"--binary", current,
 	}); err != nil {
 		t.Fatal(err)
@@ -102,7 +105,7 @@ func TestRunBackendUpdateRunnerSwapsBinaryAndClearsPending(t *testing.T) {
 	if _, err := os.Stat(pending); !os.IsNotExist(err) {
 		t.Fatalf("pending should be removed, err=%v", err)
 	}
-	logBody, err := os.ReadFile(pending + ".last")
+	logBody, err := os.ReadFile(status)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,6 +597,133 @@ func TestRunBackendUpdateRunnerConsumesFailedRequest(t *testing.T) {
 	}
 	if _, statErr := os.Stat(pending + ".last"); statErr != nil {
 		t.Fatalf("failure status not written: %v", statErr)
+	}
+}
+
+func TestRunBackendUpdateRunnerRejectsNonRegularPendingRequest(t *testing.T) {
+	for _, kind := range []string{"directory", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			pending := filepath.Join(dir, "backend-update.json")
+			switch kind {
+			case "directory":
+				if err := os.Mkdir(pending, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				target := filepath.Join(dir, "fixture.json")
+				if err := os.WriteFile(target, []byte(`{}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, pending); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("symlink creation unavailable: %v", err)
+					}
+					t.Fatal(err)
+				}
+			}
+			err := runBackendUpdateRunner(backendUpdateRunnerOptions{PendingFile: pending})
+			if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+				t.Fatalf("expected non-regular file error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestRunBackendUpdateRunnerRejectsOversizedPendingRequest(t *testing.T) {
+	pending := filepath.Join(t.TempDir(), "backend-update.json")
+	if err := os.WriteFile(pending, []byte("{}"+strings.Repeat(" ", 64<<10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := runBackendUpdateRunner(backendUpdateRunnerOptions{PendingFile: pending})
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("expected pending size error, got %v", err)
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatalf("oversized pending request was retained: %v", err)
+	}
+}
+
+func TestRunBackendUpdateRunnerPublishesStatusInConfiguredDirectory(t *testing.T) {
+	pending := filepath.Join(t.TempDir(), "backend-update.json")
+	status := filepath.Join(t.TempDir(), "backend-update.json.last")
+	if err := os.WriteFile(pending, []byte(`{"target_version":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := runBackendUpdateRunnerCommand([]string{"--pending-file", pending, "--status-file", status, "--binary", filepath.Join(t.TempDir(), "backend")})
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("expected pending JSON error, got %v", err)
+	}
+	body, err := os.ReadFile(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"status": "err"`) {
+		t.Fatalf("unexpected status: %s", body)
+	}
+	if _, err := os.Stat(pending + ".last"); !os.IsNotExist(err) {
+		t.Fatalf("unexpected legacy status: %v", err)
+	}
+}
+
+func TestRunBackendUpdateRunnerReplacesPreviousStatusFile(t *testing.T) {
+	pending := filepath.Join(t.TempDir(), "backend-update.json")
+	status := pending + ".last"
+	if err := os.WriteFile(pending, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(status, []byte("previous status"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previousFile, err := os.Open(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := previousFile.Stat()
+	_ = previousFile.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runBackendUpdateRunner(backendUpdateRunnerOptions{PendingFile: pending}); err == nil {
+		t.Fatal("expected invalid pending request to fail")
+	}
+	current, err := os.Stat(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(previous, current) {
+		t.Fatal("status file was updated in place")
+	}
+}
+
+func TestRunBackendUpdateRunnerPreservesNewPendingRequest(t *testing.T) {
+	pending := filepath.Join(t.TempDir(), "backend-update.json")
+	repoBase := releaseorigin.DefaultBackendMirrorBase
+	request := fmt.Sprintf(`{"target_version":"v0.13.0-rc109","repo_base":%q}`, repoBase)
+	if err := os.WriteFile(pending, []byte(request), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next := fmt.Sprintf(`{"target_version":"v0.13.0-rc110","repo_base":%q}`, repoBase)
+	withBackendUpdateHTTPClient(t, func(*http.Request) (*http.Response, error) {
+		tmp := pending + ".tmp"
+		if err := os.WriteFile(tmp, []byte(next), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, pending); err != nil {
+			t.Fatal(err)
+		}
+		return nil, errors.New("test download failed")
+	})
+	if err := runBackendUpdateRunner(backendUpdateRunnerOptions{PendingFile: pending}); err == nil {
+		t.Fatal("expected download failure")
+	}
+	body, err := os.ReadFile(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != next {
+		t.Fatalf("pending=%s, want %s", body, next)
 	}
 }
 

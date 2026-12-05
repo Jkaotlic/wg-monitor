@@ -14,7 +14,9 @@ import (
 const maxBackendHealthResponseBytes = 64 << 10
 
 func tryWizardBackendUpdate(state *State, secrets *SecretStore, version string) (bool, error) {
-	if state == nil || secrets == nil || strings.TrimSpace(state.Backend.Domain) == "" {
+	// System timers must be migrated and the pinned runner refreshed over
+	// root SSH. The user-level Docker timer can still update over HTTPS.
+	if state == nil || secrets == nil || usesRootBackendUpdateRunner(state) || strings.TrimSpace(state.Backend.Domain) == "" {
 		return false, nil
 	}
 	tok := secrets.GetNonInteractive("WIZARD_TOKEN")
@@ -103,30 +105,17 @@ func decodeBackendHealthVersion(r io.Reader) (string, error) {
 	return got.Version, nil
 }
 
-func installBackendUpdateRunner(s *SSH, state *State, plan backendSwapPlan) error {
-	if s == nil || state == nil || strings.TrimSpace(plan.RemotePath) == "" {
-		return nil
-	}
-	if strings.HasPrefix(plan.Name, "docker:") {
-		return installDockerBackendUpdateRunner(s, userOrDefault(state.Backend.User, "root"), plan)
-	}
-	return installSystemBackendUpdateRunner(s, plan)
-}
-
-func installDockerBackendUpdateRunner(s *SSH, user string, plan backendSwapPlan) error {
+func installUserBackendUpdateRunner(s *SSH, user string, plan backendSwapPlan) error {
 	base := path.Dir(path.Dir(plan.RemotePath))
-	service := backendUpdateService("wg-monitor-backend-update.service",
+	service := userBackendUpdateService(
 		plan.RemotePath,
 		base+"/config/backend.yaml",
 		base+"/data/backend-update.json",
-		plan.RemotePath,
 		"docker restart wg-monitor-backend >/dev/null")
 	timer := backendUpdateTimer("wg-monitor-backend-update.service")
-	unitDir, systemctl, userSystemd := backendUpdateUnitMode(user)
-	if userSystemd {
-		if err := stepEnsureDir(s, shellSingleQuote(unitDir), ""); err != nil {
-			return err
-		}
+	unitDir := userHome(user) + "/.config/systemd/user"
+	if err := stepEnsureDir(s, shellSingleQuote(unitDir), ""); err != nil {
+		return err
 	}
 	if err := stepUploadFile(s, unitDir+"/wg-monitor-backend-update.service", []byte(service), "644"); err != nil {
 		return err
@@ -134,12 +123,10 @@ func installDockerBackendUpdateRunner(s *SSH, user string, plan backendSwapPlan)
 	if err := stepUploadFile(s, unitDir+"/wg-monitor-backend-update.timer", []byte(timer), "644"); err != nil {
 		return err
 	}
-	if userSystemd {
-		if _, err := s.MustRun(backendUpdateLingerCommand(user)); err != nil {
-			return fmt.Errorf("enable linger for %s: %w", user, err)
-		}
+	if _, err := s.MustRun(backendUpdateLingerCommand(user)); err != nil {
+		return fmt.Errorf("enable linger for %s: %w", user, err)
 	}
-	_, err := s.MustRun(systemctl + "daemon-reload && " + systemctl + "enable --now wg-monitor-backend-update.timer")
+	_, err := s.MustRun("uid=$(id -u); export XDG_RUNTIME_DIR=/run/user/$uid; systemctl --user daemon-reload && systemctl --user enable --now wg-monitor-backend-update.timer")
 	return err
 }
 
@@ -147,37 +134,9 @@ func backendUpdateLingerCommand(user string) string {
 	return "loginctl enable-linger " + shellSingleQuote(user)
 }
 
-func backendUpdateUnitMode(user string) (unitDir, systemctl string, userSystemd bool) {
-	user = strings.TrimSpace(user)
-	if user != "" && user != "root" {
-		return userHome(user) + "/.config/systemd/user",
-			"uid=$(id -u); export XDG_RUNTIME_DIR=/run/user/$uid; systemctl --user ",
-			true
-	}
-	return "/etc/systemd/system", "systemctl ", false
-}
-
-func installSystemBackendUpdateRunner(s *SSH, plan backendSwapPlan) error {
-	service := backendUpdateService("wg-monitor-backend-update.service",
-		plan.RemotePath,
-		"/etc/wg-monitor/backend.yaml",
-		"/var/lib/wg-monitor/backend-update.json",
-		plan.RemotePath,
-		"systemctl restart wg-monitor-backend")
-	timer := backendUpdateTimer("wg-monitor-backend-update.service")
-	if err := stepUploadFile(s, "/etc/systemd/system/wg-monitor-backend-update.service", []byte(service), "644"); err != nil {
-		return err
-	}
-	if err := stepUploadFile(s, "/etc/systemd/system/wg-monitor-backend-update.timer", []byte(timer), "644"); err != nil {
-		return err
-	}
-	_, err := s.MustRun("systemctl daemon-reload && systemctl enable --now wg-monitor-backend-update.timer")
-	return err
-}
-
-func backendUpdateService(name, binary, config, pending, targetBinary, restartCmd string) string {
+func userBackendUpdateService(binary, config, pending, restartCmd string) string {
 	cmd := fmt.Sprintf("%s backend-update-runner --config %s --pending-file %s --binary %s --restart-cmd %q",
-		shellSingleQuote(binary), shellSingleQuote(config), shellSingleQuote(pending), shellSingleQuote(targetBinary), restartCmd)
+		shellSingleQuote(binary), shellSingleQuote(config), shellSingleQuote(pending), shellSingleQuote(binary), restartCmd)
 	return fmt.Sprintf(`[Unit]
 Description=wg-monitor remote backend update runner
 

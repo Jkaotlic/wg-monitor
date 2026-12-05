@@ -11,12 +11,8 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/installtmpl"
 )
 
-const (
-	deferredAWGMJobDir     = "/var/lib/wg-monitor/deferred-awgm"
-	deferredAWGMLibDir     = "/usr/local/lib/wg-monitor"
-	deferredAWGMRelayPath  = deferredAWGMLibDir + "/awgm-relay.py"
-	deferredAWGMRunnerPath = "/usr/local/bin/wg-monitor-deferred-awgm-runner"
-)
+const deferredAWGMQueue = "deferred-awgm"
+const deferredAWGMJobDir = deferredOpsDir + "/" + deferredAWGMQueue
 
 type deferredAWGMConfigParams struct {
 	Agent            AgentState
@@ -118,27 +114,47 @@ func printDeferredAWGMRecoveryHint(hint string) {
 }
 
 func renderDeferredAWGMRunnerScript() string {
-	return `#!/bin/sh
-set -u
+	return "#!/usr/bin/python3 -I\n" + deferredOpsPython + `
 
-JOB_DIR=/var/lib/wg-monitor/deferred-awgm
-RELAY=/usr/local/lib/wg-monitor/awgm-relay.py
+import subprocess
+import sys
+import tempfile
 
-[ -d "$JOB_DIR" ] || exit 0
-[ -x "$RELAY" ] || exit 0
+JOB_DIR = "` + deferredAWGMJobDir + `"
+RELAY_NAME = "awgm-relay.py"
 
-for cfg in /var/lib/wg-monitor/deferred-awgm/*.json; do
-    [ -e "$cfg" ] || exit 0
-    tmp="$cfg.last.tmp"
-    if timeout 20m python3 "$RELAY" "$cfg" >"$tmp" 2>&1; then
-        rm -f "$tmp" "$cfg.last"
-    else
-        rc=$?
-        mv -f "$tmp" "$cfg.last"
-        echo "wg-monitor deferred AWGM job failed rc=$rc cfg=$cfg"
-    fi
-done
-exit 0
+
+def main():
+    os.umask(0o077)
+    with open_queue(os.path.basename(JOB_DIR)) as queue:
+        fcntl.flock(queue, fcntl.LOCK_EX)
+        if not migration_complete(queue):
+            return
+        file_metadata(queue, RELAY_NAME, 0o700)
+        for name in active_jobs(queue):
+            try:
+                file_metadata(queue, name)
+            except (UnsafePath, FileNotFoundError) as exc:
+                print("skipping deferred AWGM job %s: %s" % (name, exc))
+                continue
+            with tempfile.TemporaryFile(dir=JOB_DIR) as output:
+                cmd = [sys.executable, "-I", os.path.join(JOB_DIR, RELAY_NAME), os.path.join(JOB_DIR, name)]
+                try:
+                    result = subprocess.run(cmd, stdout=output, stderr=subprocess.STDOUT, timeout=20 * 60)
+                    rc = result.returncode
+                except subprocess.TimeoutExpired:
+                    output.write(b"deferred AWGM runner timed out\n")
+                    rc = 124
+                if rc == 0:
+                    remove_if_present(queue, name + ".last")
+                else:
+                    output.seek(0)
+                    write_atomic(queue, name + ".last", output.read(MAX_FILE_BYTES))
+                    print("wg-monitor deferred AWGM job failed rc=%d job=%s" % (rc, name))
+
+
+if __name__ == "__main__":
+    main()
 `
 }
 
@@ -203,67 +219,102 @@ func actionDeferredAWGMStatus(state *State, secrets *SecretStore) error {
 }
 
 func deferredAWGMStatusRemoteScript() string {
-	return `python3 - <<'PY'
-import glob
+	return "/usr/bin/python3 -I - <<'PY'\n" + deferredOpsPython + `
+
+import errno
 import json
-import os
 
-job_dir = "/var/lib/wg-monitor/deferred-awgm"
-rows = []
+QUEUE_NAME = "` + deferredAWGMQueue + `"
+JOB_DIR = "` + deferredAWGMJobDir + `"
 
-def first_line(path):
+
+def first_line(fd, name, mode=0o600):
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    return line[:500]
-    except OSError:
+        data = read_safe(fd, name, mode)
+    except (FileNotFoundError, UnsafePath):
         return ""
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        if line.strip():
+            return line.strip()[:500]
     return ""
 
-for path in sorted(glob.glob(os.path.join(job_dir, "*.json"))):
+
+def read_status(fd, base, *, legacy=False):
+    rows = []
+    for name in active_jobs(fd):
+        try:
+            data = read_safe(fd, name)
+        except (FileNotFoundError, UnsafePath):
+            continue
+        try:
+            cfg = json.loads(data)
+            if not isinstance(cfg, dict):
+                raise ValueError("expected an object")
+        except (ValueError, RecursionError):
+            cfg = {}
+            reason = "job json parse failed"
+        else:
+            reason = first_line(fd, name + ".last", 0o644 if legacy else 0o600)
+        rows.append({
+            "nickname": str(cfg.get("nickname") or name.removesuffix(".json")),
+            "state": "pending",
+            "target_version": str(cfg.get("target_version") or ""),
+            "base_url": str(cfg.get("base_url") or ""),
+            "reason": reason,
+            "path": os.path.join(base, name),
+        })
+
+    for name in sorted(os.listdir(fd)):
+        if not (name.endswith(".done") and JOBS.fullmatch(name.removesuffix(".done"))):
+            continue
+        try:
+            file_metadata(fd, name)
+        except (FileNotFoundError, UnsafePath):
+            continue
+        rows.append({
+            "nickname": name.removesuffix(".json.done"),
+            "state": "patched",
+            "target_version": "",
+            "base_url": "",
+            "reason": first_line(fd, name),
+            "path": os.path.join(base, name),
+        })
+    return rows
+
+
+def main():
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-    except Exception as e:
-        cfg = {}
-        reason = "job json parse failed: %s" % e
-    else:
-        reason = first_line(path + ".last")
-    rows.append({
-        "nickname": cfg.get("nickname") or os.path.basename(path).removesuffix(".json"),
-        "state": "pending",
-        "target_version": cfg.get("target_version") or "",
-        "base_url": cfg.get("base_url") or "",
-        "reason": reason,
-        "path": path,
-    })
+        with open_queue(QUEUE_NAME) as queue:
+            return read_status(queue, JOB_DIR)
+    except FileNotFoundError:
+        pass
+    with open_trusted_path("/var/lib") as lib:
+        try:
+            with open_legacy_queue(lib, QUEUE_NAME) as legacy:
+                return read_status(legacy, "/var/lib/wg-monitor/" + QUEUE_NAME, legacy=True)
+        except (FileNotFoundError, UnsafePath):
+            pass
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTDIR, errno.ELOOP):
+                raise
+    return []
 
-for path in sorted(glob.glob(os.path.join(job_dir, "*.json.done"))):
-    rows.append({
-        "nickname": os.path.basename(path).removesuffix(".json.done"),
-        "state": "patched",
-        "target_version": "",
-        "base_url": "",
-        "reason": first_line(path),
-        "path": path,
-    })
 
-print(json.dumps(rows, ensure_ascii=False))
+print(json.dumps(main(), ensure_ascii=False))
 PY`
 }
 
 func renderDeferredAWGMService() string {
-	return `[Unit]
-Description=wg-monitor deferred AWG Manager deploy runner
-After=network-online.target wg-monitor-backend.service
-Wants=network-online.target
+	return renderDeferredOpsService("wg-monitor deferred AWG Manager deploy runner", deferredAWGMQueue, "-/var/lib/wg-monitor")
+}
 
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/wg-monitor-deferred-awgm-runner
-`
+func deferredAWGMOpsBundle() deferredOpsBundle {
+	return deferredOpsBundle{
+		Runner:  []byte(renderDeferredAWGMRunnerScript()),
+		Relay:   []byte(awgmVPSRelayPython),
+		Service: []byte(renderDeferredAWGMService()),
+		Timer:   []byte(renderDeferredAWGMTimer()),
+	}
 }
 
 func renderDeferredAWGMTimer() string {
@@ -320,35 +371,10 @@ func installDeferredAWGMDeployViaVPS(state *State, secrets *SecretStore, ag *Age
 	}
 	defer bs.Close()
 
-	if _, err := bs.MustRun("install -d -m 700 " + shellSingleQuote(deferredAWGMJobDir) + " " + shellSingleQuote(deferredAWGMLibDir)); err != nil {
-		return err
-	}
-	if err := bs.UploadStdin(deferredAWGMRelayPath, []byte(awgmVPSRelayPython)); err != nil {
-		return fmt.Errorf("upload deferred awgm relay: %w", err)
-	}
-	if err := bs.UploadStdin(deferredAWGMRunnerPath, []byte(renderDeferredAWGMRunnerScript())); err != nil {
-		return fmt.Errorf("upload deferred awgm runner: %w", err)
-	}
-	jobPath := deferredAWGMJobDir + "/" + safeRelayName(ag.Nickname) + ".json"
-	tmpJobPath := jobPath + ".tmp"
-	if err := bs.UploadStdin(tmpJobPath, cfgBytes); err != nil {
-		return fmt.Errorf("upload deferred awgm job: %w", err)
-	}
-	if err := bs.UploadStdin("/etc/systemd/system/wg-monitor-deferred-awgm.service", []byte(renderDeferredAWGMService())); err != nil {
-		return fmt.Errorf("upload deferred awgm service: %w", err)
-	}
-	if err := bs.UploadStdin("/etc/systemd/system/wg-monitor-deferred-awgm.timer", []byte(renderDeferredAWGMTimer())); err != nil {
-		return fmt.Errorf("upload deferred awgm timer: %w", err)
-	}
-	chmod := "chmod 700 " + shellSingleQuote(deferredAWGMRelayPath) + " " + shellSingleQuote(deferredAWGMRunnerPath) +
-		" && chmod 600 " + shellSingleQuote(tmpJobPath) +
-		" && mv -f " + shellSingleQuote(tmpJobPath) + " " + shellSingleQuote(jobPath) +
-		" && chmod 644 /etc/systemd/system/wg-monitor-deferred-awgm.service /etc/systemd/system/wg-monitor-deferred-awgm.timer" +
-		" && systemctl daemon-reload && systemctl enable --now wg-monitor-deferred-awgm.timer && systemctl start wg-monitor-deferred-awgm.service"
-	if _, err := bs.MustRun(chmod); err != nil {
-		return err
-	}
-	return nil
+	bundle := deferredAWGMOpsBundle()
+	bundle.JobName = safeRelayName(ag.Nickname) + ".json"
+	bundle.Job = cfgBytes
+	return installDeferredOps(bs, "schedule", map[string]deferredOpsBundle{deferredAWGMQueue: bundle})
 }
 
 var installDeferredAWGMDeployViaVPSFunc = installDeferredAWGMDeployViaVPS

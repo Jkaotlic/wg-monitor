@@ -12,6 +12,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -585,17 +586,37 @@ def hash_deferred_agent_raw_token(raw_token):
 def sql_quote(s):
     return "'" + str(s).replace("'", "''") + "'"
 
-def commit_existing_agent_token_hash(cfg, nick, raw_token):
-    db_path = cfg.get("state_db") or "/var/lib/wg-monitor/state.db"
+def commit_existing_agent_token_hash(nick, raw_token):
     sql = (
         "UPDATE users SET token_hash=%s WHERE nickname=%s; SELECT changes();"
         % (sql_quote(hash_deferred_agent_raw_token(raw_token)), sql_quote(nick))
     )
-    res = subprocess.run(["sqlite3", "-cmd", ".timeout 5000", db_path, sql], text=True, capture_output=True)
+    command = [
+        "/usr/bin/sqlite3", "-batch", "-bail", "-init", "/dev/null",
+        "-cmd", ".timeout 5000", "/var/lib/wg-monitor/state.db", sql,
+    ]
+    if os.geteuid() == 0:
+        command = [
+            "/usr/bin/setpriv", "--reuid=wgmonitor", "--regid=wgmonitor", "--init-groups",
+            "--inh-caps=-all", "--bounding-set=-all", "--no-new-privs", "--",
+        ] + command
+    res = subprocess.run(command, text=True, capture_output=True)
     if res.returncode != 0:
         raise RelayError("sqlite3 update token_hash failed rc=%d: %s" % (res.returncode, (res.stderr or res.stdout).strip()))
     if res.stdout.strip() != "1":
         raise RelayError("agent %s is not in VPS users DB; refusing unsafe token rotation" % nick)
+
+def write_deferred_receipt(path, content):
+    fd, temp_path = tempfile.mkstemp(prefix=".receipt-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(temp_path, path)
+    finally:
+        try:
+            os.unlink(temp_path)
+        except FileNotFoundError:
+            pass
 
 def run_deferred_bootstrap(cfg, cfg_path):
     global TLS_CONFIG
@@ -648,7 +669,7 @@ def run_deferred_bootstrap(cfg, cfg_path):
         login_terminal(sock, cfg)
         run_bootstrap(sock, {**cfg, "bootstrap_script": script})
         if two_phase:
-            commit_existing_agent_token_hash(cfg, nick, raw_token)
+            commit_existing_agent_token_hash(nick, raw_token)
             run_bootstrap(sock, {**cfg, "bootstrap_script": build_deferred_start_script(nick)})
     finally:
         if sock is not None:
@@ -662,9 +683,7 @@ def run_deferred_bootstrap(cfg, cfg_path):
             print("WARN terminal stop failed: %s" % e, file=sys.stderr)
     token_env = "WG_AGENT_TOKEN_%s" % nick.upper()
     token_path = cfg_path + ".token"
-    fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("%s=%s\n" % (token_env, raw_token))
+    write_deferred_receipt(token_path, "%s=%s\n" % (token_env, raw_token))
     confirmed, confirm_reason = wait_deferred_bootstrap_confirmation(cfg, nick, cfg.get("target_version") or "", raw_token, bootstrap_started_at)
     if not confirmed:
         print("deferred AWGM job pending for %s: %s" % (nick or "unknown", confirm_reason), file=sys.stderr)
@@ -683,18 +702,16 @@ def run_deferred_bootstrap(cfg, cfg_path):
         "awgm_url": cfg.get("base_url") or "",
         "awgm_auth": "api-key" if cfg.get("api_key") else "router-admin",
     })
-    done_path = cfg_path + ".done"
-    fd = os.open(done_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("ok %s %s %s\n" % (nick, cfg.get("target_version") or "", confirm_reason))
-        f.write("token_env=%s\n" % token_env)
-        f.write("token_file=%s\n" % token_path)
-        f.write("next=import token_file into local deploy secrets before local doctor/auth-probe\n")
-        recovery_hint = (cfg.get("recovery_hint") or "").strip()
-        if recovery_hint:
-            f.write("recovery_hint=<<EOF\n")
-            f.write(recovery_hint + "\n")
-            f.write("EOF\n")
+    receipt = [
+        "ok %s %s %s" % (nick, cfg.get("target_version") or "", confirm_reason),
+        "token_env=%s" % token_env,
+        "token_file=%s" % token_path,
+        "next=import token_file into local deploy secrets before local doctor/auth-probe",
+    ]
+    recovery_hint = (cfg.get("recovery_hint") or "").strip()
+    if recovery_hint:
+        receipt.extend(["recovery_hint=<<EOF", recovery_hint, "EOF"])
+    write_deferred_receipt(cfg_path + ".done", "\n".join(receipt) + "\n")
     os.remove(cfg_path)
 
 def run_install_bootstrap(cfg):

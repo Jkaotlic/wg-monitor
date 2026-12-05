@@ -1,12 +1,181 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestRootBackendUpdateServiceSeparatesRunnerFromReleaseBinary(t *testing.T) {
+	for _, tt := range []struct {
+		name, binary, config, pending, restart string
+	}{
+		{
+			"native", "/usr/local/bin/wg-monitor-backend", "/etc/wg-monitor/backend.yaml",
+			"/var/lib/wg-monitor/backend-update.json", "systemctl restart wg-monitor-backend",
+		},
+		{
+			"root Docker", "/root/wg-monitor/bin/wg-monitor-backend", "/root/wg-monitor/config/backend.yaml",
+			"/root/wg-monitor/data/backend-update.json", "docker restart wg-monitor-backend >/dev/null",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rootBackendUpdateService(tt.config, tt.pending, tt.binary, tt.restart)
+			for _, want := range []string{
+				"ExecStart=:/var/lib/wg-monitor-ops/backend-update/runner backend-update-runner",
+				`--status-file "/var/lib/wg-monitor-ops/backend-update/status.json"`,
+				`--pending-file "` + tt.pending + `"`,
+				`--binary "` + tt.binary + `"`,
+				`--restart-cmd "` + tt.restart + `"`,
+				"ProtectSystem=strict", "NoNewPrivileges=yes", "SystemCallFilter=~@mount", "UMask=0077",
+				`ReadWritePaths="/var/lib/wg-monitor-ops/backend-update" "` + filepath.Dir(tt.pending) + `" "` + filepath.Dir(tt.binary) + `"`,
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %q in unit:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestPrepareRootBackendUpdateRunnerStagesBeforeCutover(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "runner")
+	data := []byte("verified release fixture")
+	if err := os.WriteFile(local, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const stage = "/var/lib/wg-monitor-ops/backend-update/.install.test"
+	for _, invalid := range []bool{false, true} {
+		name := "valid runner"
+		if invalid {
+			name = "runner without private status support"
+		}
+		t.Run(name, func(t *testing.T) {
+			remote := newFakeRemote()
+			remote.reply = func(cmd string) (string, string, int, error) {
+				switch {
+				case strings.Contains(cmd, "mktemp -d"):
+					return stage, "", 0, nil
+				case strings.Contains(cmd, "sha256sum"):
+					return hashHex(data), "", 0, nil
+				case invalid && strings.Contains(cmd, "backend-update-runner --help"):
+					return "", "unsupported", 1, nil
+				}
+				return "", "", 0, nil
+			}
+			err := prepareRootBackendUpdateRunner(remote, local, backendSystemdSwapPlan("wg-monitor-backend"))
+			if (err != nil) != invalid {
+				t.Fatalf("error = %v", err)
+			}
+			disarm := remote.indexOfCall("disable --now wg-monitor-backend-update.timer")
+			publish := remote.indexOfCall("daemon-reload")
+			if invalid {
+				if disarm >= 0 || publish >= 0 {
+					t.Fatalf("changed installed units before validating new runner: %v", remote.calls)
+				}
+				return
+			}
+			if stageAt := remote.indexOfCall("backend-update-runner --help"); stageAt < 0 || disarm <= stageAt || publish <= disarm {
+				t.Fatalf("want validate, stop legacy timer, then publish: %v", remote.calls)
+			}
+			if remote.indexOfCall("enable --now") >= 0 {
+				t.Fatalf("timer may start only after the backend swap has passed: %v", remote.calls)
+			}
+			if string(remote.uploads[stage+"/runner"]) != string(data) {
+				t.Fatal("runner must be deployed separately from the runtime binary")
+			}
+		})
+	}
+}
+
+func TestRootBackendUpdateRequiresSSH(t *testing.T) {
+	for _, tt := range []struct {
+		user string
+		want bool
+	}{
+		{"", true}, {"root", true}, {"deploy", false},
+	} {
+		state := &State{Backend: BackendState{User: tt.user}}
+		if got := usesRootBackendUpdateRunner(state); got != tt.want {
+			t.Errorf("user %q: root runner=%v, want %v", tt.user, got, tt.want)
+		}
+	}
+}
+
+func TestUpdateBackendRuntimePreservesRootRunnerAcrossUpgradeAndRollback(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("local filesystem harness requires /bin/sh")
+	}
+	dir := t.TempDir()
+	local := filepath.Join(dir, "release")
+	active := filepath.Join(dir, "backend")
+	pinned := filepath.Join(dir, "runner")
+	for path, content := range map[string]string{
+		local: "new release", active: "current release", pinned: "private runner",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remote := &localBackendSwapRemote{}
+	plan := backendSwapPlan{RemotePath: active, StopCmd: "true", StartCmd: "true", StopBeforeSwap: true}
+	checkContents := func(path, want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != want {
+			t.Fatalf("%s = %q, err %v, want %q", path, got, err, want)
+		}
+	}
+	unhealthy := errors.New("verification failed")
+	err := updateBackendRuntime(remote, local, plan, func() error {
+		checkContents(active, "new release")
+		checkContents(active+".bak", "current release")
+		return unhealthy
+	})
+	if !errors.Is(err, unhealthy) {
+		t.Fatalf("update error = %v", err)
+	}
+	checkContents(active, "current release")
+	checkContents(pinned, "private runner")
+	if err := updateBackendRuntime(remote, local, plan, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	checkContents(active, "new release")
+	checkContents(active+".bak", "current release")
+	checkContents(pinned, "private runner")
+}
+
+type localBackendSwapRemote struct{}
+
+func (*localBackendSwapRemote) Run(command string) (string, string, int, error) {
+	// The production host is Linux. Translate the one GNU-specific utility
+	// so this temporary filesystem test also runs on macOS.
+	if runtime.GOOS == "darwin" {
+		command = strings.Replace(command, "sha256sum ", "shasum -a 256 ", 1)
+	}
+	out, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return "", string(out), exit.ExitCode(), nil
+	}
+	return string(out), "", 0, err
+}
+
+func (s *localBackendSwapRemote) MustRun(command string) (string, error) {
+	fake := fakeRemote{reply: s.Run}
+	return fake.MustRun(command)
+}
+
+func (*localBackendSwapRemote) UploadSFTPMode(path string, data []byte, _ string) error {
+	return os.WriteFile(path, data, 0600)
+}
 
 func TestBackendUpdateTimerUsesLessAggressiveInterval(t *testing.T) {
 	got := backendUpdateTimer("wg-monitor-backend-update.service")
@@ -19,22 +188,20 @@ func TestBackendUpdateTimerUsesLessAggressiveInterval(t *testing.T) {
 	}
 }
 
-func TestDockerBackendUpdateRunnerSystemdMode(t *testing.T) {
-	for _, tt := range []struct {
-		user       string
-		wantDir    string
-		wantPrefix string
-		userMode   bool
-	}{
-		{user: "root", wantDir: "/etc/systemd/system", wantPrefix: "systemctl "},
-		{user: "deploy", wantDir: "/home/deploy/.config/systemd/user", wantPrefix: "uid=$(id -u); export XDG_RUNTIME_DIR=/run/user/$uid; systemctl --user ", userMode: true},
+func TestDockerBackendUpdateRunnerKeepsUserDataLayout(t *testing.T) {
+	binary := backendDockerBinary("deploy")
+	got := userBackendUpdateService(binary, "/home/deploy/wg-monitor/config/backend.yaml",
+		"/home/deploy/wg-monitor/data/backend-update.json", "docker restart wg-monitor-backend >/dev/null")
+	for _, want := range []string{
+		"ExecStart=/bin/sh -lc ", binary, "/home/deploy/wg-monitor/data/backend-update.json", "docker restart wg-monitor-backend",
 	} {
-		dir, systemctl, isUser := backendUpdateUnitMode(tt.user)
-		if dir != tt.wantDir || systemctl != tt.wantPrefix || isUser != tt.userMode {
-			t.Errorf("user %q: got (%q,%q,%v)", tt.user, dir, systemctl, isUser)
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in user Docker service:\n%s", want, got)
 		}
 	}
-
+	if strings.Contains(got, "--status-file") {
+		t.Fatal("user Docker runner must keep the existing status path")
+	}
 }
 
 func TestDockerBackendUpdateRunnerRequiresLinger(t *testing.T) {

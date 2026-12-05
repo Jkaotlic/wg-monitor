@@ -78,9 +78,9 @@ func TestBuildDeferredAWGMConfigCarriesRecoveryHint(t *testing.T) {
 func TestRenderDeferredAWGMRunnerScriptScansQueue(t *testing.T) {
 	got := renderDeferredAWGMRunnerScript()
 	for _, want := range []string{
-		"/var/lib/wg-monitor/deferred-awgm/*.json",
-		"/usr/local/lib/wg-monitor/awgm-relay.py",
-		"timeout 20m python3",
+		"/var/lib/wg-monitor-ops/deferred-awgm",
+		"awgm-relay.py",
+		"timeout=20 * 60",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("runner script missing %q:\n%s", want, got)
@@ -88,19 +88,17 @@ func TestRenderDeferredAWGMRunnerScriptScansQueue(t *testing.T) {
 	}
 }
 
-func TestRenderDeferredAWGMRunnerScriptIgnoresArchivedArtifacts(t *testing.T) {
-	got := renderDeferredAWGMRunnerScript()
-	if !strings.Contains(got, "for cfg in /var/lib/wg-monitor/deferred-awgm/*.json; do") {
-		t.Fatalf("runner must only scan active *.json jobs:\n%s", got)
-	}
-	for _, unwanted := range []string{
-		"*.done",
-		"*.bak",
-		"*.token",
-		"*.json.*",
+func TestDeferredAWGMServiceUsesPrivateOpsDirectory(t *testing.T) {
+	got := renderDeferredAWGMService()
+	for _, line := range []string{
+		"ExecStart=/var/lib/wg-monitor-ops/deferred-awgm/runner",
+		"ReadWritePaths=/var/lib/wg-monitor-ops/deferred-awgm",
+		"ProtectSystem=strict",
+		"CapabilityBoundingSet=~CAP_SYS_ADMIN",
+		"UMask=0077",
 	} {
-		if strings.Contains(got, unwanted) {
-			t.Fatalf("runner should not retry archived artifact glob %q:\n%s", unwanted, got)
+		if !strings.Contains(got, line) {
+			t.Errorf("missing systemd setting %q in %s", line, got)
 		}
 	}
 }
@@ -112,12 +110,12 @@ func TestDeferredAWGMRecoveryHintGivesCopyPastePath(t *testing.T) {
 	got := deferredAWGMRecoveryHint(
 		&State{Backend: BackendState{Host: "198.51.100.10", Port: 2202, User: "deployer"}},
 		&AgentState{Nickname: "client-g"},
-		"/var/lib/wg-monitor/deferred-awgm/client-g.json.token",
+		deferredAWGMTokenFile("client-g"),
 		"WG_AGENT_TOKEN_CLIENT-G",
 	)
 	for _, want := range []string{
 		"WG_AGENT_TOKEN_CLIENT-G",
-		"ssh -p 2202 deployer@198.51.100.10 \"cat /var/lib/wg-monitor/deferred-awgm/client-g.json.token\" | Add-Content -Encoding ascii \"" + secPath + "\"",
+		"ssh -p 2202 deployer@198.51.100.10 \"cat /var/lib/wg-monitor-ops/deferred-awgm/client-g.json.token\" | Add-Content -Encoding ascii \"" + secPath + "\"",
 		"wg-monitor-deploy sync-vps",
 		"wg-monitor-deploy doctor",
 	} {
@@ -232,9 +230,9 @@ func TestScheduleDeferredAWGMDeploySupportsExistingAgentReenroll(t *testing.T) {
 }
 
 func TestAWGMRelayPythonDeferredBootstrapCleanupPaths(t *testing.T) {
-	python, err := exec.LookPath("python")
+	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python not on PATH")
+		t.Skip("python3 not on PATH")
 	}
 	dir := t.TempDir()
 	relayPath := filepath.Join(dir, "awgm-relay.py")
@@ -343,9 +341,9 @@ assert not (success + ".done").endswith(".json"), "done artifact must not be act
 }
 
 func TestAWGMRelayPythonDefersExistingAgentTokenCommitUntilBootstrapSucceeds(t *testing.T) {
-	python, err := exec.LookPath("python")
+	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python not on PATH")
+		t.Skip("python3 not on PATH")
 	}
 	dir := t.TempDir()
 	relayPath := filepath.Join(dir, "awgm-relay.py")
@@ -422,7 +420,7 @@ def fake_wizard(cfg, method, path, body=None):
     return {}
 relay.local_wizard_request = fake_wizard
 
-def fake_commit(cfg, nick, raw_token):
+def fake_commit(nick, raw_token):
     events.append("commit:%%s" %% nick)
 relay.commit_existing_agent_token_hash = fake_commit
 relay.deferred_agent_token_valid = lambda cfg, raw_token: True
@@ -481,9 +479,9 @@ assert put_body["last_deploy"], put_body
 }
 
 func TestAWGMRelayPythonDeferredBootstrapDoesNotCompleteWithoutFreshBackendHeartbeat(t *testing.T) {
-	python, err := exec.LookPath("python")
+	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skip("python not on PATH")
+		t.Skip("python3 not on PATH")
 	}
 	dir := t.TempDir()
 	relayPath := filepath.Join(dir, "awgm-relay.py")
@@ -533,7 +531,7 @@ relay.ws_send = lambda *args, **kwargs: None
 relay.send_resize = lambda *args, **kwargs: None
 relay.login_terminal = lambda sock, cfg: ""
 relay.run_bootstrap = lambda sock, cfg: events.append("bootstrap")
-relay.commit_existing_agent_token_hash = lambda cfg, nick, raw_token: events.append("commit")
+relay.commit_existing_agent_token_hash = lambda nick, raw_token: events.append("commit")
 
 def fake_wizard(cfg, method, path, body=None):
     events.append("wizard:%%s:%%s" %% (method, path))
@@ -584,16 +582,5 @@ func TestAWGMRelayPythonSupportsDeferredBootstrap(t *testing.T) {
 }
 
 func TestAWGMRelayPythonCompiles(t *testing.T) {
-	python, err := exec.LookPath("python")
-	if err != nil {
-		t.Skip("python not on PATH")
-	}
-	path := filepath.Join(t.TempDir(), "awgm-relay.py")
-	if err := os.WriteFile(path, []byte(awgmVPSRelayPython), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(python, "-m", "py_compile", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("py_compile failed: %v\n%s", err, out)
-	}
+	compileDeferredPython(t, awgmVPSRelayPython)
 }
