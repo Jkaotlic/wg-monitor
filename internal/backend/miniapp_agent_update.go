@@ -466,8 +466,7 @@ func miniappFleetRolloutStatusHandler(d Deps) http.HandlerFunc {
 
 func miniappFleetRolloutCancelHandler(d Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := miniappAdminOrNotFound(d, w, r)
-		_ = actor
+		_, ok := miniappAdminOrNotFound(d, w, r)
 		if !ok {
 			return
 		}
@@ -488,15 +487,12 @@ func miniappFleetRolloutCancelHandler(d Deps) http.HandlerFunc {
 			writeMiniappRollout(w, d.DB, job)
 			return
 		}
-		engine, ok := miniappRolloutEngine(d, context.WithoutCancel(r.Context()), actor)
-		if !ok {
-			return
-		}
+		// Cancelling only changes the persisted rollout state.
+		engine := rollout.Engine{DB: d.DB}
 		if err := engine.Cancel(job.ID); err != nil {
 			writeMiniappDeployError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось отменить раскатку.")
 			return
 		}
-		job, _, _ = d.DB.Rollouts().Get(job.ID)
 		writeMiniappRollout(w, d.DB, job)
 	}
 }

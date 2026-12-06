@@ -19,10 +19,11 @@ vi.mock('../src/useCommand.js', () => ({
 const { RouterDetail } = await import('../src/screens/RouterDetail.jsx')
 const { AppContext } = await import('../src/appContext.js')
 
-async function mount(wide, actions = {}) {
+async function mount(wide, actions = {}, extraChecks = []) {
   // Фикстура роутера 1 несёт настоящие по форме тревоги (INCIDENTS).
   mocks.router = structuredClone(respond('GET', '/v1/miniapp/routers/1'))
   mocks.checks = structuredClone(respond('GET', '/v1/miniapp/routers/1/events'))
+  mocks.checks.checks.push(...extraChecks)
   const root = document.createElement('div')
   document.body.appendChild(root)
   await act(async () =>
@@ -79,6 +80,32 @@ it.each([true, false])('маршруты и перевыпуск доступн�
     buttons.find((button) => button.textContent.includes('Перевыпустить туннель')).click()
     expect(onOpenRoutes).toHaveBeenCalledTimes(1)
     expect(onOpenReplace).toHaveBeenCalledTimes(1)
+  } finally {
+    render(null, root)
+    root.remove()
+  }
+})
+
+it.each([
+  { name: 'предупреждение', status: 'ok', details: { low: true }, isAdmin: true, visible: true },
+  { name: 'критический статус без details', status: 'fail', isAdmin: true, visible: true },
+  { name: 'достаточно места', status: 'ok', details: { low: false }, isAdmin: true, visible: false },
+  { name: 'нет замера', status: 'ok', isAdmin: true, visible: false },
+  { name: 'оператор без прав администратора', status: 'ok', details: { low: true }, isAdmin: false, visible: false },
+])('быстрое действие Entware: $name', async ({ status, details, isAdmin, visible }) => {
+  const onOpenSpace = vi.fn()
+  const check = { check_name: 'entware_space', status, details, ts: new Date().toISOString() }
+  const root = await mount(false, { isAdmin, onOpenSpace }, [check])
+  try {
+    const button = [...root.querySelectorAll('button')]
+      .find((el) => el.textContent.includes('Мало места на накопителе Entware'))
+    if (visible) {
+      expect(button).toBeTruthy()
+      button.click()
+      expect(onOpenSpace).toHaveBeenCalledTimes(1)
+    } else {
+      expect(button).toBeUndefined()
+    }
   } finally {
     render(null, root)
     root.remove()

@@ -147,7 +147,7 @@ func miniappCheckFactsFrom(checkName, detailsJSON string) *miniappCheckFacts {
 
 // miniappCheckDetailsFrom — белый список details для проверок, чей ответ экран
 // строит из формы, а не из чисел. Ключи совпадают с агентом:
-// checks/dns_split.go и dnswatch/check.go (их тесты держат этот набор).
+// checks/dns_split.go, dnswatch/check.go и checks/entware_space.go.
 // Строки апстримов сторожа (foreign, ru, leftover, missing) несут адреса
 // серверов и наружу не идут.
 func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
@@ -158,6 +158,8 @@ func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 	case "resolver_guard":
 		strKeys = []string{"mode", "reason", "since", "idle_reason"}
 		boolKeys = []string{"idle", "ready"}
+	case "entware_space":
+		boolKeys = []string{"low"}
 	default:
 		return nil
 	}
@@ -176,9 +178,9 @@ func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 		}
 	}
 	for _, k := range boolKeys {
-		var b bool
-		if v, ok := raw[k]; ok && json.Unmarshal(v, &b) == nil {
-			out[k] = b
+		var b *bool
+		if v, ok := raw[k]; ok && json.Unmarshal(v, &b) == nil && b != nil {
+			out[k] = *b
 		}
 	}
 	if checkName == "dns_split" {

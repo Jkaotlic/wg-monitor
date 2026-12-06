@@ -466,6 +466,44 @@ func TestMiniappFleetRolloutIdleIsNormalEmptyResponse(t *testing.T) {
 	}
 }
 
+func TestMiniappFleetRolloutCancelWithoutPublicBaseURL(t *testing.T) {
+	d, routerID, configured, sink := agentUpdateTestMux(t)
+	if err := d.Users().UpdateLastSeen(routerID); err != nil {
+		t.Fatal(err)
+	}
+	start := fleetUpdate(t, configured, `{"confirm":"обновить"}`, 999)
+	var started miniappFleetAgentUpdateResp
+	if err := json.Unmarshal(start.Body.Bytes(), &started); err != nil || start.Code != http.StatusOK || started.Job.State != "canary_pending" {
+		t.Fatalf("start rollout: code=%d body=%s err=%v", start.Code, start.Body.String(), err)
+	}
+
+	unconfigured := NewMux(Deps{
+		DB:                  d,
+		CommandSink:         sink,
+		TelegramBotToken:    "test-bot-token",
+		TelegramAdminUserID: 999,
+	})
+	cancelURL := "/v1/miniapp/fleet/agent/rollout/cancel?job_id=" + started.Job.ID
+	if rec := postMiniappJSON(t, unconfigured, cancelURL, `{}`, 100); rec.Code != http.StatusNotFound {
+		t.Fatalf("non-admin cancel: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec := postMiniappJSON(t, unconfigured, cancelURL, `{}`, 999)
+	saved, _, err := d.Rollouts().Get(started.Job.ID)
+	if err != nil || saved.State != "cancelled" {
+		t.Errorf("stored rollout state=%q err=%v, want cancelled", saved.State, err)
+	}
+	var cancelled miniappFleetAgentUpdateResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &cancelled); err != nil || rec.Code != http.StatusOK ||
+		rec.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("cancel rollout: code=%d content type=%q body=%s err=%v",
+			rec.Code, rec.Header().Get("Content-Type"), rec.Body.String(), err)
+	}
+	if cancelled.Job.ID != started.Job.ID || cancelled.Job.State != "cancelled" ||
+		len(cancelled.Targets) != 1 || cancelled.Targets[0].RouterID != routerID || cancelled.Targets[0].Status != "queued" {
+		t.Fatalf("cancelled rollout response=%+v", cancelled)
+	}
+}
+
 func TestMiniappFleetUpdateSupersedesOlderPausedRollout(t *testing.T) {
 	d, onlineID, h, sink := agentUpdateTestMux(t)
 	if err := d.Users().UpdateLastSeen(onlineID); err != nil {

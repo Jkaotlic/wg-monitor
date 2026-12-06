@@ -23,6 +23,7 @@ func TestMiniappEventsCarriesCheckFacts(t *testing.T) {
 		"hydraroute":     `{"installed":true,"running":true,"routes_hrneo":26,"routes_ndms":2,"routes_static":0,"active_backend":"hydraroute","singbox_router_active":false}`,
 		"awg_manager":    `{"version":"2.17.2","firmware":"4.3.7","keenetic_os":"4.3.7","router_ip":"192.168.0.1","base_url":"http://192.168.0.1:2222"}`,
 		"external_reach": `{"targets_total":3,"targets_failed":[{"name":"ya.ru","err":"timeout"}],"targets_ok":["google.com","cloudflare.com"],"via_interface":"ISP"}`,
+		"entware_space":  `{"free_kb":8192,"total_kb":102400,"free_pct":8,"low":true}`,
 	}
 	for name, details := range seed {
 		if err := d.Events().Insert(ownedID, name, "ok", details, now); err != nil {
@@ -71,6 +72,11 @@ func TestMiniappEventsCarriesCheckFacts(t *testing.T) {
 	ext := byName["external_reach"].Facts
 	if ext == nil || ext.TargetsTotal == nil || *ext.TargetsTotal != 3 || ext.TargetsFailed == nil || *ext.TargetsFailed != 1 {
 		t.Fatalf("external_reach facts = %+v, want 3 цели и 1 провал", ext)
+	}
+
+	space := byName["entware_space"]
+	if space.Status != "ok" || len(space.Details) != 1 || space.Details["low"] != true {
+		t.Fatalf("entware_space status=%q details=%#v, want ok and only low=true", space.Status, space.Details)
 	}
 
 	body := rec.Body.String()
@@ -336,6 +342,32 @@ func TestMiniappCheckDetailsGuardBools(t *testing.T) {
 	}
 	if miniappCheckDetailsFrom("resolver_guard", "") != nil || miniappCheckDetailsFrom("dns", `{"mode":"x"}`) != nil {
 		t.Fatal("пустой details и чужая проверка -- nil")
+	}
+}
+
+func TestMiniappCheckDetailsEntwareSpaceLow(t *testing.T) {
+	tests := []struct {
+		name        string
+		detailsJSON string
+		want        any
+	}{
+		{name: "warning", detailsJSON: `{"low":true}`, want: true},
+		{name: "healthy", detailsJSON: `{"low":false}`, want: false},
+		{name: "unavailable", detailsJSON: `{"unavailable":true}`},
+		{name: "null", detailsJSON: `{"low":null}`},
+		{name: "invalid type", detailsJSON: `{"low":"true"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := miniappCheckDetailsFrom("entware_space", tt.detailsJSON)
+			if tt.want == nil {
+				if got != nil {
+					t.Fatalf("details = %#v, want nil", got)
+				}
+			} else if len(got) != 1 || got["low"] != tt.want {
+				t.Fatalf("details = %#v, want only low=%v", got, tt.want)
+			}
+		})
 	}
 }
 

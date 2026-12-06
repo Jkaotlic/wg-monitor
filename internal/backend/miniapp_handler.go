@@ -579,9 +579,8 @@ type miniappCheckStatus struct {
 	// список, а не details_json как есть; nil означает «агент не сказал», и
 	// подменять его нулями нельзя.
 	Facts *miniappCheckFacts `json:"facts,omitempty"`
-	// Details — те поля details_json, по которым экран рисует ответ словами
-	// (раздел «Раздельный DNS», строка «Свой DNS-сервер»). Тоже белый список
-	// (miniappCheckDetailsFrom), только для этих двух проверок.
+	// Details — поля из белого списка miniappCheckDetailsFrom для статусов
+	// раздельного DNS, своего DNS-сервера и предупреждения о месте в Entware.
 	Details map[string]any `json:"details,omitempty"`
 }
 
