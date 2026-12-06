@@ -1,4 +1,10 @@
 import contextlib, importlib.util, io, os, socket, sys, types, unittest
+import hashlib
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
 from unittest.mock import MagicMock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,6 +119,97 @@ class InstallModeTest(unittest.TestCase):
         self.assertIn("__WG_STEP__ arch_detected arm64", printed)
         self.assertNotIn(cfg["raw_token"], printed,
                           "raw token must never appear in relay stdout prints")
+
+
+class ConfigPublicationTest(unittest.TestCase):
+    def run_local_script(self, script, root, fail_chmod=False):
+        bin_path = root / "bin"
+        bin_path.mkdir()
+        chmod = shutil.which("chmod")
+        for name, text in {
+            "curl": '#!/bin/sh\nprintf mock-binary > "$4"\n',
+            "chmod": f'''#!/bin/sh
+case "$1:$2" in
+  600:"$TEST_ROOT"/*|0600:"$TEST_ROOT"/*)
+    [ ! -s "$2" ] || exit 78
+    [ "$TEST_FAIL_CHMOD" = false ] || exit 79
+    ;;
+esac
+exec '{chmod}' "$@"
+''',
+        }.items():
+            path = bin_path / name
+            path.write_text(text)
+            path.chmod(0o700)
+        return subprocess.run(
+            ["sh", "-c", "umask 022\n" + script],
+            env={**os.environ, "PATH": str(bin_path) + os.pathsep + os.environ.get("PATH", ""),
+                 "TEST_ROOT": str(root), "TEST_FAIL_CHMOD": str(fail_chmod).lower()},
+            capture_output=True, text=True, timeout=10,
+        )
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum unavailable")
+    def test_bootstrap_publishes_private_config_and_respects_deferred_start(self):
+        for fail_chmod in (False, True):
+            with self.subTest(fail_chmod=fail_chmod), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                opt = root / "opt"
+                config = opt / "etc/wg-monitor/config.yaml"
+                old = "agent:\n  nickname: router\nbackend:\n  token: old-fixture\n"
+                config.parent.mkdir(parents=True)
+                config.write_text(old)
+                config.chmod(0o644)
+                relay = load_relay()
+                script = relay.build_deferred_bootstrap_script({
+                    "nickname": "router", "target_version": "v0.13.8",
+                    "release_base": "https://backend.example.test/releases",
+                    "expected_sha": hashlib.sha256(b"mock-binary").hexdigest(),
+                    "init_script": "#!/bin/sh\ntouch \"$TEST_ROOT/service-started\"",
+                }, "https://backend.example.test", "new-fixture", "arm64", defer_start=True)
+                result = self.run_local_script(script.replace("/opt", str(opt)), root, fail_chmod)
+                if fail_chmod:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(config.read_text(), old)
+                    self.assertNotIn("__WG_STEP__ config_written", result.stdout)
+                    self.assertEqual(list(config.parent.iterdir()), [config])
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('token: "new-fixture"', config.read_text())
+                    self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+                    backups = list(config.parent.glob("config.yaml.bak-awgm-*"))
+                    self.assertEqual(len(backups), 1)
+                    self.assertEqual(backups[0].read_text(), old)
+                    self.assertEqual(stat.S_IMODE(backups[0].stat().st_mode), 0o600)
+                    self.assertIn("__WG_STEP__ config_written", result.stdout)
+                    self.assertIn("service start deferred", result.stdout)
+                self.assertFalse((root / "service-started").exists())
+
+    def test_terminal_bootstrap_leaves_unrelated_old_script_untouched(self):
+        relay = load_relay()
+        for fail_chmod in (False, True):
+            with self.subTest(fail_chmod=fail_chmod), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                old_stage = root / "wg-monitor-bootstrap.sh"
+                old_stage.write_text("unrelated fixture")
+
+                def execute_payload(_, payload):
+                    payload = payload.replace("/tmp/wg-monitor-bootstrap", str(root / "wg-monitor-bootstrap"))
+                    result = self.run_local_script(payload, root, fail_chmod)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    relay.ws_recv = lambda _: result.stdout
+
+                relay.send_input = execute_payload
+                config = {"bootstrap_script": 'touch "$TEST_ROOT/payload-ran"'}
+                with contextlib.redirect_stdout(io.StringIO()):
+                    if fail_chmod:
+                        with self.assertRaisesRegex(relay.RelayError, "bootstrap script failed: 1"):
+                            relay.run_bootstrap(object(), config)
+                    else:
+                        relay.run_bootstrap(object(), config)
+                self.assertTrue(old_stage.is_file(), "bootstrap removed an unrelated file")
+                self.assertEqual(old_stage.read_text(), "unrelated fixture")
+                self.assertEqual(list(root.glob("wg-monitor-bootstrap*")), [old_stage])
+                self.assertEqual((root / "payload-ran").is_file(), not fail_chmod)
 
 
 class LoginTerminalStepMarkerTest(unittest.TestCase):

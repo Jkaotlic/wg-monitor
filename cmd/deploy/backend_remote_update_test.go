@@ -190,10 +190,13 @@ func TestBackendUpdateTimerUsesLessAggressiveInterval(t *testing.T) {
 
 func TestDockerBackendUpdateRunnerKeepsUserDataLayout(t *testing.T) {
 	binary := backendDockerBinary("deploy")
-	got := userBackendUpdateService(binary, "/home/deploy/wg-monitor/config/backend.yaml",
+	got, err := userBackendUpdateService(binary, "/home/deploy/wg-monitor/config/backend.yaml",
 		"/home/deploy/wg-monitor/data/backend-update.json", "docker restart wg-monitor-backend >/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{
-		"ExecStart=/bin/sh -lc ", binary, "/home/deploy/wg-monitor/data/backend-update.json", "docker restart wg-monitor-backend",
+		"ExecStart=:/bin/sh -lc ", binary, "/home/deploy/wg-monitor/data/backend-update.json", "docker restart wg-monitor-backend",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in user Docker service:\n%s", want, got)
@@ -201,6 +204,44 @@ func TestDockerBackendUpdateRunnerKeepsUserDataLayout(t *testing.T) {
 	}
 	if strings.Contains(got, "--status-file") {
 		t.Fatal("user Docker runner must keep the existing status path")
+	}
+}
+
+func TestDockerBackendUpdateRunnerPreservesLiteralArguments(t *testing.T) {
+	got, err := userBackendUpdateService(
+		"/home/deploy/100% ready/bin/wg-monitor-backend",
+		`/home/deploy/Work Files/config/"west".yaml`,
+		"/home/deploy/Work Files/data/pending-$HOME.json",
+		"docker restart wg-monitor-backend >/dev/null",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `ExecStart=:/bin/sh -lc "exec \"$@\"" wg-monitor-backend-update "/home/deploy/100%% ready/bin/wg-monitor-backend" backend-update-runner --config "/home/deploy/Work Files/config/\"west\".yaml" --pending-file "/home/deploy/Work Files/data/pending-$HOME.json" --binary "/home/deploy/100%% ready/bin/wg-monitor-backend" --restart-cmd "docker restart wg-monitor-backend >/dev/null"`
+	if !strings.Contains(got, "\n"+want+"\n") {
+		t.Fatalf("expected a single systemd command passing literal paths via argv, got:\n%s", got)
+	}
+}
+
+func TestDockerBackendUpdateRunnerRejectsInvalidSettings(t *testing.T) {
+	const binary = "/home/deploy/wg-monitor/bin/wg-monitor-backend"
+	const config = "/home/deploy/wg-monitor/config/backend.yaml"
+	const pending = "/home/deploy/wg-monitor/data/backend-update.json"
+	const restart = "docker restart wg-monitor-backend >/dev/null"
+	for _, tt := range []struct {
+		name, binary, config, pending, restart string
+	}{
+		{"relative binary", "bin/wg-monitor-backend", config, pending, restart},
+		{"config with control character", binary, "/home/deploy/wg-monitor/config/work\tfiles.yaml", pending, restart},
+		{"missing pending file", binary, config, "", restart},
+		{"missing restart command", binary, config, pending, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := userBackendUpdateService(tt.binary, tt.config, tt.pending, tt.restart)
+			if got != "" || err == nil {
+				t.Fatalf("want empty unit and validation error, got %d bytes, error %v", len(got), err)
+			}
+		})
 	}
 }
 

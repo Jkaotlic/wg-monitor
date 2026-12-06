@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -271,6 +274,51 @@ func TestAWGMTerminalPromptAction(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := awgmTerminalPromptAction(tt.text); got != tt.want {
 				t.Fatalf("awgmTerminalPromptAction(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAWGMTerminalBootstrapUsesPrivateStagingAndKeepsExitStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, exit, marker string
+		ran                        bool
+	}{
+		{name: "success", exit: "0", marker: "0", ran: true},
+		{name: "script failure", exit: "7", marker: "7", ran: true},
+		{name: "mktemp failure", before: "mktemp() { return 1; }\n", marker: "1"},
+		{name: "chmod failure", before: `chmod() { if [ -s "$2" ]; then echo fixture-premature-write; fi; return 1; }` + "\n", exit: "0", marker: "1"},
+		{name: "script write failure", before: "cat() { return 1; }\n", marker: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			oldStage := filepath.Join(dir, "wg-monitor-bootstrap.sh")
+			if err := os.WriteFile(oldStage, []byte("unrelated fixture"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			script := `case "$(ls -ld "$0")" in -rw-------*) ;; *) exit 42 ;; esac
+echo fixture-body-ran
+exit ` + tc.exit
+			payload := awgmTerminalBootstrapInput(script)
+			payload = strings.ReplaceAll(payload, "/tmp/wg-monitor-bootstrap.XXXXXX", shellQuote(filepath.Join(dir, "wg-monitor-bootstrap.XXXXXX")))
+			payload = strings.ReplaceAll(payload, "/tmp/wg-monitor-bootstrap.sh", shellQuote(oldStage))
+			cmd := exec.Command("sh")
+			cmd.Stdin = strings.NewReader(tc.before + payload)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("terminal wrapper stopped before reporting status: %v, %s", err, out)
+			}
+			if strings.Contains(string(out), "fixture-body-ran") != tc.ran || strings.Contains(string(out), "fixture-premature-write") {
+				t.Fatalf("unexpected payload execution: %q", out)
+			}
+			if !strings.HasSuffix(string(out), "__WG_MONITOR_DONE__"+tc.marker+"\n") {
+				t.Fatalf("bootstrap exit status was not relayed: %q", out)
+			}
+			if got, err := os.ReadFile(oldStage); err != nil || string(got) != "unrelated fixture" {
+				t.Fatal("existing unrelated script changed")
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatal("temporary bootstrap script was not cleaned up")
 			}
 		})
 	}

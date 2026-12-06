@@ -25,7 +25,7 @@ func TestReplaceAgentConfigBackendURLRewritesAndPreservesRest(t *testing.T) {
 	if !changed {
 		t.Fatal("expected changed=true")
 	}
-	if !strings.Contains(out, "url: https://wg.client-c.example") {
+	if !strings.Contains(out, `url: "https://wg.client-c.example"`) {
 		t.Fatalf("new url not written:\n%s", out)
 	}
 	// Token + other sections preserved; old URL gone.
@@ -39,12 +39,12 @@ func TestReplaceAgentConfigBackendURLRewritesAndPreservesRest(t *testing.T) {
 }
 
 func TestReplaceAgentConfigBackendURLNoChangeWhenAlreadyCorrect(t *testing.T) {
-	_, changed, err := replaceAgentConfigBackendURL(reviveSampleConfig, "https://wgmonitor.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if changed {
-		t.Fatal("expected changed=false when url already matches")
+	const endpoint = "https://wgmonitor.example.com"
+	for _, cfg := range []string{reviveSampleConfig, strings.Replace(reviveSampleConfig, "url: "+endpoint, `url: "`+endpoint+`"`, 1)} {
+		out, changed, err := replaceAgentConfigBackendURL(cfg, endpoint)
+		if err != nil || changed || out != cfg {
+			t.Fatalf("already matched URL changed: changed=%v err=%v", changed, err)
+		}
 	}
 }
 
@@ -55,7 +55,7 @@ func TestReplaceAgentConfigBackendURLOnlyTouchesBackendSection(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	if !strings.Contains(out, "url: https://new.example") {
+	if !strings.Contains(out, `url: "https://new.example"`) {
 		t.Fatalf("backend url not updated:\n%s", out)
 	}
 	if !strings.Contains(out, "url: http://127.0.0.1:2222") {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/provision"
+	"github.com/Jkaotlic/wg-monitor/internal/installtmpl"
 )
 
 // This file holds the revive/repoint support the provisioning engine's
@@ -59,17 +60,41 @@ type awgmReviveJob struct {
 // only ever fires on the real output line, never the reflected input.
 func buildReviveScript(newBackendURL string) string {
 	return `set -e
-CFG=/opt/etc/wg-monitor/config.yaml
+CONFIG=/opt/etc/wg-monitor/config.yaml
+CONFIG_BACKUP=revive
+CONFIG_BYTES=
 NEW=` + shellSingleQuote(newBackendURL) + `
-[ -f "$CFG" ] || { echo "config.yaml missing on router"; exit 1; }
-cp -p "$CFG" "$CFG.bak-revive-$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
-awk -v new="$NEW" '
-/^[^ \t#]/ { inb = ($0 ~ /^backend:[ \t]*$/) ? 1 : 0 }
-inb && !done && $0 ~ /^[ \t]+url:/ { match($0, /^[ \t]+/); printf "%surl: %s\n", substr($0, 1, RLENGTH), new; done=1; next }
+NEW_YAML=` + shellSingleQuote(yamlQuoted(newBackendURL)) + `
+[ -f "$CONFIG" ] && [ ! -L "$CONFIG" ] || { echo "config.yaml missing or not a regular file on router"; exit 1; }
+(
+    umask 077
+    rewrite_tmp=$(mktemp "$CONFIG.rewrite.XXXXXX")
+    trap 'rm -f "$rewrite_tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    chmod 600 "$rewrite_tmp"
+    if ! NEW_YAML="$NEW_YAML" awk '
+/^[^ \t\r#]/ {
+    inb = ($0 ~ /^backend:[ \t]*(#.*)?\r?$/)
+    if (inb) { sections++; indent = 0 }
+}
+inb && /^[ \t]+[^ \t\r#]/ {
+    match($0, /^[ \t]+/)
+    if (!indent) indent = RLENGTH
+    if (RLENGTH == indent && substr($0, indent + 1) ~ /^url:/) {
+        printf "%surl: %s\n", substr($0, 1, indent), ENVIRON["NEW_YAML"]
+        urls++
+        next
+    }
+}
 { print }
-' "$CFG" > "$CFG.tmp" && mv "$CFG.tmp" "$CFG"
+END { if (sections != 1 || urls != 1) exit 2 }
+' "$CONFIG" > "$rewrite_tmp"; then
+        echo 'Could not rewrite a unique backend.url in agent config' >&2
+        exit 1
+    fi
+` + strings.TrimSpace(installtmpl.AgentConfigWriteScript) + ` < "$rewrite_tmp"
+)
 echo ` + provision.StepMarker + ` ` + provision.StepBackendURLRewrite + `
-chmod 600 "$CFG"
 echo "backend.url -> $NEW"
 /opt/etc/init.d/S99wg-monitor restart
 echo ` + provision.StepMarker + ` ` + provision.StepServiceRestarted + `

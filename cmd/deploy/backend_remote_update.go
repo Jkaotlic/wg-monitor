@@ -7,8 +7,11 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const maxBackendHealthResponseBytes = 64 << 10
@@ -106,12 +109,18 @@ func decodeBackendHealthVersion(r io.Reader) (string, error) {
 }
 
 func installUserBackendUpdateRunner(s *SSH, user string, plan backendSwapPlan) error {
+	if !systemdAccountRe.MatchString(user) {
+		return fmt.Errorf("backend update runner requires a valid service account name")
+	}
 	base := path.Dir(path.Dir(plan.RemotePath))
-	service := userBackendUpdateService(
+	service, err := userBackendUpdateService(
 		plan.RemotePath,
 		base+"/config/backend.yaml",
 		base+"/data/backend-update.json",
 		"docker restart wg-monitor-backend >/dev/null")
+	if err != nil {
+		return err
+	}
 	timer := backendUpdateTimer("wg-monitor-backend-update.service")
 	unitDir := userHome(user) + "/.config/systemd/user"
 	if err := stepEnsureDir(s, shellSingleQuote(unitDir), ""); err != nil {
@@ -126,7 +135,7 @@ func installUserBackendUpdateRunner(s *SSH, user string, plan backendSwapPlan) e
 	if _, err := s.MustRun(backendUpdateLingerCommand(user)); err != nil {
 		return fmt.Errorf("enable linger for %s: %w", user, err)
 	}
-	_, err := s.MustRun("uid=$(id -u); export XDG_RUNTIME_DIR=/run/user/$uid; systemctl --user daemon-reload && systemctl --user enable --now wg-monitor-backend-update.timer")
+	_, err = s.MustRun("uid=$(id -u); export XDG_RUNTIME_DIR=/run/user/$uid; systemctl --user daemon-reload && systemctl --user enable --now wg-monitor-backend-update.timer")
 	return err
 }
 
@@ -134,16 +143,27 @@ func backendUpdateLingerCommand(user string) string {
 	return "loginctl enable-linger " + shellSingleQuote(user)
 }
 
-func userBackendUpdateService(binary, config, pending, restartCmd string) string {
-	cmd := fmt.Sprintf("%s backend-update-runner --config %s --pending-file %s --binary %s --restart-cmd %q",
-		shellSingleQuote(binary), shellSingleQuote(config), shellSingleQuote(pending), shellSingleQuote(binary), restartCmd)
+func userBackendUpdateService(binary, config, pending, restartCmd string) (string, error) {
+	validWord := func(s string) bool { return utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) == -1 }
+	for _, field := range []struct{ name, value string }{{"binary", binary}, {"config", config}, {"pending file", pending}} {
+		if !path.IsAbs(field.value) || !validWord(field.value) {
+			return "", fmt.Errorf("backend update runner %s must be an absolute path without control characters", field.name)
+		}
+	}
+	if strings.TrimSpace(restartCmd) == "" || !validWord(restartCmd) {
+		return "", fmt.Errorf("backend update runner requires a restart command without control characters")
+	}
+	// Preserve the login PATH for Docker. The shell's script is fixed and
+	// passes the systemd arguments verbatim. ':' disables environment
+	// expansion, while '%%' encodes a literal percent in a unit specifier.
+	quote := func(s string) string { return strconv.Quote(strings.ReplaceAll(s, "%", "%%")) }
 	return fmt.Sprintf(`[Unit]
 Description=wg-monitor remote backend update runner
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -lc %s
-`, shellSingleQuote(cmd))
+ExecStart=:/bin/sh -lc "exec \"$@\"" wg-monitor-backend-update %s backend-update-runner --config %s --pending-file %s --binary %s --restart-cmd %s
+`, quote(binary), quote(config), quote(pending), quote(binary), quote(restartCmd)), nil
 }
 
 func backendUpdateTimer(service string) string {

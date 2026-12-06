@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"fmt"
+	"net/mail"
 	"regexp"
 	"strings"
 	"text/template"
+	"unicode"
 )
 
 //go:embed templates
@@ -58,7 +61,7 @@ func renderTemplate(name string, data any) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read embedded template %s: %w", name, err)
 	}
-	t, err := template.New(name).Parse(string(raw))
+	t, err := template.New(name).Funcs(template.FuncMap{"yamlScalar": yamlScalar}).Parse(string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", name, err)
 	}
@@ -67,6 +70,16 @@ func renderTemplate(name string, data any) ([]byte, error) {
 		return nil, fmt.Errorf("execute %s: %w", name, err)
 	}
 	return buf.Bytes(), nil
+}
+
+func yamlScalar(value string) string {
+	// A JSON string is a YAML double-quoted scalar. Keep punctuation in URLs
+	// literal so line-oriented maintenance on Entware can read it as well.
+	var quoted bytes.Buffer
+	enc := json.NewEncoder(&quoted)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(value)
+	return strings.TrimSuffix(quoted.String(), "\n")
 }
 
 func RenderBackendYAML(p BackendParams) ([]byte, error) {
@@ -78,52 +91,95 @@ func RenderAgentYAML(p AgentParams) ([]byte, error) {
 }
 
 func RenderCaddyfile(p CaddyParams) ([]byte, error) {
+	host := strings.TrimSuffix(p.Domain, ".")
+	if len(host) > 253 {
+		return nil, fmt.Errorf("expected a DNS hostname for the Caddy domain")
+	}
+	for _, label := range strings.Split(host, ".") {
+		if !caddyHostLabel.MatchString(label) {
+			return nil, fmt.Errorf("expected a DNS hostname for the Caddy domain")
+		}
+	}
+	// This directive takes one literal mailbox. Exclude Caddyfile delimiters
+	// and substitutions before parsing the address.
+	addr, err := mail.ParseAddress(p.Email)
+	if err != nil || addr.Address != p.Email || addr.Name != "" ||
+		strings.ContainsAny(p.Email, "{}\\\"`#") ||
+		strings.ContainsFunc(p.Email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return nil, fmt.Errorf("expected a single plain mailbox address for Caddy email")
+	}
 	return renderTemplate("Caddyfile.tmpl", p)
 }
 
-// Значения уходят в строку ExecStart без кавычек: пробел или перевод строки
-// в них стал бы новым аргументом или новой директивой юнита.
+var caddyHostLabel = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// Backup units interpolate paths without quoting in ExecStart and
+// ReadWritePaths. Accept only one literal absolute path per field.
 var (
 	backupOffsiteTargetRe = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._\[\]:-]+:[A-Za-z0-9._~/+-]+$`)
-	backupOffsiteKeyRe    = regexp.MustCompile(`^/[A-Za-z0-9._/+-]+$`)
+	backupUnitPathRe      = regexp.MustCompile(`^/[A-Za-z0-9._/+-]+$`)
+	systemdAccountRe      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 )
 
 func RenderBackupService(p BackupServiceParams) ([]byte, error) {
+	p = backupServiceDefaults(p)
+	if err := validateBackupUnitSettings(p); err != nil {
+		return nil, err
+	}
+	if !backupUnitPathRe.MatchString(p.OperatorVault) {
+		return nil, fmt.Errorf("backup unit OperatorVault must be a single absolute path")
+	}
 	p.OffsiteSCP, p.OffsiteKey = strings.TrimSpace(p.OffsiteSCP), strings.TrimSpace(p.OffsiteKey)
 	if p.OffsiteSCP != "" || p.OffsiteKey != "" {
-		if !backupOffsiteTargetRe.MatchString(p.OffsiteSCP) {
-			return nil, fmt.Errorf("backup offsite target must look like user@host:/path without spaces, got %q", p.OffsiteSCP)
+		if strings.HasPrefix(p.OffsiteSCP, "-") || !backupOffsiteTargetRe.MatchString(p.OffsiteSCP) {
+			return nil, fmt.Errorf("backup offsite target must look like user@host:/path without spaces")
 		}
-		if !backupOffsiteKeyRe.MatchString(p.OffsiteKey) {
-			return nil, fmt.Errorf("backup offsite key must be an absolute path without spaces, got %q", p.OffsiteKey)
-		}
-	}
-	for _, pair := range [][2]string{
-		{"User", p.User}, {"Group", p.Group}, {"BinaryPath", p.BinaryPath},
-		{"ConfigPath", p.ConfigPath}, {"PassphrasePath", p.PassphrasePath},
-		{"OperatorVault", p.OperatorVault}, {"OutDir", p.OutDir},
-		{"LayoutRoot", p.LayoutRoot}, {"ReadWritePath", p.ReadWritePath},
-	} {
-		if strings.HasPrefix(strings.TrimSpace(pair[1]), "-") {
-			return nil, fmt.Errorf("backup service %s must not start with '-': %q", pair[0], pair[1])
+		if !backupUnitPathRe.MatchString(p.OffsiteKey) {
+			return nil, fmt.Errorf("backup offsite key must be a single absolute path")
 		}
 	}
-	return renderTemplate("wg-monitor-backup.service.tmpl", backupServiceDefaults(p))
+	return renderTemplate("wg-monitor-backup.service.tmpl", p)
 }
 
 // RenderBackupVerifyService -- служба еженедельной проверки восстановления.
 func RenderBackupVerifyService(p BackupServiceParams) ([]byte, error) {
-	for _, pair := range [][2]string{
-		{"User", p.User}, {"Group", p.Group}, {"BinaryPath", p.BinaryPath},
-		{"ConfigPath", p.ConfigPath}, {"PassphrasePath", p.PassphrasePath},
-		{"OperatorVault", p.OperatorVault}, {"OutDir", p.OutDir},
-		{"LayoutRoot", p.LayoutRoot}, {"ReadWritePath", p.ReadWritePath},
-	} {
-		if strings.HasPrefix(strings.TrimSpace(pair[1]), "-") {
-			return nil, fmt.Errorf("backup verify service %s must not start with '-': %q", pair[0], pair[1])
+	p = backupServiceDefaults(p)
+	if err := validateBackupUnitSettings(p); err != nil {
+		return nil, err
+	}
+	return renderTemplate("wg-monitor-backup-verify.service.tmpl", p)
+}
+
+func validateBackupUnitSettings(p BackupServiceParams) error {
+	type field struct{ name, value string }
+	if !p.OmitUserGroup {
+		for _, field := range []field{{"User", p.User}, {"Group", p.Group}} {
+			if !systemdAccountRe.MatchString(field.value) {
+				return fmt.Errorf("backup unit %s must be a valid service account name or ID", field.name)
+			}
 		}
 	}
-	return renderTemplate("wg-monitor-backup-verify.service.tmpl", backupServiceDefaults(p))
+	paths := []field{
+		{"BinaryPath", p.BinaryPath}, {"ConfigPath", p.ConfigPath},
+		{"PassphrasePath", p.PassphrasePath}, {"OutDir", p.OutDir},
+	}
+	if p.LayoutRoot != "" {
+		paths = append(paths, field{"LayoutRoot", p.LayoutRoot})
+	}
+	if !p.OmitHardening {
+		paths = append(paths, field{"ReadWritePath", p.ReadWritePath})
+		switch p.ProtectHomeMode {
+		case "0", "1", "yes", "y", "no", "n", "true", "t", "false", "f", "on", "off", "read-only", "tmpfs":
+		default:
+			return fmt.Errorf("backup unit ProtectHomeMode must be a systemd boolean, read-only, or tmpfs")
+		}
+	}
+	for _, field := range paths {
+		if !backupUnitPathRe.MatchString(field.value) {
+			return fmt.Errorf("backup unit %s must be a single absolute path", field.name)
+		}
+	}
+	return nil
 }
 
 func backupServiceDefaults(p BackupServiceParams) BackupServiceParams {

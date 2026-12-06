@@ -1,10 +1,68 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestAWGMBootstrapPublishesConfigWithPrivateMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX file modes")
+	}
+	if _, err := exec.LookPath("sha256sum"); err != nil {
+		t.Skip("requires sha256sum")
+	}
+	dir := t.TempDir()
+	const binary = "fixture binary"
+	script, err := RenderAWGMBootstrapScript(AWGMBootstrapParams{
+		Nickname: "fixture", BackendURL: "https://monitor.example.test", RawToken: "fixture-token",
+		Version: "v1.0.0", DownloadURL: "https://example.test/fixture", ChecksumName: "fixture",
+		ExpectedSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(binary))), DeferStart: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fetch = `fetch "$DOWNLOAD_URL" "$TMP_BIN"`
+	if !strings.Contains(script, fetch) {
+		t.Fatal("download fixture no longer matches bootstrap")
+	}
+	parts := strings.SplitN(script, "WG_MONITOR_AGENT_CONFIG", 3)
+	if len(parts) != 3 {
+		t.Fatal("config here-document absent from bootstrap")
+	}
+	parts[0] = strings.ReplaceAll(parts[0], "/opt", dir)
+	parts[2] = strings.ReplaceAll(parts[2], "/opt", dir)
+	script = strings.Join(parts, "WG_MONITOR_AGENT_CONFIG")
+	script = strings.Replace(script, fetch, `printf '%s' 'fixture binary' > "$TMP_BIN"`, 1)
+	const observeMove = `#!/bin/sh
+if [ "$1" = -f ]; then shift; fi
+if [ "$2" = "$FIXTURE_CONFIG" ]; then
+    ls -ld "$1" | cut -c1-10 > "$FIXTURE_MODE"
+fi
+exec /bin/mv "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "mv"), []byte(observeMove), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(dir, "etc/wg-monitor/config.yaml")
+	modeFile := filepath.Join(dir, "mode")
+	cmd := exec.Command("/bin/sh", "-c", "umask 022\n"+script)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FIXTURE_CONFIG="+config, "FIXTURE_MODE="+modeFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bootstrap fixture: %v\n%s", err, out)
+	}
+	mode, err := os.ReadFile(modeFile)
+	if err != nil || strings.TrimSpace(string(mode)) != "-rw-------" {
+		t.Fatalf("config mode at publication: %q, err=%v", mode, err)
+	}
+}
 
 func TestRenderAWGMBootstrapScriptContainsInstallPaths(t *testing.T) {
 	rawToken := strings.Repeat("a", 64)
@@ -20,7 +78,7 @@ func TestRenderAWGMBootstrapScriptContainsInstallPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderAWGMBootstrapScript: %v", err)
 	}
-	for _, want := range []string{"/opt/etc/wg-monitor/config.yaml", "/opt/bin/wg-monitor", "/opt/etc/init.d/S99wg-monitor", "agent:", "nickname: testkeen"} {
+	for _, want := range []string{"/opt/etc/wg-monitor/config.yaml", "/opt/bin/wg-monitor", "/opt/etc/init.d/S99wg-monitor", "agent:", `nickname: "testkeen"`} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("script missing %q:\n%s", want, script)
 		}

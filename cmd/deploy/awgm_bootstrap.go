@@ -25,6 +25,8 @@ type awgmBootstrapTemplateParams struct {
 	ChecksumNameQ string
 	ExpectedSHAQ  string
 	AgentConfig   string
+	ConfigBytes   int
+	ConfigWriter  string
 	InitScript    string
 	StartBlock    string
 }
@@ -44,13 +46,16 @@ func RenderAWGMBootstrapScript(p AWGMBootstrapParams) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	config := strings.TrimRight(string(agentYAML), "\n")
 	raw, err := renderTemplate("awgm-bootstrap.sh.tmpl", awgmBootstrapTemplateParams{
 		NicknameQ:     shellQuote(p.Nickname),
 		VersionQ:      shellQuote(p.Version),
 		DownloadURLQ:  shellQuote(p.DownloadURL),
 		ChecksumNameQ: shellQuote(p.ChecksumName),
 		ExpectedSHAQ:  shellQuote(p.ExpectedSHA),
-		AgentConfig:   strings.TrimRight(string(agentYAML), "\n"),
+		AgentConfig:   config,
+		ConfigBytes:   len(config) + 1, // The here-document adds a newline.
+		ConfigWriter:  installtmpl.AgentConfigWriteScript,
 		InitScript:    installtmpl.InitScript(),
 		StartBlock:    awgmBootstrapStartBlock(!p.DeferStart),
 	})

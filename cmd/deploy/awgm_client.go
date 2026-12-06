@@ -231,13 +231,7 @@ func (c *AWGMClient) RunTerminalScriptWithLogin(ctx context.Context, script, log
 	}
 
 	const marker = "__WG_MONITOR_DONE__"
-	payload := "(umask 077; cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n" +
-		script + "\nWG_MONITOR_BOOTSTRAP\n)\n" +
-		"sh /tmp/wg-monitor-bootstrap.sh\n" +
-		"rc=$?\n" +
-		"rm -f /tmp/wg-monitor-bootstrap.sh\n" +
-		"printf '__WG_MONITOR_''DONE__%d\\n' \"$rc\"\n"
-	if err := awgmTerminalSendInput(ws, payload); err != nil {
+	if err := awgmTerminalSendInput(ws, awgmTerminalBootstrapInput(script)); err != nil {
 		return TerminalRunResult{}, fmt.Errorf("awgm terminal send: %w", err)
 	}
 
@@ -257,6 +251,23 @@ func (c *AWGMClient) RunTerminalScriptWithLogin(ctx context.Context, script, log
 			return TerminalRunResult{Output: out.String()}, err
 		}
 	}
+}
+
+func awgmTerminalBootstrapInput(script string) string {
+	return `rc=0
+(
+umask 077
+bootstrap=$(mktemp /tmp/wg-monitor-bootstrap.XXXXXX) || exit 1
+trap 'rm -f "$bootstrap"' EXIT
+trap 'exit 1' HUP INT TERM
+chmod 600 "$bootstrap" || exit 1
+cat >"$bootstrap" <<'WG_MONITOR_BOOTSTRAP' || exit 1
+` + script + `
+WG_MONITOR_BOOTSTRAP
+sh "$bootstrap"
+) || rc=$?
+printf '__WG_MONITOR_''DONE__%d\n' "$rc"
+`
 }
 
 func awgmInsecureTLS() bool {

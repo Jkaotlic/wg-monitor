@@ -670,16 +670,23 @@ fi
 
 mkdir -p /opt/etc/wg-monitor /opt/var/wg-monitor /opt/var/run /opt/tmp /opt/bin /opt/etc/init.d
 
-if [ -f "$CONFIG" ]; then
-    existing_nickname=$(
-        sed -n 's/^[[:space:]]*nickname:[[:space:]]*//p' "$CONFIG" | head -n 1 |
-            sed 's/[[:space:]]*$//' | sed 's/^"//; s/"$//' | sed "s/^'//; s/'$//"
-    )
-    if [ "$existing_nickname" != "$NICKNAME" ]; then
-        echo "Refusing to overwrite $CONFIG: existing agent.nickname (${existing_nickname:-missing}) is not $NICKNAME"
+check_existing_config() {
+    if [ -L "$CONFIG" ] || { [ -e "$CONFIG" ] && [ ! -f "$CONFIG" ]; }; then
+        echo "Refusing to overwrite $CONFIG: expected a regular config file"
         exit 11
     fi
-fi
+    if [ -f "$CONFIG" ]; then
+        existing_nickname=$(
+            sed -n 's/^[[:space:]]*nickname:[[:space:]]*//p' "$CONFIG" | head -n 1 |
+                sed 's/[[:space:]]*$//' | sed 's/^"//; s/"$//' | sed "s/^'//; s/'$//"
+        )
+        if [ "$existing_nickname" != "$NICKNAME" ]; then
+            echo "Refusing to overwrite $CONFIG: existing agent.nickname (${existing_nickname:-missing}) is not $NICKNAME"
+            exit 11
+        fi
+    fi
+}
+check_existing_config
 
 %s
 
@@ -694,11 +701,25 @@ if [ "$got" != "$EXPECTED_SHA" ]; then
 fi
 echo __WG_STEP__ checksum_ok
 
-cat >"$CONFIG.tmp" <<'WG_MONITOR_AGENT_CONFIG'
+(
+    umask 077
+    config_tmp=$(mktemp "$CONFIG.XXXXXX")
+    config_backup=''
+    trap 'rm -f "$config_tmp"; if [ -n "$config_backup" ]; then rm -f "$config_backup"; fi' EXIT
+    trap 'exit 1' HUP INT TERM
+    chmod 600 "$config_tmp"
+    cat > "$config_tmp" <<'WG_MONITOR_AGENT_CONFIG'
 %s
 WG_MONITOR_AGENT_CONFIG
-mv "$CONFIG.tmp" "$CONFIG"
-chmod 600 "$CONFIG"
+    check_existing_config
+    if [ -f "$CONFIG" ]; then
+        config_backup=$(mktemp "$CONFIG.bak-awgm-$(date +%%Y%%m%%d%%H%%M%%S).XXXXXX")
+        chmod 600 "$config_backup"
+        cat "$CONFIG" > "$config_backup"
+        config_backup=''
+    fi
+    mv -f "$config_tmp" "$CONFIG"
+)
 echo __WG_STEP__ config_written
 
 cat >"$INIT.tmp" <<'WG_MONITOR_INIT'
@@ -1001,12 +1022,17 @@ def run_bootstrap(sock, cfg):
     marker_re = re.compile(r"(?m)^" + re.escape(MARKER) + r"([0-9]{1,3})\r?\n")
     max_marker_line = len(MARKER) + 4
     payload = (
-        "(umask 077; cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n"
+        "rc=0\n(\n"
+        "umask 077\n"
+        "bootstrap=$(mktemp /tmp/wg-monitor-bootstrap.XXXXXX) || exit 1\n"
+        "trap 'rm -f \"$bootstrap\"' EXIT\n"
+        "trap 'exit 1' HUP INT TERM\n"
+        "chmod 600 \"$bootstrap\" || exit 1\n"
+        "cat >\"$bootstrap\" <<'WG_MONITOR_BOOTSTRAP' || exit 1\n"
         + script
-        + "\nWG_MONITOR_BOOTSTRAP\n)\n"
-        + "sh /tmp/wg-monitor-bootstrap.sh\n"
-        + "rc=$?\n"
-        + "rm -f /tmp/wg-monitor-bootstrap.sh\n"
+        + "\nWG_MONITOR_BOOTSTRAP\n"
+        + "sh \"$bootstrap\"\n"
+        + ") || rc=$?\n"
         + "printf '__WG_MONITOR_''DONE__%d\\n' \"$rc\"\n"
     )
     send_input(sock, payload)

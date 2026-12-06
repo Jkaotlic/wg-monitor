@@ -57,9 +57,9 @@ func TestRenderAgentYAML(t *testing.T) {
 	}
 	s := string(got)
 	for _, want := range []string{
-		"url: https://example.com",
+		`url: "https://example.com"`,
 		`token: "feedface"`,
-		"nickname: router1",
+		`nickname: "router1"`,
 		"external_reach:",
 		"enabled: true",
 		"bind_to_default: true",
@@ -90,6 +90,50 @@ func TestRenderCaddyfile(t *testing.T) {
 	}
 	if !strings.Contains(s, "email admin@example.com") {
 		t.Errorf("Caddyfile missing email")
+	}
+}
+
+func TestDeploymentYAMLScalarRoundTrip(t *testing.T) {
+	const endpoint = `https://example.test/path?label="fixture"`
+	const token = `fixture"a\b:#c`
+	got, err := RenderAgentYAML(AgentParams{BackendURL: endpoint, Token: token, Nickname: "null"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agent struct {
+		Backend struct{ URL, Token string }
+		Agent   struct{ Nickname string }
+	}
+	if err := yaml.Unmarshal(got, &agent); err != nil {
+		t.Fatalf("parse agent YAML: %v", err)
+	}
+	if agent.Backend.URL != endpoint || agent.Backend.Token != token || agent.Agent.Nickname != "null" {
+		t.Fatal("agent YAML changed a string value")
+	}
+
+	got, err = RenderBackendYAML(BackendParams{PublicBaseURL: endpoint, AdminUserID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backend struct {
+		PublicBaseURL string `yaml:"public_base_url"`
+	}
+	if err := yaml.Unmarshal(got, &backend); err != nil || backend.PublicBaseURL != endpoint {
+		t.Fatalf("public_base_url did not round-trip: %v", err)
+	}
+}
+
+func TestRenderCaddyfileRequiresSingleHostAndMailbox(t *testing.T) {
+	for _, params := range []CaddyParams{
+		{Domain: "example.test extra", Email: "ops@example.test"},
+		{Domain: "example.test\n", Email: "ops@example.test"},
+		{Domain: "https://example.test", Email: "ops@example.test"},
+		{Domain: "example.test", Email: "Ops Team <ops@example.test>"},
+		{Domain: "example.test", Email: "ops@example.test\n"},
+	} {
+		if _, err := RenderCaddyfile(params); err == nil {
+			t.Errorf("accepted invalid Caddy parameters: %+v", params)
+		}
 	}
 }
 

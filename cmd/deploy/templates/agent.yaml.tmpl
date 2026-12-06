@@ -1,9 +1,9 @@
 backend:
-  url: {{.BackendURL}}
-  token: "{{.Token}}"
+  url: {{yamlScalar .BackendURL}}
+  token: {{yamlScalar .Token}}
 
 agent:
-  nickname: {{.Nickname}}
+  nickname: {{yamlScalar .Nickname}}
   interval_sec: 60
 
 awg_manager:

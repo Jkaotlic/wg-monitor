@@ -782,6 +782,10 @@ func restoreBackupToNewVPS(state *State, secrets *SecretStore, dl *Downloader, b
 	if botToken == "" || state.Backend.Host == "" || state.Backend.Domain == "" {
 		return fmt.Errorf("missing required new VPS/domain/bot token fields")
 	}
+	cf, err := RenderCaddyfile(CaddyParams{Domain: state.Backend.Domain, Email: caddyEmail})
+	if err != nil {
+		return err
+	}
 
 	kh, err := NewKnownHosts(defaultCacheDir() + "/known_hosts")
 	if err != nil {
@@ -849,10 +853,6 @@ func restoreBackupToNewVPS(state *State, secrets *SecretStore, dl *Downloader, b
 
 	PrintStep(7, 12, "Caddy")
 	if err := stepInstallCaddy(s); err != nil {
-		return err
-	}
-	cf, err := RenderCaddyfile(CaddyParams{Domain: state.Backend.Domain, Email: caddyEmail})
-	if err != nil {
 		return err
 	}
 	if err := stepUploadFile(s, "/etc/caddy/Caddyfile", cf, "644"); err != nil {

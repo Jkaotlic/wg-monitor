@@ -3,6 +3,7 @@ package backend
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/installtmpl"
@@ -74,9 +75,11 @@ func buildManualInstallCommand(backendURL, nickname, rawToken, version string, s
 		`esac`,
 		`ASSET="wg-monitor-agent-linux-$ARCH"`,
 		`CONFIG=/opt/etc/wg-monitor/config.yaml`,
+		`CONFIG_BACKUP=`,
+		`CONFIG_BYTES=` + strconv.Itoa(len(config)+1),
 		`INIT=/opt/etc/init.d/S99wg-monitor`,
 		`if [ ! -d /opt ]; then echo "wg-monitor: Entware (/opt) не смонтирован"; exit 10; fi`,
-		`if [ -f "$CONFIG" ]; then`,
+		`if [ -e "$CONFIG" ] || [ -L "$CONFIG" ]; then`,
 		`  echo "wg-monitor: агент уже установлен ($CONFIG) -- для него в приложении есть «Переустановить агент»"`,
 		`  exit 11`,
 		`fi`,
@@ -95,10 +98,9 @@ func buildManualInstallCommand(backendURL, nickname, rawToken, version string, s
 		`if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then echo "wg-monitor: контрольная сумма не совпала"; rm -f /opt/tmp/wg-monitor.new; exit 14; fi`,
 		`chmod 755 /opt/tmp/wg-monitor.new`,
 		`mv /opt/tmp/wg-monitor.new /opt/bin/wg-monitor`,
-		`cat >"$CONFIG" <<'WG_MONITOR_AGENT_CONFIG'`,
+		strings.TrimSpace(installtmpl.AgentConfigWriteScript) + ` <<'WG_MONITOR_AGENT_CONFIG'`,
 		config,
 		`WG_MONITOR_AGENT_CONFIG`,
-		`chmod 600 "$CONFIG"`,
 		`cat >"$INIT" <<'WG_MONITOR_INIT'`,
 		installtmpl.InitScript(),
 		`WG_MONITOR_INIT`,

@@ -51,11 +51,10 @@ if [ "$got" != "$EXPECTED_SHA" ]; then
     exit 14
 fi
 
-cat >"$CONFIG.tmp" <<'WG_MONITOR_AGENT_CONFIG'
+CONFIG_BYTES={{.ConfigBytes}}
+{{.ConfigWriter}} <<'WG_MONITOR_AGENT_CONFIG'
 {{.AgentConfig}}
 WG_MONITOR_AGENT_CONFIG
-mv "$CONFIG.tmp" "$CONFIG"
-chmod 600 "$CONFIG"
 
 cat >"$INIT.tmp" <<'WG_MONITOR_INIT'
 {{.InitScript}}

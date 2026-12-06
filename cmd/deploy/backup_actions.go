@@ -196,18 +196,6 @@ func connectBackupBackend(state *State, secrets *SecretStore) (*SSH, backupRemot
 }
 
 func installBackupOnBackend(state *State, secrets *SecretStore, s *SSH, layout backupRemoteLayout) error {
-	pass := secrets.GetNonInteractive(backupPassphraseEnv)
-	if pass == "" {
-		return fmt.Errorf("%s missing", backupPassphraseEnv)
-	}
-	if err := uploadBackupPassphrase(s, layout, pass); err != nil {
-		return err
-	}
-	for _, dir := range []string{path.Dir(layout.PassphrasePath), path.Dir(layout.OperatorVault), layout.OutDir, layout.UnitDir} {
-		if err := stepEnsureDir(s, shellSingleQuote(dir), ""); err != nil {
-			return err
-		}
-	}
 	params := BackupServiceParams{
 		User:            layout.User,
 		Group:           layout.Group,
@@ -249,6 +237,18 @@ func installBackupOnBackend(state *State, secrets *SecretStore, s *SSH, layout b
 			name string
 			body []byte
 		}{name, timer})
+	}
+	pass := secrets.GetNonInteractive(backupPassphraseEnv)
+	if pass == "" {
+		return fmt.Errorf("%s missing", backupPassphraseEnv)
+	}
+	if err := uploadBackupPassphrase(s, layout, pass); err != nil {
+		return err
+	}
+	for _, dir := range []string{path.Dir(layout.PassphrasePath), path.Dir(layout.OperatorVault), layout.OutDir, layout.UnitDir} {
+		if err := stepEnsureDir(s, shellSingleQuote(dir), ""); err != nil {
+			return err
+		}
 	}
 	for _, u := range units {
 		if err := stepUploadFile(s, path.Join(layout.UnitDir, u.name), u.body, "644"); err != nil {

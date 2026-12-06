@@ -1712,11 +1712,9 @@ func actionInstallAgentLegacySSH(state *State, secrets *SecretStore, dl *Downloa
 	if err != nil {
 		return err
 	}
-	// dropbear: prefer UploadStdin
-	if err := s.UploadStdin("/opt/etc/wg-monitor/config.yaml", cfg); err != nil {
+	if err := writeAgentConfig(s, cfg, ""); err != nil {
 		return err
 	}
-	s.MustRun("chmod 600 /opt/etc/wg-monitor/config.yaml")
 	PrintOK("/opt/etc/wg-monitor/config.yaml")
 
 	PrintStep(6, 8, "init.d скрипт")
@@ -1795,6 +1793,10 @@ func actionInstallBackend(state *State, secrets *SecretStore, dl *Downloader) er
 	if botToken == "" || state.Backend.Host == "" || state.Backend.Domain == "" {
 		PrintFail("обязательные поля пустые")
 		return fmt.Errorf("missing required fields")
+	}
+	cf, err := RenderCaddyfile(CaddyParams{Domain: state.Backend.Domain, Email: caddyEmail})
+	if err != nil {
+		return err
 	}
 
 	// 2. SSH
@@ -1912,10 +1914,6 @@ func actionInstallBackend(state *State, secrets *SecretStore, dl *Downloader) er
 	}
 
 	PrintStep(10, 15, "Caddyfile")
-	cf, err := RenderCaddyfile(CaddyParams{Domain: state.Backend.Domain, Email: caddyEmail})
-	if err != nil {
-		return err
-	}
 	if err := stepUploadFile(s, "/etc/caddy/Caddyfile", cf, "644"); err != nil {
 		return err
 	}
@@ -2414,11 +2412,7 @@ func migrateAgentBackendConfig(state *State, secrets *SecretStore, ag *AgentStat
 	if err != nil {
 		return err
 	}
-	s.Run("cp -p /opt/etc/wg-monitor/config.yaml /opt/etc/wg-monitor/config.yaml.bak-migrate-$(date +%Y%m%d%H%M%S) 2>/dev/null || true")
-	if err := s.UploadStdin("/opt/etc/wg-monitor/config.yaml", cfg); err != nil {
-		return err
-	}
-	if _, err := s.MustRun("chmod 600 /opt/etc/wg-monitor/config.yaml"); err != nil {
+	if err := writeAgentConfig(s, cfg, "migrate"); err != nil {
 		return err
 	}
 	if _, err := s.MustRun("/opt/etc/init.d/S99wg-monitor restart 2>/dev/null || { /opt/etc/init.d/S99wg-monitor stop 2>/dev/null; /opt/etc/init.d/S99wg-monitor start; }"); err != nil {

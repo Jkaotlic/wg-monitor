@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Revive flow. A router goes dark when its backend domain changes: the agent
@@ -33,12 +35,12 @@ func replaceAgentConfigBackendURL(content, newURL string) (string, bool, error) 
 		}
 		if inBackend && !found {
 			stripped := strings.TrimLeft(line, " \t")
-			if strings.HasPrefix(stripped, "url:") {
+			if value, ok := strings.CutPrefix(stripped, "url:"); ok {
 				indent := line[:len(line)-len(stripped)]
-				newLine := indent + "url: " + newURL
 				found = true
-				if newLine != line {
-					lines[i] = newLine
+				var existing string
+				if err := yaml.Unmarshal([]byte(strings.TrimSpace(value)), &existing); err != nil || existing != newURL {
+					lines[i] = indent + "url: " + yamlScalar(newURL)
 					changed = true
 				}
 			}
@@ -68,16 +70,14 @@ func refreshAgentBackendURLOverSSH(s *SSH, state *State, ag *AgentState) error {
 		return fmt.Errorf("revive: %w", err)
 	}
 	if !changed {
+		if _, err := s.MustRun("chmod 600 " + shellQuote(agentConfigPath)); err != nil {
+			return err
+		}
 		PrintOK("backend.url уже " + want + " — обновлю бинарь и рестартну")
 		return nil
 	}
-	// Backup before overwrite (mirrors add-router's migrate backup).
-	s.Run("cp -p /opt/etc/wg-monitor/config.yaml /opt/etc/wg-monitor/config.yaml.bak-revive-$(date +%Y%m%d%H%M%S) 2>/dev/null || true")
-	if err := s.UploadStdin("/opt/etc/wg-monitor/config.yaml", []byte(updated)); err != nil {
+	if err := writeAgentConfig(s, []byte(updated), "revive"); err != nil {
 		return fmt.Errorf("revive: upload config: %w", err)
-	}
-	if _, err := s.MustRun("chmod 600 /opt/etc/wg-monitor/config.yaml"); err != nil {
-		return err
 	}
 	PrintOK("backend.url → " + want)
 	return nil
