@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- (a) streamLines --------------------------------------------------------
@@ -33,6 +35,28 @@ func TestStreamLines_HandlesLongLinesOver64KiB(t *testing.T) {
 	}
 	if got[1] != "__WG_STEP__ arch_detected arm64" {
 		t.Fatalf("second line = %q, want step marker", got[1])
+	}
+}
+
+func TestStreamLinesStopsBeforeReadingPastLineLimit(t *testing.T) {
+	reader := strings.NewReader(strings.Repeat("a", 513*1024) + "\nnext\n")
+	called := 0
+	if err := streamLines(reader, func(string) { called++ }); !errors.Is(err, errRelayLineLimit) {
+		t.Fatalf("overlong line: %v", err)
+	}
+	if called != 0 || reader.Len() == 0 {
+		t.Fatalf("oversized line was read to the end or published: %d bytes left, %d calls", reader.Len(), called)
+	}
+}
+
+func TestStreamLinesAcceptsExactLimitWithCRLF(t *testing.T) {
+	line := strings.Repeat("a", 512*1024)
+	var got []string
+	if err := streamLines(strings.NewReader(line+"\r\nnext\n"), func(s string) { got = append(got, s) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != line || got[1] != "next" {
+		t.Fatalf("output at the line limit: %d lines", len(got))
 	}
 }
 
@@ -63,6 +87,58 @@ func TestStreamLines_EmptyReaderCallsOnLineZeroTimes(t *testing.T) {
 	streamLines(strings.NewReader(""), func(string) { called++ })
 	if called != 0 {
 		t.Fatalf("onLine called %d times for an empty reader, want 0", called)
+	}
+}
+
+func TestDefaultRelayRejectsOverlongOutput(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not found")
+	}
+	script := filepath.Join(t.TempDir(), "relay-fixture.py")
+	if err := os.WriteFile(script, []byte("print('fixture' * (76 * 1024))\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	called := 0
+	_, err := DefaultRelay(ctx, script, []byte(`{}`), func(string) { called++ })
+	if !errors.Is(err, errRelayLineLimit) || called != 0 {
+		t.Fatalf("overlong subprocess output: %v, %d lines published", err, called)
+	}
+}
+
+func TestDefaultRelayCancellationClosesInheritedOutput(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not found")
+	}
+	script := filepath.Join(t.TempDir(), "relay-fixture.py")
+	const body = `import os, subprocess, sys, time
+child = '''import os, sys, time
+deadline = time.monotonic() + 6
+while os.path.exists(sys.argv[1]) and time.monotonic() < deadline:
+    time.sleep(0.01)
+'''
+subprocess.Popen([sys.executable, '-c', child, sys.argv[0]])
+print('ready', flush=True)
+time.sleep(6)
+`
+	if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := DefaultRelay(ctx, script, []byte(`{}`), func(string) { cancel() })
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled relay: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled relay waited for inherited stdout to close")
 	}
 }
 

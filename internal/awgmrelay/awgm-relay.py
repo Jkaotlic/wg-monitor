@@ -27,6 +27,12 @@ DEFERRED_CONFIRM_TIMEOUT_SECONDS = 180
 DEFERRED_CONFIRM_POLL_SECONDS = 5
 DEFERRED_HEARTBEAT_FRESH_SECONDS = 300
 DEFERRED_HEARTBEAT_FUTURE_SKEW_SECONDS = 120
+WS_MAX_HEADER_BYTES = 64 * 1024
+WS_MAX_FRAME_BYTES = 32 * 1024 * 1024  # Match x/net/websocket.DefaultMaxPayloadBytes.
+WS_READ_CHUNK_BYTES = 64 * 1024
+WS_READ_TIMEOUT_SECONDS = 20
+SHELL_MAX_OUTPUT_CHARS = 64 * 1024
+BOOTSTRAP_MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 
 # Match the Revive Go probe: exclude special-use ranges, including IPv6
 # transition ranges that can translate the destination address.
@@ -259,15 +265,19 @@ def cookie_header(jar):
     return "; ".join(parts)
 
 def read_until(sock, needle):
-    data = b""
-    while needle not in data:
+    data = bytearray()
+    deadline = time.monotonic() + WS_READ_TIMEOUT_SECONDS
+    for _ in range(WS_MAX_HEADER_BYTES):
+        if time.monotonic() >= deadline:
+            raise RelayError("awgm terminal ws handshake timed out")
+        # A larger read could consume the first WebSocket frame after the headers.
         chunk = sock.recv(1)
         if not chunk:
-            break
-        data += chunk
-        if len(data) > 65536:
-            break
-    return data
+            raise RelayError("awgm terminal ws handshake incomplete")
+        data.extend(chunk)
+        if data.endswith(needle):
+            return data
+    raise RelayError("awgm terminal ws handshake headers exceed limit")
 
 def ws_connect(cfg, jar):
     fingerprint = tls_fingerprint(cfg)
@@ -300,8 +310,12 @@ def ws_connect(cfg, jar):
     ch = cookie_header(jar)
     if ch:
         headers.append("Cookie: " + ch)
-    raw.sendall(("\r\n".join(headers) + "\r\n\r\n").encode("ascii"))
-    response = read_until(raw, b"\r\n\r\n")
+    try:
+        raw.sendall(("\r\n".join(headers) + "\r\n\r\n").encode("ascii"))
+        response = read_until(raw, b"\r\n\r\n")
+    except Exception:
+        raw.close()
+        raise
     first = response.split(b"\r\n", 1)[0].decode("ascii", "replace")
     if " 101 " not in first:
         try:
@@ -332,32 +346,44 @@ def ws_send(sock, opcode, payload):
     masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
     sock.sendall(header + mask + masked)
 
-def recv_exact(sock, n):
-    chunks = []
-    remaining = n
-    while remaining:
-        chunk = sock.recv(remaining)
+def recv_exact(sock, n, deadline, *, allow_idle_timeout=False):
+    data = bytearray()
+    while len(data) < n:
+        if time.monotonic() >= deadline:
+            raise RelayError("websocket read timed out")
+        try:
+            chunk = sock.recv(min(n - len(data), WS_READ_CHUNK_BYTES))
+        except socket.timeout:
+            if allow_idle_timeout and not data:
+                raise
+            # A frame is already in progress. Resume it within the read deadline.
+            continue
         if not chunk:
             raise RelayError("websocket closed")
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
+        data.extend(chunk)
+    return data
 
 def ws_recv(sock):
+    deadline = time.monotonic() + WS_READ_TIMEOUT_SECONDS
     while True:
-        head = recv_exact(sock, 2)
+        head = recv_exact(sock, 2, deadline, allow_idle_timeout=True)
         b1, b2 = head[0], head[1]
         opcode = b1 & 0x0f
         masked = (b2 & 0x80) != 0
         length = b2 & 0x7f
+        if opcode >= 0x8 and (length > 125 or not b1 & 0x80):
+            raise RelayError("invalid websocket control frame")
         if length == 126:
-            length = struct.unpack("!H", recv_exact(sock, 2))[0]
+            length = struct.unpack("!H", recv_exact(sock, 2, deadline))[0]
         elif length == 127:
-            length = struct.unpack("!Q", recv_exact(sock, 8))[0]
-        mask = recv_exact(sock, 4) if masked else b""
-        payload = recv_exact(sock, length) if length else b""
+            length = struct.unpack("!Q", recv_exact(sock, 8, deadline))[0]
+        if length > WS_MAX_FRAME_BYTES:
+            raise RelayError("websocket frame payload exceeds limit")
+        mask = recv_exact(sock, 4, deadline) if masked else b""
+        payload = recv_exact(sock, length, deadline)
         if masked:
-            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            for i in range(len(payload)):
+                payload[i] ^= mask[i % 4]
         if opcode == 0x8:
             raise RelayError("websocket closed by server")
         if opcode == 0x9:
@@ -898,6 +924,11 @@ def login_refused(recent):
     low = recent.lower()
     return "incorrect" in low or LOGIN_PROMPT_AT_END.search(recent.rstrip(" ")) is not None
 
+def append_shell_output(out, text):
+    if len(text) > SHELL_MAX_OUTPUT_CHARS - len(out):
+        raise RelayError("terminal shell output exceeds limit")
+    return out + text
+
 def login_terminal(sock, cfg):
     out = ""
     mark = 0  # вывод до последнего нашего ввода уже разобран
@@ -912,7 +943,7 @@ def login_terminal(sock, cfg):
                 print("__WG_STEP__ terminal_connected")
                 return out
             continue
-        out += text
+        out = append_shell_output(out, text)
         recent = out[mark:]
         if sent_password and login_refused(recent):
             # AGENT-07: неверный пароль -- обрываемся сразу. Иначе скрипт с
@@ -944,7 +975,7 @@ def login_terminal(sock, cfg):
         # Вход начат, но приглашение оболочки не опознано. Прежде тут молча
         # возвращались и слали скрипт вслепую; теперь спрашиваем оболочку
         # безобидной командой и шлём скрипт, только если она ответила.
-        out += confirm_shell(sock)
+        out = append_shell_output(out, confirm_shell(sock))
         print("__WG_STEP__ terminal_connected")
     return out
 
@@ -957,7 +988,7 @@ def confirm_shell(sock):
             text = ws_recv(sock)
         except socket.timeout:
             continue
-        out += text
+        out = append_shell_output(out, text)
         if SHELL_PROBE_OUTPUT in out:
             return out
         if login_refused(out):
@@ -966,7 +997,9 @@ def confirm_shell(sock):
 
 def run_bootstrap(sock, cfg):
     script = cfg.get("bootstrap_script") or ""
-    marker_re = re.compile(r"(?:^|\n)" + re.escape(MARKER) + r"(\d+)(?:\r?\n|$)")
+    # The shell prints a complete line and a status of at most three digits.
+    marker_re = re.compile(r"(?m)^" + re.escape(MARKER) + r"([0-9]{1,3})\r?\n")
+    max_marker_line = len(MARKER) + 4
     payload = (
         "(umask 077; cat >/tmp/wg-monitor-bootstrap.sh <<'WG_MONITOR_BOOTSTRAP'\n"
         + script
@@ -977,22 +1010,37 @@ def run_bootstrap(sock, cfg):
         + "printf '__WG_MONITOR_''DONE__%d\\n' \"$rc\"\n"
     )
     send_input(sock, payload)
-    out = ""
+    pending = ""
+    output_bytes = 0
     deadline = time.time() + 900
     while time.time() < deadline:
         try:
             text = ws_recv(sock)
         except socket.timeout:
             continue
-        out += text
+        chunk_bytes = len(text)
+        if not text.isascii():
+            chunk_bytes = sum(
+                len(text[start:start + WS_READ_CHUNK_BYTES].encode("utf-8"))
+                for start in range(0, len(text), WS_READ_CHUNK_BYTES)
+            )
+        if chunk_bytes > BOOTSTRAP_MAX_OUTPUT_BYTES - output_bytes:
+            raise RelayError("bootstrap output exceeds limit")
+        output_bytes += chunk_bytes
         sys.stdout.write(text)
         sys.stdout.flush()
-        matches = list(marker_re.finditer(out))
-        if matches:
-            rc = int(matches[-1].group(1))
+        window = pending + text
+        rc = None
+        for match in marker_re.finditer(window):
+            rc = int(match.group(1))
+        if rc is not None:
             if rc == 0:
                 return
             raise RelayError("bootstrap script failed: %d" % rc)
+        tail_start = window.rfind("\n") + 1
+        # Keep only a potential split marker. A placeholder preserves a nonempty
+        # line if its start was discarded, so its continuation cannot match.
+        pending = window[tail_start:] if len(window) - tail_start <= max_marker_line else "\0"
     raise RelayError("bootstrap script timeout waiting for marker")
 
 def run_entware_recovery(cfg):

@@ -487,23 +487,56 @@ type DockerRunner struct {
 	Container string
 }
 
-func (r DockerRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
-	base := []string{"exec", "-i", r.Container}
-	cmd := exec.CommandContext(ctx, "docker", append(base, args...)...)
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+const (
+	maxDockerStdout = 8 << 20 // Configuration and the complete client table.
+	maxDockerStderr = 64 << 10
+)
+
+var errDockerOutputLimit = errors.New("docker command exceeded its output limit")
+
+type dockerOutput struct {
+	buffer   bytes.Buffer
+	limit    int
+	cancel   context.CancelFunc
+	exceeded bool
+}
+
+func (out *dockerOutput) Write(p []byte) (int, error) {
+	if len(p) > out.limit-out.buffer.Len() {
+		out.exceeded = true
+		out.cancel()
+		return 0, errDockerOutputLimit
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	return out.buffer.Write(p)
+}
+
+func dockerResult(args []string, stdout, stderr *dockerOutput, err error) ([]byte, error) {
+	if stdout.exceeded || stderr.exceeded {
+		return nil, errDockerOutputLimit
+	}
 	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		msg := strings.TrimSpace(stderr.buffer.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		return out, fmt.Errorf("docker %s: %s", strings.Join(args, " "), msg)
+		return stdout.buffer.Bytes(), fmt.Errorf("docker %s: %s", strings.Join(args, " "), msg)
 	}
-	return out, nil
+	return stdout.buffer.Bytes(), nil
+}
+
+func (r DockerRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	base := []string{"exec", "-i", r.Container}
+	cmd := exec.CommandContext(ctx, "docker", append(base, args...)...)
+	cmd.WaitDelay = 2 * time.Second
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	stdout := dockerOutput{limit: maxDockerStdout, cancel: cancel}
+	stderr := dockerOutput{limit: maxDockerStderr, cancel: cancel}
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	return dockerResult(args, &stdout, &stderr, cmd.Run())
 }
 
 type RemoteDockerRunner struct {
@@ -518,6 +551,8 @@ type RemoteDockerRunner struct {
 }
 
 func (r RemoteDockerRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	port := r.Port
 	if port == 0 {
 		port = 22
@@ -575,18 +610,15 @@ func (r RemoteDockerRunner) Run(ctx context.Context, args []string, stdin []byte
 	if stdin != nil {
 		session.Stdin = bytes.NewReader(stdin)
 	}
-	var stdout, stderr bytes.Buffer
-	session.Stdout = &stdout
-	session.Stderr = &stderr
+	stdout := dockerOutput{limit: maxDockerStdout, cancel: cancel}
+	stderr := dockerOutput{limit: maxDockerStderr, cancel: cancel}
+	session.Stdout, session.Stderr = &stdout, &stderr
 	cmd := "docker exec -i " + shellQuote(r.Container) + " " + shellJoin(args)
-	if err := session.Run(cmd); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return stdout.Bytes(), fmt.Errorf("remote docker %s: %s", strings.Join(args, " "), msg)
+	output, err := dockerResult(args, &stdout, &stderr, session.Run(cmd))
+	if err != nil {
+		return output, fmt.Errorf("remote %w", err)
 	}
-	return stdout.Bytes(), nil
+	return output, nil
 }
 
 func runnerForConfig(cfg Config, hostKey HostKeyPolicy) Runner {

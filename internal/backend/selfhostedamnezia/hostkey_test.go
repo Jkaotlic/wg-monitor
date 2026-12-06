@@ -31,6 +31,7 @@ type testSSHServer struct {
 	// подмена сервера между входами одного выпуска.
 	useAlt atomic.Bool
 	altFP  string
+	output func(ssh.Channel)
 }
 
 func newTestSigner(t *testing.T) ssh.Signer {
@@ -47,9 +48,13 @@ func newTestSigner(t *testing.T) ssh.Signer {
 }
 
 func startTestSSHServer(t *testing.T) *testSSHServer {
+	return startTestSSHServerWithOutput(t, nil)
+}
+
+func startTestSSHServerWithOutput(t *testing.T, output func(ssh.Channel)) *testSSHServer {
 	t.Helper()
 	signer, altSigner := newTestSigner(t), newTestSigner(t)
-	srv := &testSSHServer{fp: ssh.FingerprintSHA256(signer.PublicKey()), altFP: ssh.FingerprintSHA256(altSigner.PublicKey())}
+	srv := &testSSHServer{fp: ssh.FingerprintSHA256(signer.PublicKey()), altFP: ssh.FingerprintSHA256(altSigner.PublicKey()), output: output}
 	password := func(_ ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
 		srv.auths.Add(1)
 		if string(pw) != "pw" {
@@ -105,12 +110,32 @@ func (srv *testSSHServer) serve(conn net.Conn, cfg *ssh.ServerConfig) {
 				}
 				srv.execs.Add(1)
 				_ = req.Reply(true, nil)
+				if srv.output != nil {
+					srv.output(channel)
+				}
 				status := make([]byte, 4)
 				binary.BigEndian.PutUint32(status, 0)
 				_, _ = channel.SendRequest("exit-status", false, status)
 				return
 			}
 		}()
+	}
+}
+
+func TestRemoteDockerRunnerRejectsExcessStderr(t *testing.T) {
+	srv := startTestSSHServerWithOutput(t, func(channel ssh.Channel) {
+		_, _ = channel.Write([]byte("fixture output\n"))
+		_, _ = channel.Stderr().Write(make([]byte, maxDockerStderr+1))
+	})
+	runner := RemoteDockerRunner{
+		Host: "127.0.0.1", Port: srv.port(t), User: "fixture", Password: "pw", Container: "fixture",
+		HostKey: HostKeyPolicy{Known: srv.fp},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	output, err := runner.Run(ctx, []string{"true"}, nil)
+	if len(output) != 0 || !errors.Is(err, errDockerOutputLimit) {
+		t.Fatalf("output past cap: length=%d, error=%v", len(output), err)
 	}
 }
 

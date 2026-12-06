@@ -16,6 +16,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -372,12 +373,12 @@ func (c *Client) sendFile(ctx context.Context, method, field string, chatID int6
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+c.Token+"/"+method, &body)
 	if err != nil {
-		return 0, fmt.Errorf("tg %s: build request: %w", method, err)
+		return 0, fmt.Errorf("tg %s: build request: %w", method, c.redactRequestError(err))
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		safe := redactURLError(err)
+		safe := c.redactRequestError(err)
 		c.warn(method, "transport error", "err", safe)
 		return 0, fmt.Errorf("tg %s: %s", method, safe)
 	}
@@ -386,11 +387,13 @@ func (c *Client) sendFile(ctx context.Context, method, field string, chatID int6
 	var ar apiResp
 	if err := json.Unmarshal(raw, &ar); err != nil {
 		c.warn(method, "bad response", "status", resp.StatusCode, "body_len", len(raw))
-		return 0, fmt.Errorf("tg %s: bad response (status %d): %s", method, resp.StatusCode, string(raw))
+		safe := c.tokenRedactor().Replace(string(raw))
+		return 0, fmt.Errorf("tg %s: bad response (status %d): %s", method, resp.StatusCode, safe)
 	}
 	if !ar.OK {
-		c.warn(method, "api error", "tg_code", ar.ErrorCode, "tg_description", ar.Description)
-		return 0, &APIError{Method: method, Description: ar.Description, Code: ar.ErrorCode, RetryAfter: ar.retryAfter()}
+		safe := c.tokenRedactor().Replace(ar.Description)
+		c.warn(method, "api error", "tg_code", ar.ErrorCode, "tg_description", safe)
+		return 0, &APIError{Method: method, Description: safe, Code: ar.ErrorCode, RetryAfter: ar.retryAfter()}
 	}
 	var out sendMessageResult
 	if err := json.Unmarshal(ar.Result, &out); err != nil {
@@ -434,27 +437,20 @@ func (c *Client) GetFile(ctx context.Context, fileID string) (string, error) {
 // DownloadFile fetches raw bytes from the TG file CDN.
 // filePath comes from GetFile. Limit 20 MB (TG Bot API hard cap).
 //
-// CRITICAL: both the build-request and transport-Do failures below can
-// surface a *url.Error whose Error() embeds the full request URL —
-// including our bot-token. (The file-CDN URL shape is
-// ".../file/bot<token>/<filePath>", distinct from the ".../bot<token>/<method>"
-// shape callWith uses, which is why redactURLError recognises both prefixes.)
-// Both paths are redacted before being returned: callers — notably the
-// document-upload chat handler — relay these errors verbatim into Telegram
-// chat text, so an unredacted error here would leak the live bot-token to
-// every member of the topic.
+// Callers can relay these errors verbatim into chat, so redact the bot token
+// before returning errors from any stage of the download.
 func (c *Client) DownloadFile(ctx context.Context, filePath string) ([]byte, error) {
 	fileBase := strings.TrimSuffix(c.BaseURL, "bot") + "file/bot"
 	url := fileBase + c.Token + "/" + filePath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		safe := redactURLError(err)
+		safe := c.redactRequestError(err)
 		c.warn("DownloadFile", "build request failed", "err", safe)
 		return nil, fmt.Errorf("tg DownloadFile: build request: %s", safe)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		safe := redactURLError(err)
+		safe := c.redactRequestError(err)
 		c.warn("DownloadFile", "transport error", "err", safe)
 		return nil, fmt.Errorf("tg DownloadFile: %s", safe)
 	}
@@ -464,7 +460,7 @@ func (c *Client) DownloadFile(ctx context.Context, filePath string) ([]byte, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadFileBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("tg DownloadFile: read response: %w", err)
+		return nil, fmt.Errorf("tg DownloadFile: read response: %w", c.redactRequestError(err))
 	}
 	if len(data) > maxDownloadFileBytes {
 		return nil, fmt.Errorf("tg DownloadFile: file exceeds %d bytes", maxDownloadFileBytes)
@@ -554,7 +550,7 @@ func (c *Client) callWith(ctx context.Context, httpc *http.Client, method string
 	url := c.BaseURL + c.Token + "/" + method
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("tg %s: build request: %w", method, err)
+		return fmt.Errorf("tg %s: build request: %w", method, c.redactRequestError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// Срок уже истёк -- запрос не уйдёт вовсе: это «заведомо не отправлено»,
@@ -568,11 +564,7 @@ func (c *Client) callWith(ctx context.Context, httpc *http.Client, method string
 		if method == "getUpdates" && ctx.Err() == context.Canceled && errors.Is(err, context.Canceled) {
 			return context.Canceled
 		}
-		// Go's *url.Error embeds the full URL — including our bot-token —
-		// in Error(), and `%w`-wrapping carries that all the way to slog
-		// JSON. Strip it down to the method name; details (timeout / DNS
-		// failure / etc.) survive on the underlying error.
-		safe := redactURLError(err)
+		safe := c.redactRequestError(err)
 		c.warn(method, "transport error", "err", safe)
 		out := fmt.Errorf("tg %s: %s", method, safe)
 		if notSent(err) {
@@ -588,7 +580,8 @@ func (c *Client) callWith(ctx context.Context, httpc *http.Client, method string
 	var ar apiResp
 	if err := json.Unmarshal(raw, &ar); err != nil {
 		c.warn(method, "bad response", "status", resp.StatusCode, "body_len", len(raw))
-		out := fmt.Errorf("tg %s: bad response (status %d): %s", method, resp.StatusCode, string(raw))
+		safe := c.tokenRedactor().Replace(string(raw))
+		out := fmt.Errorf("tg %s: bad response (status %d): %s", method, resp.StatusCode, safe)
 		if retryableStatus(resp.StatusCode) {
 			// Прокси перед Telegram ответил HTML-страницей 5xx (кроме 504):
 			// он не передал запрос дальше или Telegram отказал до исполнения.
@@ -602,8 +595,9 @@ func (c *Client) callWith(ctx context.Context, httpc *http.Client, method string
 		if isMessageNotModified(method, ar.ErrorCode, ar.Description) {
 			return nil
 		}
-		c.warn(method, "api error", "tg_code", ar.ErrorCode, "tg_description", ar.Description)
-		return &APIError{Method: method, Description: ar.Description, Code: ar.ErrorCode, RetryAfter: ar.retryAfter()}
+		safe := c.tokenRedactor().Replace(ar.Description)
+		c.warn(method, "api error", "tg_code", ar.ErrorCode, "tg_description", safe)
+		return &APIError{Method: method, Description: safe, Code: ar.ErrorCode, RetryAfter: ar.retryAfter()}
 	}
 	if dst != nil {
 		if err := json.Unmarshal(ar.Result, dst); err != nil {
@@ -765,45 +759,48 @@ func isMessageNotModified(method string, code int, description string) bool {
 	return strings.Contains(strings.ToLower(description), "message is not modified")
 }
 
-// redactURLError replaces the embedded URL in `*url.Error.Error()` with one
-// where the bot-token segment is masked as `***`. Best-effort: any error
-// shape we don't recognise is returned unchanged. Anchored by two literal
-// prefixes:
-//   - "https://api.telegram.org/bot" — method calls (DefaultBaseURL), used
-//     by callWith/SendDocument.
-//   - "https://api.telegram.org/file/bot" — file-CDN downloads (DownloadFile),
-//     which insert a "file/" path segment ahead of "bot" and so do NOT match
-//     the method-call prefix above; it needs its own anchor.
-//
-// The two prefixes are mutually exclusive on real inputs, so checking the
-// longer one first is sufficient — no input matches both.
-func redactURLError(err error) error {
-	if err == nil {
-		return nil
+// redactRequestError masks the configured token in the request URL and in
+// diagnostics that repeat it, including errors from a custom Bot API proxy.
+func (c *Client) redactRequestError(err error) error {
+	if err == nil || c.Token == "" {
+		return err
 	}
-	s := err.Error()
-	for _, prefix := range [...]string{
-		"https://api.telegram.org/file/bot",
-		"https://api.telegram.org/bot",
-	} {
-		idx := strings.Index(s, prefix)
-		if idx < 0 {
-			continue
+	return redactRequestError(err, c.tokenRedactor())
+}
+
+func (c *Client) tokenRedactor() *strings.Replacer {
+	if c.Token == "" {
+		return strings.NewReplacer()
+	}
+	return strings.NewReplacer(
+		url.PathEscape(c.Token), "***",
+		url.QueryEscape(c.Token), "***",
+		c.Token, "***",
+	)
+}
+
+func redactRequestError(err error, replacer *strings.Replacer) error {
+	if e, ok := err.(*url.Error); ok {
+		return &url.Error{
+			Op:  replacer.Replace(e.Op),
+			URL: replacer.Replace(e.URL),
+			Err: redactRequestError(e.Err, replacer),
 		}
-		// Token = everything between the prefix and the next "/" (path separator).
-		tail := s[idx+len(prefix):]
-		slash := strings.Index(tail, "/")
-		if slash <= 0 {
-			continue
-		}
-		return errSanitized(s[:idx+len(prefix)] + "***" + tail[slash:])
+	}
+	message := err.Error()
+	if safe := replacer.Replace(message); safe != message {
+		return errSanitized{text: safe, cause: err}
 	}
 	return err
 }
 
-type errSanitized string
+type errSanitized struct {
+	text  string
+	cause error
+}
 
-func (e errSanitized) Error() string { return string(e) }
+func (e errSanitized) Error() string        { return e.text }
+func (e errSanitized) Is(target error) bool { return errors.Is(e.cause, target) }
 
 type getChatReq struct {
 	ChatID int64 `json:"chat_id"`

@@ -26,14 +26,14 @@ type RelayFunc func(ctx context.Context, relayPath string, jobJSON []byte, onLin
 // (always 0-255) can't mistake this for one.
 const noExitCode = -1
 
+const maxRelayLineBytes = 512 * 1024
+
+var errRelayLineLimit = fmt.Errorf("relay output line exceeds %d bytes", maxRelayLineBytes)
+
 // DefaultRelay streams python3 relay stdout line-by-line via StdoutPipe+bufio.Scanner.
 //
-// It is the streaming counterpart of backend.runRelayProcess (see
-// internal/backend/agent_revive.go), which buffers the whole run behind
-// CombinedOutput and only returns once the process exits. That's fine for a
-// single-shot revive call, but the provisioning engine needs to react to
-// __WG_STEP__ markers (steps.go) as they happen, so it can move a Job's
-// checklist forward live while the dashboard is polling — hence onLine.
+// onLine lets the provisioning engine update the job checklist as soon as
+// the relay emits a step marker.
 //
 // ctx must be a server-owned context.WithTimeout supplied by the caller,
 // never a request context: an HTTP request's context dies with the
@@ -91,46 +91,46 @@ func DefaultRelay(ctx context.Context, relayPath string, jobJSON []byte, onLine 
 	if err := cmd.Start(); err != nil {
 		return noExitCode, err
 	}
+	// An override can spawn a child that inherits stdout and outlives the
+	// relay process. Close our end of the pipe when the caller cancels.
+	stopRead := context.AfterFunc(ctx, func() { _ = stdout.Close() })
+	defer stopRead()
 
-	// Drain to natural EOF — the child closing its fd, whether on normal
-	// exit or on ctx-triggered Kill — before calling Wait: StdoutPipe's own
-	// doc requires every read to finish first, since Wait closes the pipe
-	// itself once it reaps the process, which would otherwise race this
-	// Read.
-	streamLines(stdout, onLine)
+	// Finish reading the pipe before Wait closes it. If reading stopped
+	// early, terminate the relay so it cannot block writing to an unread pipe.
+	readErr := streamLines(stdout, onLine)
+	if readErr != nil {
+		_ = stdout.Close()
+		_ = cmd.Process.Kill()
+	}
 
 	waitErr := cmd.Wait()
+	if err := ctx.Err(); err != nil {
+		return exitCode(waitErr), err
+	}
+	if readErr != nil {
+		return exitCode(waitErr), readErr
+	}
 	return exitCode(waitErr), waitErr
 }
 
-// streamLines reads r line-by-line — bufio.Scanner's default ScanLines
-// split, which also strips a trailing '\r' so a CRLF-emitting script behaves
-// identically to an LF-only one — and calls onLine for each line as it
-// arrives. This is the piece of DefaultRelay's streaming loop that can be
-// unit-tested without exec: DefaultRelay wires it to a live process's merged
-// stdout/stderr pipe, but the split/dispatch logic only needs an io.Reader.
-//
-// A Scan error (a line over bufio.MaxScanTokenSize, or the pipe breaking
-// when ctx kills the process mid-write) just ends the loop early rather than
-// panicking or returning an error of its own — DefaultRelay's caller still
-// learns the run failed via cmd.Wait's error/exit code, so staying silent
-// here doesn't hide anything.
-func streamLines(r io.Reader, onLine func(string)) {
-	const maxLineBytes = 512 * 1024
-	br := bufio.NewReaderSize(r, 64*1024)
-	for {
-		line, err := br.ReadString('\n')
-		if len(line) > 0 {
-			line = strings.TrimRight(line, "\r\n")
-			if len(line) > maxLineBytes {
-				line = line[:maxLineBytes]
-			}
-			onLine(line)
+// streamLines stops on overlong input without publishing a partial line.
+func streamLines(r io.Reader, onLine func(string)) error {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxRelayLineBytes+2) // Allow the CRLF delimiter.
+	for scanner.Scan() {
+		if len(scanner.Bytes()) > maxRelayLineBytes {
+			return errRelayLineLimit
 		}
-		if err != nil {
-			return
-		}
+		onLine(strings.TrimRight(scanner.Text(), "\r"))
 	}
+	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return errRelayLineLimit
+		}
+		return fmt.Errorf("read relay output: %w", err)
+	}
+	return nil
 }
 
 // exitCode derives a relay run's rc from cmd.Wait's returned error: 0 on

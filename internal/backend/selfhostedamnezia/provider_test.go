@@ -33,6 +33,38 @@ func (r *fakeRunner) Run(_ context.Context, args []string, stdin []byte) ([]byte
 	return nil, nil
 }
 
+func TestDockerRunnerBoundsLocalOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX docker fixture")
+	}
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+case "$4" in
+  normal) printf 'fixture output\n' ;;
+  stdout) head -c 8388609 /dev/zero ;;
+  stderr) head -c 65537 /dev/zero >&2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runner := DockerRunner{Container: "fixture"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := runner.Run(ctx, []string{"normal"}, nil); err != nil || string(out) != "fixture output\n" {
+		t.Fatalf("normal output: length=%d, err=%v", len(out), err)
+	}
+	for _, stream := range []string{"stdout", "stderr"} {
+		t.Run(stream, func(t *testing.T) {
+			out, err := runner.Run(ctx, []string{stream}, nil)
+			if err == nil || !strings.Contains(err.Error(), "output limit") || len(out) != 0 {
+				t.Fatalf("output past cap: length=%d, rejected=%t", len(out), err != nil)
+			}
+		})
+	}
+}
+
 func TestIssueWithRunnerGeneratesClientAndMutatesState(t *testing.T) {
 	r := &fakeRunner{files: map[string][]byte{
 		"/opt/amnezia/awg/awg0.conf": []byte(`[Interface]
