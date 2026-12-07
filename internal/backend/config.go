@@ -354,6 +354,25 @@ func LoadConfig(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// ReadBackendListen reads only the listen address from config YAML without
+// opening container-only secret or token files referenced elsewhere.
+func ReadBackendListen(path string) (string, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	var partial struct {
+		Listen string `yaml:"listen"`
+	}
+	if err := yaml.Unmarshal(body, &partial); err != nil {
+		return "", fmt.Errorf("yaml unmarshal: %w", err)
+	}
+	if partial.Listen == "" {
+		return "127.0.0.1:8080", nil
+	}
+	return partial.Listen, nil
+}
+
 // LoadPublicBaseURL reads only public_base_url from config YAML without opening
 // container-only secret or token files referenced elsewhere in backend.yaml.
 func LoadPublicBaseURL(path string) (string, error) {

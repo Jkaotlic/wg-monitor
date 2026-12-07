@@ -1648,6 +1648,20 @@ func cmdGetHandler(d Deps) http.HandlerFunc {
 			undelivered("client gone", err)
 			return
 		}
+		allowed, err := authorizeDeployCommand(d, uid, *c, time.Now().UTC())
+		if !allowed {
+			if q, ok := d.CommandSink.(interface{ DiscardUndelivered(int64, string) }); ok {
+				q.DiscardUndelivered(uid, c.ID)
+			}
+			if d.DB != nil {
+				_ = FinishOperationByCommand(d.DB, uid, c.ID, "not_delivered", "assignment_revoked_or_paused", time.Now())
+			}
+			if err != nil && d.Logger != nil {
+				d.Logger.Warn("cmd deployment gate", "nickname", nick, "cmd_id", c.ID, "err", err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		body, err := json.Marshal(c)
 		if err != nil {
 			d.Logger.Error("cmd marshal", "err", err)
@@ -1666,7 +1680,7 @@ func cmdGetHandler(d Deps) http.HandlerFunc {
 			"req_id", RequestIDFromContext(r.Context()),
 		)
 		if c.Action == "self_update" {
-			countPendingDeployAttempt(d, uid, nick, commandVersionArg(*c))
+			countPendingDeployAttempt(d, uid, nick, commandVersionArg(*c), c.DeploySince)
 		}
 	}
 }
@@ -1814,15 +1828,20 @@ func cmdResultHandler(d Deps) http.HandlerFunc {
 		// Кроме одного: у назначенного обновления агента адресата нет вовсе
 		// (команду ставит бэкенд сам), и неудачу надо запомнить -- досылка на
 		// контакте попробует снова, а на пределе попыток напишет людям.
+		if cmd, ok := d.CommandSink.CommandByID(uid, res.ID); ok && cmd.Action == "self_update" && res.Status == "ok" && cmd.RolloutID != "" && d.DB != nil {
+			if err := d.DB.Rollouts().RecordInstallReport(cmd.RolloutID, uid, time.Now()); err != nil {
+				d.Logger.Warn("rollout install receipt", "cmd_id", cmd.ID, "err", err)
+			}
+		}
 		if cmd, ok := d.CommandSink.CommandByID(uid, res.ID); ok && cmd.Action == "self_update" && res.Status != "ok" {
 			output := res.Output
 			if strings.TrimSpace(output) == "" {
 				output = "status " + res.Status
 			}
 			if isReleaseProxyBusyFailure(output) {
-				recordPendingDeployBusy(d, uid, nick, cmd.ID, commandVersionArg(cmd), output)
+				recordPendingDeployBusy(d, uid, nick, cmd.ID, commandVersionArg(cmd), output, cmd.DeploySince)
 			} else {
-				recordPendingDeployFailure(d, uid, nick, commandVersionArg(cmd), output)
+				recordPendingDeployFailure(d, uid, nick, commandVersionArg(cmd), output, cmd.DeploySince)
 			}
 		}
 		d.Logger.Info("cmd result",

@@ -461,8 +461,59 @@ func TestMiniappFleetRolloutIdleIsNormalEmptyResponse(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	if resp.Job.ID != "" || resp.Targets == nil || len(resp.Targets) != 0 {
+	if resp.Job != nil || resp.Targets == nil || len(resp.Targets) != 0 {
 		t.Fatalf("idle rollout response=%+v", resp)
+	}
+	var payload map[string]json.RawMessage
+	_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+	if string(payload["job"]) != "null" {
+		t.Fatalf("idle job must be null, got %s", payload["job"])
+	}
+}
+
+func TestMiniappFleetStopRevokesOnlyCampaignAssignments(t *testing.T) {
+	d, onlineID, h, _ := agentUpdateTestMux(t)
+	if err := d.Users().UpdateLastSeen(onlineID); err != nil {
+		t.Fatal(err)
+	}
+	manualID, err := d.Users().Insert("manual", "token-manual", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().MarkPendingDeploy(manualID, "v0.33.0", time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	rec := fleetUpdate(t, h, `{"confirm":"обновить"}`, 999)
+	var resp miniappFleetAgentUpdateResp
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("start: code=%d body=%s err=%v", rec.Code, rec.Body, err)
+	}
+	rec = postMiniappJSON(t, h, "/v1/miniapp/fleet/agent/rollout/cancel?job_id="+resp.Job.ID, `{}`, 999)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stop: code=%d body=%s", rec.Code, rec.Body)
+	}
+	for id, want := range map[int64]string{onlineID: "", manualID: "v0.33.0"} {
+		st, err := d.Users().PendingDeploy(id)
+		if err != nil || st.Version != want {
+			t.Fatalf("pending for %d = %q, want %q, err=%v", id, st.Version, want, err)
+		}
+	}
+}
+
+func TestMiniappFleetRCRequiresExplicitChannel(t *testing.T) {
+	d, onlineID, h, sink := agentUpdateTestMux(t)
+	SetVersion("v0.33.0-rc1")
+	if err := d.Users().UpdateLastSeen(onlineID); err != nil {
+		t.Fatal(err)
+	}
+	rec := fleetUpdate(t, h, `{"confirm":"обновить"}`, 999)
+	code, _, _ := decodeDeployError(t, rec)
+	if rec.Code != http.StatusBadRequest || code != "release_channel_mismatch" || len(sink.snapshotEnqueued()) != 0 {
+		t.Fatalf("RC without explicit agreement: code=%d body=%s", rec.Code, rec.Body)
+	}
+	rec = fleetUpdate(t, h, `{"confirm":"обновить","release_channel":"rc","target_version":"v0.33.0-rc1"}`, 999)
+	if rec.Code != http.StatusOK || len(sink.snapshotEnqueued()) != 1 {
+		t.Fatalf("explicit RC did not launch: code=%d body=%s", rec.Code, rec.Body)
 	}
 }
 
@@ -568,6 +619,7 @@ func TestMiniappFleetUpdateSupersedesOlderPausedRollout(t *testing.T) {
 		t.Fatal("rollout engine not configured")
 	}
 	engine.ObservationWindow = time.Second
+	engine.RequiredReports = 1
 	now = time.Now().UTC()
 	engine.Now = func() time.Time { return now }
 	job, _, err := d.Rollouts().Active()
@@ -585,8 +637,8 @@ func TestMiniappFleetUpdateSupersedesOlderPausedRollout(t *testing.T) {
 		}
 	}
 	pending, err = d.Users().PendingDeploy(offlineID)
-	if err != nil || pending.Version != serverVersion {
-		t.Fatalf("deferred update after rollout=%+v err=%v", pending, err)
+	if err != nil || pending.Version != "v0.32.0" {
+		t.Fatalf("independent update was not preserved after rollout=%+v err=%v", pending, err)
 	}
 	incident, err := d.State().Get(offlineID, "agent_heartbeat")
 	if err != nil || incident.CurrentStatus != "hard" {
@@ -656,7 +708,7 @@ func TestMiniappFleetAgentUpdateWithoutReleaseVersion(t *testing.T) {
 // Своя версия ниже текущей -- откат: без явного allow_downgrade отказ словами,
 // с ним -- обычное назначение (спека цикла 2, п. 6).
 func TestMiniappAgentUpdateAllowsDowngradeOnlyWhenAsked(t *testing.T) {
-	_, ownedID, h, sink := agentUpdateTestMux(t)
+	d, ownedID, h, sink := agentUpdateTestMux(t)
 	path := fmt.Sprintf("/v1/miniapp/routers/%d/agent/update", ownedID)
 
 	rec := postMiniappJSON(t, h, path, `{"confirm":"router-owned","target_version":"v0.30.0"}`, 999)
@@ -678,7 +730,35 @@ func TestMiniappAgentUpdateAllowsDowngradeOnlyWhenAsked(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.TargetVersion != "v0.30.0" {
 		t.Fatalf("ответ %s err=%v", rec.Body.String(), err)
 	}
-	if q := sink.snapshotEnqueued(); len(q) != 1 || q[0].Args["version"] != "v0.30.0" {
+	if q := sink.snapshotEnqueued(); len(q) != 1 || q[0].Args["version"] != "v0.30.0" || q[0].Args["allow_downgrade"] != true {
 		t.Fatalf("очередь: %+v", q)
+	}
+	restarted, err := db.Open(d.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	resumed := &recordingEnqueuer{}
+	if n := ResumePendingDeploys(restarted, resumed, "https://backend.example.com", "", nil); n != 1 ||
+		len(resumed.sent) != 1 || resumed.sent[0].cmd.Args["allow_downgrade"] != true {
+		t.Fatalf("разрешение потеряно после перезапуска: %+v", resumed.sent)
+	}
+	wake := &fakeCmdSink{}
+	deps := Deps{DB: restarted, CommandSink: wake, PublicBaseURL: "https://backend.example.com"}
+	ensurePendingDeployQueued(deps, ownedID, "router-owned", time.Now())
+	if q := wake.snapshotEnqueued(); len(q) != 1 || q[0].Args["allow_downgrade"] != true {
+		t.Fatalf("разрешение потеряно при пробуждении: %+v", q)
+	}
+	if _, err := restarted.Users().ClearPendingDeploy(ownedID); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Users().MarkPendingDeploy(ownedID, "v0.30.0", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	wake = &fakeCmdSink{}
+	deps.CommandSink = wake
+	ensurePendingDeployQueued(deps, ownedID, "router-owned", time.Now())
+	if q := wake.snapshotEnqueued(); len(q) != 1 || q[0].Args["allow_downgrade"] != nil {
+		t.Fatalf("новое назначение унаследовало разрешение отката: %+v", q)
 	}
 }

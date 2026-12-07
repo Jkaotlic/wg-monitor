@@ -10,7 +10,10 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 )
 
-var errDispatchUncertain = errors.New("rollout target dispatch is uncertain")
+var (
+	errDispatchUncertain = errors.New("rollout target dispatch is uncertain")
+	ErrMaintenance       = errors.New("device maintenance active")
+)
 
 const ReportFreshness = 5 * time.Minute
 
@@ -18,24 +21,43 @@ type Candidate struct {
 	RouterID      int64
 	Fresh         bool
 	HardIncidents int
+	Arch          string
+	Kind          string
+	Busy          bool
+	Preferred     bool
 }
 
-func SelectCanary(candidates []Candidate) int64 {
+func SelectCanaries(candidates []Candidate) []int64 {
 	ordered := append([]Candidate(nil), candidates...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		a, b := ordered[i], ordered[j]
-		if a.Fresh != b.Fresh {
-			return a.Fresh
-		}
-		if (a.HardIncidents == 0) != (b.HardIncidents == 0) {
-			return a.HardIncidents == 0
+		if a.Preferred != b.Preferred {
+			return a.Preferred
 		}
 		return a.RouterID < b.RouterID
 	})
-	if len(ordered) == 0 || !ordered[0].Fresh {
+	selected := make([]int64, 0)
+	groups := make(map[[2]string]bool)
+	for _, c := range ordered {
+		if !c.Fresh || c.HardIncidents != 0 || c.Busy {
+			continue
+		}
+		group := [2]string{c.Arch, c.Kind}
+		if groups[group] {
+			continue
+		}
+		groups[group] = true
+		selected = append(selected, c.RouterID)
+	}
+	return selected
+}
+
+func SelectCanary(candidates []Candidate) int64 {
+	selected := SelectCanaries(candidates)
+	if len(selected) == 0 {
 		return 0
 	}
-	return ordered[0].RouterID
+	return selected[0]
 }
 
 type Probe struct {
@@ -46,13 +68,20 @@ type Probe struct {
 	LastSeenAt       time.Time
 	PendingVersion   string
 	Unavailable      bool
+	Maintenance      bool
+	CriticalFailed   bool
 }
 
 type Engine struct {
 	DB                *db.DB
 	ObservationWindow time.Duration
+	InstallTimeout    time.Duration
+	RequiredReports   int
+	WaveSize          int
+	BackendVersion    string
 	Now               func() time.Time
 	Deploy            func(routerID int64, target string) (commandID string, err error)
+	DeployOwned       func(jobID string, routerID int64, target string) (commandID string, err error)
 	Probe             func(routerID int64, queuedAt time.Time) Probe
 }
 
@@ -78,12 +107,16 @@ func rolloutID() string {
 }
 
 func (e Engine) Create(target string, actor int64, routerIDs []int64, replacePausedID string) (db.RolloutJob, error) {
-	if e.DB == nil || len(routerIDs) == 0 {
+	return e.CreateWithCanaries(target, actor, routerIDs, 1, replacePausedID)
+}
+
+func (e Engine) CreateWithCanaries(target string, actor int64, routerIDs []int64, canaries int, replacePausedID string) (db.RolloutJob, error) {
+	if e.DB == nil || canaries < 1 || canaries > len(routerIDs) {
 		return db.RolloutJob{}, errors.New("rollout has no targets")
 	}
 	now := e.now()
-	job := db.RolloutJob{ID: rolloutID(), TargetVersion: target, State: "planned", CreatedBy: actor, CreatedAt: now, UpdatedAt: now}
-	if err := e.DB.Rollouts().Create(job, routerIDs, replacePausedID); err != nil {
+	job := db.RolloutJob{ID: rolloutID(), TargetVersion: target, State: "planned", CreatedBy: actor, CreatedAt: now, UpdatedAt: now, BackendVersion: e.BackendVersion}
+	if err := e.DB.Rollouts().CreateWithCanaries(job, routerIDs, canaries, replacePausedID); err != nil {
 		return db.RolloutJob{}, err
 	}
 	return job, nil
@@ -100,99 +133,218 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 		if len(targets) == 0 {
 			return job, errors.New("rollout has no targets")
 		}
-		if err := e.queue(job, targets[0], now); err != nil {
-			reason := "deploy_failed"
-			if errors.Is(err, errDispatchUncertain) {
-				reason = "dispatch_uncertain"
+		for _, target := range targets {
+			if target.Role != "canary" {
+				continue
 			}
-			_ = e.DB.Rollouts().Transition(id, "planned", "paused", reason, now)
-			break
+			if err := e.queue(job, target, now); err != nil {
+				return e.pause(job, dispatchReason(err), now)
+			}
 		}
 		if err := e.DB.Rollouts().Transition(id, "planned", "canary_pending", "", now); err != nil {
 			return job, err
 		}
-	case "canary_pending":
-		probe := e.probe(targets[0])
-		if reason := badGate(probe); reason != "" {
-			if err := e.DB.Rollouts().Transition(id, "canary_pending", "paused", reason, now); err != nil {
-				return job, err
-			}
-			break
-		}
-		if probe.Fresh && probe.Version == job.TargetVersion {
-			if err := e.DB.Rollouts().MarkTargetObserved(id, targets[0].RouterID, now); err != nil {
-				return e.currentWithError(id, err)
-			}
-			if err := e.DB.Rollouts().Transition(id, "canary_pending", "observing", "", now); err != nil {
-				return job, err
-			}
-		}
-	case "observing":
-		probe := e.probe(targets[0])
-		reason := badGate(probe)
-		if reason == "" && probe.Fresh && probe.Version != job.TargetVersion {
-			reason = "canary_version_changed"
-		}
-		if reason != "" {
-			if err := e.DB.Rollouts().Transition(id, "observing", "paused", reason, now); err != nil {
-				return job, err
-			}
-			break
-		}
-		if probe.Fresh && probe.Version == job.TargetVersion &&
-			job.ObservationStartedAt != nil && now.Sub(*job.ObservationStartedAt) >= e.window() {
-			for _, target := range targets[1:] {
-				if target.Status == "planned" {
-					if err := e.queue(job, target, now); err != nil {
-						reason := "deploy_failed"
-						if errors.Is(err, errDispatchUncertain) {
-							reason = "dispatch_uncertain"
-						}
-						_ = e.DB.Rollouts().Transition(id, "observing", "paused", reason, now)
-						return e.current(id)
-					}
-				}
-			}
-			if err := e.DB.Rollouts().Transition(id, "observing", "rolling", "", now); err != nil {
-				return job, err
-			}
-		}
-	case "rolling":
-		all := true
+	case "canary_pending", "observing", "rolling":
+		canaryPhase := job.State != "rolling"
+		pending, enoughSamples := false, true
 		for _, target := range targets {
-			if target.Status == "observed" {
+			if target.Status == "planned" || target.Status == "skipped" {
+				continue
+			}
+			// Fleet targets dispatched just before a process restart are already
+			// in flight even if the observing -> rolling transition did not run.
+			if canaryPhase && target.Role == "fleet" {
 				continue
 			}
 			probe := e.probe(target)
 			reason := badGate(probe)
-			// The pending update is durable and will run on contact. An
-			// already-offline fleet router has no pre-update reports to lose.
-			if reason == "report_gap" && target.Role == "fleet" && target.Status == "queued" && target.QueuedAt != nil &&
-				probe.PendingVersion == job.TargetVersion &&
-				probe.LastSeenAt.Before(target.QueuedAt.Add(-ReportFreshness)) {
+			if reason != "" {
+				if reason == "report_gap" && target.Role == "fleet" && target.Status == "queued" &&
+					target.QueuedAt != nil && target.DispatchedAt == nil && probe.PendingVersion == job.TargetVersion &&
+					probe.LastSeenAt.Before(target.QueuedAt.Add(-ReportFreshness)) {
+					if err := e.DB.Rollouts().SetTargetDeferred(id, target.RouterID); err != nil {
+						return job, err
+					}
+					continue
+				}
+				return e.pause(job, reason, now)
+			}
+			if !e.versionConfirmed(target, probe, job.TargetVersion) {
+				if target.Status == "observed" && probe.Fresh {
+					return e.pause(job, "canary_version_changed", now)
+				}
+				if reason := e.installFailure(target, probe, job.TargetVersion, now); reason != "" {
+					if err := e.DB.Rollouts().Fail(id, reason, now); err != nil {
+						return job, err
+					}
+					return e.current(id)
+				}
+				pending = true
 				continue
 			}
-			if reason != "" {
-				if err := e.DB.Rollouts().Transition(id, "rolling", "paused", reason, now); err != nil {
-					return job, err
-				}
-				return e.current(id)
+			if err := e.DB.Rollouts().MarkTargetObserved(id, target.RouterID, now); err != nil {
+				return e.currentWithError(id, err)
 			}
-			if probe.Fresh && probe.Version == job.TargetVersion {
-				if err := e.DB.Rollouts().MarkTargetObserved(id, target.RouterID, now); err != nil {
-					return e.currentWithError(id, err)
-				}
-			} else {
-				all = false
+			if err := e.recordSample(job, target, probe, now); err != nil {
+				return job, err
 			}
 		}
-		if all {
-			if err := e.DB.Rollouts().Transition(id, "rolling", "complete", "", now); err != nil {
+		if pending {
+			break
+		}
+		if job.State == "canary_pending" {
+			if err := e.DB.Rollouts().Transition(id, job.State, "observing", "", now); err != nil {
 				return job, err
+			}
+			break
+		}
+		_, targets, err = e.DB.Rollouts().Get(id)
+		if err != nil {
+			return job, err
+		}
+		for _, target := range targets {
+			if target.Status == "observed" && target.HealthyReports < e.reportCount() {
+				enoughSamples = false
+				if target.QueuedAt != nil && now.Sub(*target.QueuedAt) >= e.installTimeout()+e.window() {
+					if err := e.DB.Rollouts().Fail(id, "insufficient_reports", now); err != nil {
+						return job, err
+					}
+					return e.current(id)
+				}
+			}
+		}
+		if !enoughSamples || job.State == "observing" && (job.ObservationStartedAt == nil || now.Sub(*job.ObservationStartedAt) < e.window()) {
+			break
+		}
+		// If a previous process dispatched part of the first wave before
+		// dying, supervise that wave before reserving another.
+		queued := false
+		if job.State == "observing" {
+			for _, target := range targets {
+				if target.Role != "fleet" || target.Status != "queued" {
+					continue
+				}
+				if target.CommandID == "dispatching" || target.CommandID == "" {
+					return e.pause(job, "dispatch_uncertain", now)
+				}
+				queued = true
+			}
+		}
+		if !queued {
+			queued, err = e.dispatchWave(job, targets, now)
+		}
+		if err != nil {
+			return e.pause(job, dispatchReason(err), now)
+		}
+		if job.State == "observing" {
+			if err := e.DB.Rollouts().Transition(id, job.State, "rolling", "", now); err != nil {
+				return job, err
+			}
+		} else if !queued {
+			if err := e.DB.Rollouts().Transition(id, job.State, "complete", "", now); err != nil {
+				return job, err
+			}
+		}
+	case "paused":
+		switch job.PauseReason {
+		case "report_gap", "maintenance_active", "probe_unavailable":
+			if now.Sub(job.UpdatedAt) >= e.installTimeout() {
+				if err := e.DB.Rollouts().Fail(id, "timed_out", now); err != nil {
+					return job, err
+				}
 			}
 		}
 	}
 	return e.current(id)
+}
+
+func (e Engine) installTimeout() time.Duration {
+	if e.InstallTimeout > 0 {
+		return e.InstallTimeout
+	}
+	return 30 * time.Minute
+}
+
+func (e Engine) reportCount() int {
+	return max(1, e.RequiredReports)
+}
+
+func (e Engine) versionConfirmed(target db.RolloutTarget, p Probe, version string) bool {
+	return p.Fresh && p.Version == version && (target.QueuedAt == nil ||
+		e.RequiredReports <= 1 || !p.LastSeenAt.Before(*target.QueuedAt))
+}
+
+func (e Engine) recordSample(job db.RolloutJob, target db.RolloutTarget, p Probe, now time.Time) error {
+	seenAt := p.LastSeenAt
+	if seenAt.IsZero() && e.RequiredReports <= 1 {
+		seenAt = now
+	}
+	return e.DB.Rollouts().RecordHealthyReport(job.ID, target.RouterID, seenAt)
+}
+
+func (e Engine) installFailure(target db.RolloutTarget, p Probe, version string, now time.Time) string {
+	if target.QueuedAt == nil {
+		return ""
+	}
+	if p.Fresh && p.Version != "" && p.Version != version && p.PendingVersion != version &&
+		p.LastSeenAt.After(*target.QueuedAt) {
+		return "install_failed"
+	}
+	if now.Sub(*target.QueuedAt) >= e.installTimeout() {
+		return "timed_out"
+	}
+	return ""
+}
+
+func (e Engine) dispatchWave(job db.RolloutJob, targets []db.RolloutTarget, now time.Time) (bool, error) {
+	limit := e.WaveSize
+	if limit <= 0 {
+		limit = 2
+	}
+	var online, offline []db.RolloutTarget
+	for _, target := range targets {
+		if target.Status != "planned" {
+			continue
+		}
+		probe := e.probe(target)
+		if probe.Fresh {
+			online = append(online, target)
+		} else {
+			offline = append(offline, target)
+		}
+	}
+	wave := online
+	if len(wave) > limit {
+		wave = wave[:limit]
+	}
+	if len(wave) == 0 {
+		// Offline routers are assigned last. Their first contact will pass
+		// the same durable dispatch gate as online devices.
+		wave = offline
+	}
+	for _, target := range wave {
+		if err := e.queue(job, target, now); err != nil {
+			return false, err
+		}
+	}
+	return len(wave) > 0, nil
+}
+
+func (e Engine) pause(job db.RolloutJob, reason string, now time.Time) (db.RolloutJob, error) {
+	if err := e.DB.Rollouts().Transition(job.ID, job.State, "paused", reason, now); err != nil {
+		return job, err
+	}
+	return e.current(job.ID)
+}
+
+func dispatchReason(err error) string {
+	if errors.Is(err, errDispatchUncertain) {
+		return "dispatch_uncertain"
+	}
+	if errors.Is(err, ErrMaintenance) {
+		return "maintenance_active"
+	}
+	return "deploy_failed"
 }
 
 func (e Engine) current(id string) (db.RolloutJob, error) {
@@ -221,6 +373,12 @@ func badGate(p Probe) string {
 	if p.NewHardIncidents > 0 {
 		return "new_hard_incident"
 	}
+	if p.CriticalFailed {
+		return "failed_post_update_check"
+	}
+	if p.Maintenance {
+		return "maintenance_active"
+	}
 	if p.ReportGap {
 		return "report_gap"
 	}
@@ -244,12 +402,23 @@ func (e Engine) queue(job db.RolloutJob, target db.RolloutTarget, now time.Time)
 	if !reserved {
 		return errDispatchUncertain
 	}
-	if e.Deploy == nil {
+	var cmd string
+	switch {
+	case e.DeployOwned != nil:
+		cmd, err = e.DeployOwned(job.ID, target.RouterID, job.TargetVersion)
+	case e.Deploy != nil:
+		cmd, err = e.Deploy(target.RouterID, job.TargetVersion)
+	default:
 		return errors.New("deploy unavailable")
 	}
-	cmd, err := e.Deploy(target.RouterID, job.TargetVersion)
 	if err != nil {
 		return err
+	}
+	if cmd == "existing-pending" {
+		if target.Role == "canary" {
+			return errors.New("canary already has an independent update")
+		}
+		return e.DB.Rollouts().SkipTarget(job.ID, target.RouterID)
 	}
 	return e.DB.Rollouts().SetTargetCommand(job.ID, target.RouterID, cmd)
 }

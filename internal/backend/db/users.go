@@ -469,13 +469,18 @@ func (u *UsersRepo) UpdateDeployInfo(nickname string, info DeployInfo) error {
 		    ssh_port=CASE WHEN ? = 0 THEN ssh_port ELSE ? END,
 		    ssh_user=CASE WHEN ? = '' THEN ssh_user ELSE ? END,
 		    arch=CASE WHEN ? = '' THEN arch ELSE ? END,
-		    last_deployed_version=?, deploy_ring=?, pending_version=?, pending_since=?,
+		    last_deployed_version=?, deploy_ring=?,
+		    pending_rollout_id=CASE WHEN pending_version IS ? AND pending_since IS ? THEN pending_rollout_id ELSE NULL END,
+		    pending_allow_downgrade=CASE WHEN pending_version IS ? AND pending_since IS ? THEN pending_allow_downgrade ELSE 0 END,
+		    pending_version=?, pending_since=?,
 		    last_deploy=?, deploy_mode=?, awgm_url=?, awgm_auth=?, expected_mac=?
 		  WHERE nickname=?`,
 		info.Kind, info.Kind, info.ThreadID, info.ThreadID,
 		info.SSHHost, info.SSHHost, info.SSHPort, info.SSHPort,
 		info.SSHUser, info.SSHUser, info.Arch, info.Arch, info.LastDeployedVersion,
 		nullEmpty(info.Ring), nullEmpty(info.PendingVersion), nullEmpty(info.PendingSince),
+		nullEmpty(info.PendingVersion), nullEmpty(info.PendingSince),
+		nullEmpty(info.PendingVersion), nullEmpty(info.PendingSince),
 		nullEmpty(info.LastDeploy), nullEmpty(info.DeployMode), nullEmpty(info.AWGMURL),
 		nullEmpty(info.AWGMAuth), nullEmpty(info.ExpectedMAC), nickname,
 	)
@@ -580,13 +585,25 @@ func (u *UsersRepo) UpdateAgentMetadata(nickname string, m AgentMetadata) error 
 // MarkPendingDeploy records a wizard-enqueued target version that has not yet
 // been confirmed by the agent heartbeat.
 func (u *UsersRepo) MarkPendingDeploy(id int64, targetVersion, pendingSince string) error {
+	return u.MarkPendingDeployAssignment(id, PendingDeployState{Version: targetVersion, Since: pendingSince})
+}
+
+func (u *UsersRepo) MarkPendingDeployAssignment(id int64, assignment PendingDeployState) error {
+	rolloutID := assignment.RolloutID
 	res, err := u.d.db.Exec(
 		`UPDATE users
 		    SET pending_version = ?, pending_since = ?,
-		        pending_attempts = 0, pending_last_error = NULL
+		        pending_attempts = 0, pending_last_error = NULL, pending_rollout_id = NULLIF(?, ''),
+		        pending_allow_downgrade = ?
 		  WHERE id = ?
-		    AND (pending_version IS NULL OR pending_version = '')`,
-		targetVersion, pendingSince, id,
+		    AND (pending_version IS NULL OR pending_version = '')
+		    AND (? = '' OR EXISTS (
+		        SELECT 1 FROM rollout_jobs j JOIN rollout_targets t ON t.job_id = j.id
+		         WHERE j.id = ? AND t.router_id = users.id AND j.target_version = ?
+		           AND j.state IN ('planned', 'observing', 'rolling') AND t.status = 'queued'
+		    ))`,
+		assignment.Version, assignment.Since, rolloutID, assignment.AllowDowngrade && rolloutID == "",
+		id, rolloutID, rolloutID, assignment.Version,
 	)
 	if err != nil {
 		return fmt.Errorf("users.MarkPendingDeploy: %w", err)
@@ -603,7 +620,7 @@ func (u *UsersRepo) MarkPendingDeploy(id int64, targetVersion, pendingSince stri
 		if existing != nil && existing.PendingVersion != nil && *existing.PendingVersion != "" {
 			return ErrDeployPending
 		}
-		return ErrUserNotFound
+		return ErrRolloutChanged
 	}
 	return nil
 }
@@ -611,16 +628,16 @@ func (u *UsersRepo) MarkPendingDeploy(id int64, targetVersion, pendingSince stri
 // ClearPendingDeployIfMatches clears a pending deploy marker only when it still
 // points at targetVersion. This keeps a late result from an older self_update
 // attempt from erasing a newer pending target.
-func (u *UsersRepo) ClearPendingDeployIfMatches(id int64, targetVersion string) (bool, error) {
+func (u *UsersRepo) ClearPendingDeployIfMatches(id int64, targetVersion string, assignment ...string) (bool, error) {
 	if targetVersion == "" {
 		return false, nil
 	}
 	res, err := u.d.db.Exec(
 		`UPDATE users
 		    SET pending_version = NULL,
-		        pending_since = NULL
-		  WHERE id = ? AND pending_version = ?`,
-		id, targetVersion,
+		        pending_since = NULL, pending_rollout_id = NULL, pending_allow_downgrade = 0
+		  WHERE id = ? AND pending_version = ? AND (? = '' OR pending_since = ?)`,
+		id, targetVersion, deployAssignment(assignment), deployAssignment(assignment),
 	)
 	if err != nil {
 		return false, fmt.Errorf("users.ClearPendingDeployIfMatches: %w", err)
@@ -641,7 +658,7 @@ func (u *UsersRepo) ClearPendingDeploy(id int64) (bool, error) {
 	res, err := u.d.db.Exec(
 		`UPDATE users
 		    SET pending_version = NULL,
-		        pending_since = NULL
+		        pending_since = NULL, pending_rollout_id = NULL, pending_allow_downgrade = 0
 		  WHERE id = ? AND pending_version IS NOT NULL`,
 		id,
 	)
@@ -669,19 +686,23 @@ const MaxPendingLastErrorBytes = 1000
 
 // PendingDeployState -- назначенное обновление агента целиком.
 type PendingDeployState struct {
-	Version   string // пусто -- отметки нет
-	Since     string // RFC3339, как писал MarkPendingDeploy
-	Attempts  int    // сколько раз команда уходила агенту
-	LastError string // сырой текст последней неудачи, до MaxPendingLastErrorBytes
+	Version        string // пусто -- отметки нет
+	Since          string // RFC3339, как писал MarkPendingDeploy
+	Attempts       int    // сколько раз команда уходила агенту
+	LastError      string // сырой текст последней неудачи, до MaxPendingLastErrorBytes
+	RolloutID      string
+	AllowDowngrade bool
 }
 
 // PendingDeploy читает назначенное обновление одного роутера.
 func (u *UsersRepo) PendingDeploy(id int64) (PendingDeployState, error) {
-	var version, since, lastErr sql.NullString
+	var version, since, lastErr, rolloutID sql.NullString
 	var attempts int
+	var allowDowngrade bool
 	err := u.d.db.QueryRow(
-		`SELECT pending_version, pending_since, pending_attempts, pending_last_error FROM users WHERE id = ?`, id,
-	).Scan(&version, &since, &attempts, &lastErr)
+		`SELECT pending_version, pending_since, pending_attempts, pending_last_error, pending_rollout_id, pending_allow_downgrade
+		 FROM users WHERE id = ?`, id,
+	).Scan(&version, &since, &attempts, &lastErr, &rolloutID, &allowDowngrade)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PendingDeployState{}, ErrUserNotFound
 	}
@@ -689,17 +710,19 @@ func (u *UsersRepo) PendingDeploy(id int64) (PendingDeployState, error) {
 		return PendingDeployState{}, fmt.Errorf("users.PendingDeploy: %w", err)
 	}
 	return PendingDeployState{
-		Version:   strings.TrimSpace(version.String),
-		Since:     since.String,
-		Attempts:  attempts,
-		LastError: lastErr.String,
+		Version:        strings.TrimSpace(version.String),
+		Since:          since.String,
+		Attempts:       attempts,
+		LastError:      lastErr.String,
+		RolloutID:      rolloutID.String,
+		AllowDowngrade: allowDowngrade,
 	}, nil
 }
 
 // PendingDeployStates -- то же для всего парка одним запросом (экран «Парк»).
 func (u *UsersRepo) PendingDeployStates() (map[int64]PendingDeployState, error) {
 	rows, err := u.d.db.Query(
-		`SELECT id, pending_version, pending_since, pending_attempts, pending_last_error FROM users`)
+		`SELECT id, pending_version, pending_since, pending_attempts, pending_last_error, pending_rollout_id, pending_allow_downgrade FROM users`)
 	if err != nil {
 		return nil, fmt.Errorf("users.PendingDeployStates: %w", err)
 	}
@@ -707,16 +730,19 @@ func (u *UsersRepo) PendingDeployStates() (map[int64]PendingDeployState, error) 
 	out := make(map[int64]PendingDeployState)
 	for rows.Next() {
 		var id int64
-		var version, since, lastErr sql.NullString
+		var version, since, lastErr, rolloutID sql.NullString
 		var attempts int
-		if err := rows.Scan(&id, &version, &since, &attempts, &lastErr); err != nil {
+		var allowDowngrade bool
+		if err := rows.Scan(&id, &version, &since, &attempts, &lastErr, &rolloutID, &allowDowngrade); err != nil {
 			return nil, fmt.Errorf("users.PendingDeployStates scan: %w", err)
 		}
 		out[id] = PendingDeployState{
-			Version:   strings.TrimSpace(version.String),
-			Since:     since.String,
-			Attempts:  attempts,
-			LastError: lastErr.String,
+			Version:        strings.TrimSpace(version.String),
+			Since:          since.String,
+			Attempts:       attempts,
+			LastError:      lastErr.String,
+			RolloutID:      rolloutID.String,
+			AllowDowngrade: allowDowngrade,
 		}
 	}
 	return out, rows.Err()
@@ -725,15 +751,22 @@ func (u *UsersRepo) PendingDeployStates() (map[int64]PendingDeployState, error) 
 // IncrementPendingAttempts засчитывает выдачу команды обновления агенту.
 // Двигает счёт, только если отметка всё ещё указывает на эту цель: выдача
 // команды прошлой цели к новой постановке отношения не имеет.
-func (u *UsersRepo) IncrementPendingAttempts(id int64, targetVersion string) (int, bool, error) {
+func deployAssignment(assignment []string) string {
+	if len(assignment) == 0 {
+		return ""
+	}
+	return assignment[0]
+}
+
+func (u *UsersRepo) IncrementPendingAttempts(id int64, targetVersion string, assignment ...string) (int, bool, error) {
 	if strings.TrimSpace(targetVersion) == "" {
 		return 0, false, nil
 	}
 	var n int
 	err := u.d.db.QueryRow(
 		`UPDATE users SET pending_attempts = pending_attempts + 1
-		  WHERE id = ? AND pending_version = ?
-		  RETURNING pending_attempts`, id, targetVersion,
+		  WHERE id = ? AND pending_version = ? AND (? = '' OR pending_since = ?)
+		  RETURNING pending_attempts`, id, targetVersion, deployAssignment(assignment), deployAssignment(assignment),
 	).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
@@ -747,7 +780,7 @@ func (u *UsersRepo) IncrementPendingAttempts(id int64, targetVersion string) (in
 // RecordPendingDeployError запоминает, чем кончилась неудачная попытка, и
 // возвращает текущий счёт попыток. Отметку НЕ снимает: решение сдаться
 // принимает вызывающий по счёту.
-func (u *UsersRepo) RecordPendingDeployError(id int64, targetVersion, errText string) (int, bool, error) {
+func (u *UsersRepo) RecordPendingDeployError(id int64, targetVersion, errText string, assignment ...string) (int, bool, error) {
 	if strings.TrimSpace(targetVersion) == "" {
 		return 0, false, nil
 	}
@@ -758,8 +791,8 @@ func (u *UsersRepo) RecordPendingDeployError(id int64, targetVersion, errText st
 	var n int
 	err := u.d.db.QueryRow(
 		`UPDATE users SET pending_last_error = ?
-		  WHERE id = ? AND pending_version = ?
-		  RETURNING pending_attempts`, errText, id, targetVersion,
+		  WHERE id = ? AND pending_version = ? AND (? = '' OR pending_since = ?)
+		  RETURNING pending_attempts`, errText, id, targetVersion, deployAssignment(assignment), deployAssignment(assignment),
 	).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
@@ -773,7 +806,7 @@ func (u *UsersRepo) RecordPendingDeployError(id int64, targetVersion, errText st
 // RecordPendingDeployBusy -- неудача, в которой роутер не виноват: прокси
 // релизов бэкенда был занят. Причину запоминает, а засчитанную при выдаче
 // попытку возвращает (не ниже нуля). Возвращает счёт после возврата.
-func (u *UsersRepo) RecordPendingDeployBusy(id int64, targetVersion, errText string) (int, bool, error) {
+func (u *UsersRepo) RecordPendingDeployBusy(id int64, targetVersion, errText string, assignment ...string) (int, bool, error) {
 	if strings.TrimSpace(targetVersion) == "" {
 		return 0, false, nil
 	}
@@ -785,8 +818,8 @@ func (u *UsersRepo) RecordPendingDeployBusy(id int64, targetVersion, errText str
 	err := u.d.db.QueryRow(
 		`UPDATE users SET pending_last_error = ?,
 		        pending_attempts = MAX(pending_attempts - 1, 0)
-		  WHERE id = ? AND pending_version = ?
-		  RETURNING pending_attempts`, errText, id, targetVersion,
+		  WHERE id = ? AND pending_version = ? AND (? = '' OR pending_since = ?)
+		  RETURNING pending_attempts`, errText, id, targetVersion, deployAssignment(assignment), deployAssignment(assignment),
 	).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
@@ -826,8 +859,8 @@ func (u *UsersRepo) UpdateLastSeenAgentVersionResult(id int64, version string) (
 	if version == "" {
 		return AgentVersionUpdate{}, nil
 	}
-	var pending sql.NullString
-	if err := u.d.db.QueryRow(`SELECT pending_version FROM users WHERE id = ?`, id).Scan(&pending); err != nil {
+	var pending, owner sql.NullString
+	if err := u.d.db.QueryRow(`SELECT pending_version,pending_rollout_id FROM users WHERE id = ?`, id).Scan(&pending, &owner); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return AgentVersionUpdate{}, ErrUserNotFound
 		}
@@ -845,10 +878,12 @@ func (u *UsersRepo) UpdateLastSeenAgentVersionResult(id int64, version string) (
 		        pending_attempts = CASE WHEN pending_version = ? OR pending_version IS NULL THEN 0 ELSE pending_attempts END,
 		        pending_last_error = CASE WHEN pending_version = ? OR pending_version IS NULL THEN NULL ELSE pending_last_error END,
 		        pending_since = CASE WHEN pending_version = ? THEN NULL ELSE pending_since END,
+		        pending_rollout_id = CASE WHEN pending_version = ? THEN NULL ELSE pending_rollout_id END,
+		        pending_allow_downgrade = CASE WHEN pending_version = ? THEN 0 ELSE pending_allow_downgrade END,
 		        pending_version = CASE WHEN pending_version = ? THEN NULL ELSE pending_version END
 		  WHERE id = ?
 		    AND (COALESCE(last_deployed_version, '') != ? OR pending_version = ?)`,
-		version, version, version, version, version, id, version, version,
+		version, version, version, version, version, version, version, id, version, version,
 	)
 	if err != nil {
 		return AgentVersionUpdate{}, fmt.Errorf("users.UpdateLastSeenAgentVersion: %w", err)
@@ -856,6 +891,17 @@ func (u *UsersRepo) UpdateLastSeenAgentVersionResult(id int64, version string) (
 	changed, err := res.RowsAffected()
 	if err != nil {
 		return AgentVersionUpdate{}, fmt.Errorf("users.UpdateLastSeenAgentVersion rows: %w", err)
+	}
+	if changed > 0 && pending.String == version && owner.Valid {
+		// The worker observes active targets. A sleeper may report the new
+		// version long after its campaign released the active slot.
+		_, err = u.d.db.Exec(`UPDATE rollout_targets SET status='observed',observed_at=?,deferred=0
+			WHERE job_id=? AND router_id=? AND revoked_at IS NULL AND status='queued'
+			AND EXISTS(SELECT 1 FROM rollout_jobs WHERE id=? AND state='complete')`,
+			time.Now().UTC(), owner.String, id, owner.String)
+		if err != nil {
+			return AgentVersionUpdate{}, fmt.Errorf("confirm deferred rollout: %w", err)
+		}
 	}
 	stillPending := ""
 	if pending.Valid && pending.String != "" && pending.String != version {

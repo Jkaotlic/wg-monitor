@@ -43,11 +43,13 @@ const (
 )
 
 type backendUpdateRunnerOptions struct {
-	ConfigPath  string
-	PendingFile string
-	StatusFile  string
-	BinaryPath  string
-	RestartCmd  string
+	ConfigPath    string
+	PendingFile   string
+	StatusFile    string
+	BinaryPath    string
+	RestartCmd    string
+	HealthBase    string
+	HealthTimeout time.Duration
 }
 
 type backendUpdatePending struct {
@@ -66,6 +68,8 @@ func runBackendUpdateRunnerCommand(args []string) error {
 	fs.StringVar(&opts.StatusFile, "status-file", "", "backend update status JSON path (defaults to pending file plus .last)")
 	fs.StringVar(&opts.BinaryPath, "binary", "", "backend binary path to replace")
 	fs.StringVar(&opts.RestartCmd, "restart-cmd", "", "shell command to restart backend after swap")
+	fs.StringVar(&opts.HealthBase, "health-base", "", "local HTTP base URL for post-restart /healthz and /readyz verification")
+	fs.DurationVar(&opts.HealthTimeout, "health-timeout", 45*time.Second, "max wait for restarted backend /healthz and /readyz")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -187,14 +191,118 @@ func runBackendUpdateRunner(opts backendUpdateRunnerOptions) (retErr error) {
 		return err
 	}
 	if strings.TrimSpace(opts.RestartCmd) != "" {
-		if err := runRestartCommand(opts.RestartCmd); err != nil {
-			if rbErr := rollbackBackendBinary(opts.BinaryPath); rbErr != nil {
-				err = fmt.Errorf("%w; rollback failed: %v", err, rbErr)
-			} else if restartErr := runRestartCommand(opts.RestartCmd); restartErr != nil {
-				err = fmt.Errorf("%w; rollback restored previous binary but restart failed: %v", err, restartErr)
+		hasHealthTarget := strings.TrimSpace(opts.HealthBase) != "" || strings.TrimSpace(opts.ConfigPath) != ""
+		err := runRestartCommand(opts.RestartCmd)
+		if err == nil && hasHealthTarget {
+			err = verifyRestartedBackend(opts, req.TargetVersion, primaryClient)
+		}
+		if err != nil {
+			if hasHealthTarget {
+				if restored, rollbackErr := restoreBackendAfterFailedUpdate(opts, primaryClient); rollbackErr != nil {
+					err = errors.Join(err, fmt.Errorf("rollback not verified: %w", rollbackErr))
+				} else {
+					err = fmt.Errorf("%w; rollback verified: backend %s is ready", err, restored)
+				}
+			} else {
+				if rbErr := rollbackBackendBinary(opts.BinaryPath); rbErr != nil {
+					err = fmt.Errorf("%w; rollback failed: %v", err, rbErr)
+				} else if restartErr := runRestartCommand(opts.RestartCmd); restartErr != nil {
+					err = fmt.Errorf("%w; rollback restored previous binary but restart failed: %v", err, restartErr)
+				}
 			}
 			return err
 		}
+	}
+	return nil
+}
+
+func restoreBackendAfterFailedUpdate(opts backendUpdateRunnerOptions, c *http.Client) (string, error) {
+	if err := rollbackBackendBinary(opts.BinaryPath); err != nil {
+		return "", fmt.Errorf("restore previous binary: %w", err)
+	}
+	if err := runRestartCommand(opts.RestartCmd); err != nil {
+		return "", fmt.Errorf("restart restored backend: %w", err)
+	}
+	path, err := filepath.Abs(opts.BinaryPath)
+	if err != nil {
+		return "", fmt.Errorf("locate restored binary: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// #nosec G204 -- BinaryPath is a trusted local CLI/systemd flag and the binary is the restored local executable.
+	out, err := exec.CommandContext(ctx, path, "-version").Output()
+	if err != nil {
+		return "", fmt.Errorf("read restored binary version: %w", err)
+	}
+	version := strings.TrimSpace(string(out))
+	if version == "" {
+		return "", errors.New("restored binary reported an empty version")
+	}
+	if err := verifyRestartedBackend(opts, version, c); err != nil {
+		return "", fmt.Errorf("check restored backend: %w", err)
+	}
+	return version, nil
+}
+
+func verifyRestartedBackend(opts backendUpdateRunnerOptions, version string, c *http.Client) error {
+	base := opts.HealthBase
+	if base == "" {
+		listen, err := backend.ReadBackendListen(opts.ConfigPath)
+		if err != nil {
+			return fmt.Errorf("read backend health address: %w", err)
+		}
+		host, port, err := net.SplitHostPort(listen)
+		if err != nil {
+			return fmt.Errorf("parse backend listen address: %w", err)
+		}
+		switch host {
+		case "", "0.0.0.0":
+			host = "127.0.0.1"
+		case "::":
+			host = "::1"
+		}
+		base = "http://" + net.JoinHostPort(host, port)
+	}
+	timeout := opts.HealthTimeout
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	for {
+		err := readBackendUpdateHealth(ctx, c, base, version)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("backend %s did not become ready: %w", version, err)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func readBackendUpdateHealth(ctx context.Context, c *http.Client, base, version string) error {
+	body, err := httpGetBytesLimitedWithClient(ctx, c, base+"/healthz", 4096)
+	if err != nil {
+		return err
+	}
+	var health struct {
+		Version string `json:"version"`
+		Status  string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &health); err != nil {
+		return fmt.Errorf("invalid healthz response: %w", err)
+	}
+	if health.Status != "ok" || health.Version != version {
+		return fmt.Errorf("healthz reports version %q with status %q, expected %q", health.Version, health.Status, version)
+	}
+	body, err = httpGetBytesLimitedWithClient(ctx, c, base+"/readyz", 4096)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(body)) != "ready" {
+		return errors.New("unexpected readyz response")
 	}
 	return nil
 }
@@ -407,13 +515,15 @@ func rollbackBackendBinary(path string) error {
 }
 
 func runRestartCommand(cmd string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
 	var c *exec.Cmd
 	if runtime.GOOS == "windows" {
 		// #nosec G204 -- RestartCmd is a trusted local CLI/systemd flag, not network payload.
-		c = exec.Command("cmd", "/C", cmd)
+		c = exec.CommandContext(ctx, "cmd", "/C", cmd)
 	} else {
 		// #nosec G204 -- RestartCmd is a trusted local CLI/systemd flag, not network payload.
-		c = exec.Command("sh", "-c", cmd)
+		c = exec.CommandContext(ctx, "sh", "-c", cmd)
 	}
 	out, err := c.CombinedOutput()
 	if err != nil {

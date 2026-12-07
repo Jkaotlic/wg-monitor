@@ -309,6 +309,56 @@ func (q *Queue) DropPending(userID int64, action string) []wire.Command {
 	return dropped
 }
 
+// DiscardUndelivered removes a command claimed by Dequeue but denied by the
+// assignment gate before any response was sent. It frees the dispatch slot.
+func (q *Queue) DiscardUndelivered(userID int64, commandID string) {
+	q.mu.Lock()
+	delete(q.issued[userID], commandID)
+	q.notifyLocked()
+	q.mu.Unlock()
+}
+
+// DropPendingRollout releases queued slots for a stopped campaign without
+// touching manual commands or work previously issued to an agent.
+func (q *Queue) DropPendingRollout(rolloutID string) []wire.Command {
+	byRouter := q.DropPendingRolloutByRouter(rolloutID)
+	var dropped []wire.Command
+	for _, cmds := range byRouter {
+		dropped = append(dropped, cmds...)
+	}
+	return dropped
+}
+
+// DropPendingRolloutByRouter releases queued slots for a stopped campaign
+// grouped by router ID so callers can finish router-scoped operations.
+func (q *Queue) DropPendingRolloutByRouter(rolloutID string) map[int64][]wire.Command {
+	if rolloutID == "" {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var dropped map[int64][]wire.Command
+	for userID, commands := range q.pending {
+		kept := commands[:0]
+		for _, cmd := range commands {
+			if cmd.RolloutID == rolloutID {
+				if dropped == nil {
+					dropped = make(map[int64][]wire.Command)
+				}
+				dropped[userID] = append(dropped[userID], cmd)
+			} else {
+				kept = append(kept, cmd)
+			}
+		}
+		if len(kept) == 0 {
+			delete(q.pending, userID)
+		} else {
+			q.pending[userID] = kept
+		}
+	}
+	return dropped
+}
+
 // Dequeue returns the head command for userID. If empty, waits up to
 // holdTimeout for an Enqueue or until ctx is done. Returns (nil, false) if
 // timed out or ctx cancelled. Otherwise (cmd, true).

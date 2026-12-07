@@ -81,6 +81,57 @@ func TestReportOnWakeRequeuesPendingDeploy(t *testing.T) {
 	}
 }
 
+func TestAgentPollDiscardsStoppedCampaignCommandAndKeepsManualTarget(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	token := "rollout-agent-poll"
+	id, err := d.Users().Insert("router", token, "198.51.100.10", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := cmdpkg.New()
+	deps := Deps{
+		DB: d, CommandSink: q, PublicBaseURL: "https://backend.example.com",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	e, ok := miniappRolloutEngine(deps, t.Context(), 1)
+	if !ok {
+		t.Fatal("rollout disabled")
+	}
+	job, err := e.Create("v1.2.3", 1, []int64{id}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Stop via the durable boundary only: leave the old in-memory item in
+	// the queue to simulate a stop racing the agent's already-waiting poll.
+	if err := e.Cancel(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	h := NewMux(deps)
+	poll := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v1/cmd?wait=0", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := poll(); rec.Code != http.StatusNoContent {
+		t.Fatalf("old command crossed stop boundary: status=%d body=%s", rec.Code, rec.Body)
+	}
+	if err := d.Users().MarkPendingDeploy(id, "v1.2.3", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if rec := poll(); rec.Code != http.StatusOK {
+		t.Fatalf("manual assignment blocked: status=%d body=%s", rec.Code, rec.Body)
+	}
+}
+
 // Отчёты идут раз в минуту. Пока команда в работе, второй отчёт не имеет
 // права положить ещё одну -- иначе роутер полезет за бинарём столько раз,
 // сколько успел отчитаться.

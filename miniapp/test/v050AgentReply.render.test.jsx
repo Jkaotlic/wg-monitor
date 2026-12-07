@@ -8,7 +8,7 @@ import { act } from 'preact/test-utils'
 const mocks = vi.hoisted(() => ({ result: null }))
 
 vi.mock('../src/useCommand.js', () => ({
-  useCommand: () => ({ busy: false, result: mocks.result, error: null, errorCode: null, sleepNote: '', run: () => Promise.resolve(null) }),
+  useCommand: () => ({ busy: false, result: mocks.result, error: null, errorCode: null, sleepNote: '', run: () => Promise.resolve(mocks.result) }),
 }))
 vi.mock('../src/api.js', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -59,7 +59,7 @@ const PLACES = [
   ['DiagTab (отчёт)', () => <DiagTab routerID={2} asleep={false} isAdmin openSheet={noop} />, 'Роутер не собрал отчёт — попробуйте ещё раз через минуту.'],
   ['TunnelsTab', () => <TunnelsTab routerID={2} asleep={false} openSheet={noop} />, 'Роутер не отдал снимок — попробуйте ещё раз через минуту.'],
   ['RoutesTab', () => <RoutesTab routerID={2} asleep={false} openSheet={noop} />, 'Роутер не отдал снимок маршрутизации — попробуйте ещё раз через минуту.'],
-  ['DNSResetScreen', () => <DNSResetScreen routerID={2} routerName="home" asleep={false} openSheet={noop} onClose={noop} />, 'Роутер не показал предпросмотр — попробуйте ещё раз через минуту.'],
+  ['DNSResetScreen', () => <DNSResetScreen routerID={2} routerName="home" asleep={false} openSheet={noop} onClose={noop} />, 'Роутер не показал предпросмотр — попробуйте ещё раз через минуту.', (root) => clickText(root, 'Посмотреть, что изменится')],
   ['AgentConfigScreen', () => <AgentConfigScreen routerID={2} routerName="home" asleep={false} openSheet={noop} onClose={noop} />, 'Роутер не ответил — попробуйте ещё раз через минуту.'],
   ['AwgmLogsSection', () => <AwgmLogsSection routerID={2} deadline={{}} />, 'Роутер не отдал журнал — попробуйте ещё раз через минуту.'],
   ['RouteAddScreen', () => <RouteAddScreen routerID={2} asleep={false} snapshot={{ tunnels: [{ id: 'awg10', name: 'vpn-nl', type: 'managed' }] }} openSheet={noop} onClose={noop} onApplied={noop} />, 'Роутер не смог собрать превью — попробуйте ещё раз через минуту.', toPreview],

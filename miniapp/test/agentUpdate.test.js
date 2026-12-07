@@ -15,17 +15,22 @@ import {
 } from '../src/agentUpdate.js'
 
 describe('canary rollout summary', () => {
+  it('оставляет парк без активной кампании на пустом ответе старого сервера', () => {
+    expect(rolloutSummary({ job: { id: '', state: '' }, targets: [] })).toBeNull()
+  })
+
   it('объясняет observation gate и причину паузы', () => {
-    expect(rolloutSummary({ job: { state: 'observing' }, targets: [{ role: 'canary', status: 'observed' }, { role: 'fleet', status: 'planned' }] }).headline).toBe('Canary обновился · наблюдаем 10 минут перед остальными.')
-    expect(rolloutSummary({ job: { state: 'paused', pause_reason: 'new_hard_incident' }, targets: [] }).headline).toBe('Раскатка на паузе: после обновления появилась новая тревога.')
+    expect(rolloutSummary({ job: { id: 'campaign', state: 'observing' }, targets: [{ role: 'canary', status: 'observed' }, { role: 'fleet', status: 'planned' }] }).headline).toContain('Ждём свежих отчётов за 10 минут')
+    expect(rolloutSummary({ job: { id: 'campaign', state: 'paused', pause_reason: 'new_hard_incident' }, targets: [] }).headline).toBe('Раскатка на паузе: после обновления появилась новая тревога.')
   })
 
   it('показывает отдельно подтверждённые и отложенные обновления', () => {
-    const result = rolloutSummary({ job: { state: 'complete' }, targets: [
-      { role: 'canary', status: 'observed' }, { role: 'fleet', status: 'queued' },
+    const result = rolloutSummary({ job: { id: 'campaign', state: 'complete' }, targets: [
+      { role: 'canary', status: 'observed' }, { role: 'fleet', status: 'queued', deferred: true, pending: true },
     ] })
     expect(result.headline).toBe('Раскатка завершена. Новую версию подтвердили 1 из 2. Ждёт выхода на связь: 1.')
     expect(result.active).toBe(false)
+    expect(result.canStop).toBe(true)
   })
 })
 import { ApiError } from '../src/api.js'
@@ -279,7 +284,7 @@ describe('обновить всех отставших', () => {
     const t = fleetUpdateSheetText(fleet)
     expect(t.title).toBe('Обновить агент на всех отставших?')
     expect(t.body).toContain('Отстают 2 роутера: «office», «shed».')
-    expect(t.body).toContain('Выключенные и спящие получат обновление, когда выйдут на связь.')
+    expect(t.body).toContain('Выключенные и спящие получат назначение после проверки устройств на связи.')
     expect(fleetUpdateSheetText({ routers: [BEHIND] }).body).toContain('Отстаёт 1 роутер: «office».')
   })
 
@@ -338,13 +343,13 @@ describe('downgrade_rejected у «Обновить агент» и «Обнов�
 })
 
 describe('устаревшее назначенное обновление', () => {
-  it('роутер с назначенной старой версией попадает в «Обновить всех отставших»', async () => {
+  it('сохраняет самостоятельное старое назначение за пределами кампании', async () => {
     const { fleetUpdateTargets } = await import('../src/agentUpdate.js')
     const fleet = { routers: [
       { nickname: 'stale', agent_behind: true, pending_version: 'v0.37.0', pending_stale: true },
       { nickname: 'same', agent_behind: true, pending_version: 'v0.42.0' },
       { nickname: 'free', agent_behind: true, pending_version: '' },
     ] }
-    expect(fleetUpdateTargets(fleet).map((r) => r.nickname)).toEqual(['stale', 'free'])
+    expect(fleetUpdateTargets(fleet).map((r) => r.nickname)).toEqual(['free'])
   })
 })

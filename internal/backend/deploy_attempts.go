@@ -86,11 +86,11 @@ func lostAttemptsText(attempts int) string {
 }
 
 // countPendingDeployAttempt засчитывает выдачу команды обновления агенту.
-func countPendingDeployAttempt(d Deps, uid int64, nickname, target string) {
+func countPendingDeployAttempt(d Deps, uid int64, nickname, target string, assignment ...string) {
 	if d.DB == nil || strings.TrimSpace(target) == "" {
 		return
 	}
-	n, matched, err := d.DB.Users().IncrementPendingAttempts(uid, target)
+	n, matched, err := d.DB.Users().IncrementPendingAttempts(uid, target, assignment...)
 	if err != nil {
 		if d.Logger != nil {
 			d.Logger.Warn("pending deploy attempt count failed", "nickname", nickname, "target_version", target, "err", err)
@@ -104,11 +104,11 @@ func countPendingDeployAttempt(d Deps, uid int64, nickname, target string) {
 
 // recordPendingDeployFailure обрабатывает ответ агента «не получилось»:
 // запоминает причину, отметку оставляет, на пределе попыток -- сдаётся.
-func recordPendingDeployFailure(d Deps, uid int64, nickname, target, output string) {
+func recordPendingDeployFailure(d Deps, uid int64, nickname, target, output string, assignment ...string) {
 	if d.DB == nil || strings.TrimSpace(target) == "" {
 		return
 	}
-	attempts, matched, err := d.DB.Users().RecordPendingDeployError(uid, target, output)
+	attempts, matched, err := d.DB.Users().RecordPendingDeployError(uid, target, output, assignment...)
 	if err != nil {
 		if d.Logger != nil {
 			d.Logger.Warn("pending deploy failure record failed", "nickname", nickname, "target_version", target, "err", err)
@@ -128,7 +128,7 @@ func recordPendingDeployFailure(d Deps, uid int64, nickname, target, output stri
 		}
 		return
 	}
-	giveUpPendingDeploy(d, uid, nickname, target, deployFailureText(output))
+	giveUpPendingDeploy(d, uid, nickname, target, deployFailureText(output), assignment...)
 }
 
 // legacyBusyOutput -- вывод старого агента (≤ v0.44), упёршегося в занятый
@@ -171,11 +171,11 @@ var deployBusyCooldown = func() time.Duration {
 // тратит (прод 18.09: толпа у прокси исчерпала три попытки здоровому роутеру,
 // и обновление ему сдалось), причину пишет и отпускает команду: следующий
 // контакт после короткой паузы положит новую, не дожидаясь получасового TTL.
-func recordPendingDeployBusy(d Deps, uid int64, nickname, cmdID, target, output string) {
+func recordPendingDeployBusy(d Deps, uid int64, nickname, cmdID, target, output string, assignment ...string) {
 	if d.DB == nil || strings.TrimSpace(target) == "" {
 		return
 	}
-	attempts, matched, err := d.DB.Users().RecordPendingDeployBusy(uid, target, output)
+	attempts, matched, err := d.DB.Users().RecordPendingDeployBusy(uid, target, output, assignment...)
 	if err != nil {
 		if d.Logger != nil {
 			d.Logger.Warn("pending deploy busy record failed", "nickname", nickname, "target_version", target, "err", err)
@@ -225,15 +225,15 @@ func giveUpIfExhausted(d Deps, uid int64, nickname string) bool {
 	if st.Version == "" || st.Attempts < pendingDeployMaxAttempts {
 		return false
 	}
-	giveUpPendingDeploy(d, uid, nickname, st.Version, givenUpReasonText(st.LastError, st.Attempts))
+	giveUpPendingDeploy(d, uid, nickname, st.Version, givenUpReasonText(st.LastError, st.Attempts), st.Since)
 	return true
 }
 
 // giveUpPendingDeploy снимает отметку, когда обновление заведомо не ставится,
 // и пишет людям роутера. Счёт попыток и сырую причину оставляет: экран «Парк»
 // показывает «не ставится: …», пока админ не назначит заново или не отменит.
-func giveUpPendingDeploy(d Deps, uid int64, nickname, target, reason string) {
-	cleared, err := d.DB.Users().ClearPendingDeployIfMatches(uid, target)
+func giveUpPendingDeploy(d Deps, uid int64, nickname, target, reason string, assignment ...string) {
+	cleared, err := d.DB.Users().ClearPendingDeployIfMatches(uid, target, assignment...)
 	if err != nil {
 		if d.Logger != nil {
 			d.Logger.Warn("pending deploy give-up clear failed", "nickname", nickname, "target_version", target, "err", err)

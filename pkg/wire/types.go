@@ -43,6 +43,9 @@ type Command struct {
 	Args      map[string]any `json:"args,omitempty"`
 	IssuedAt  time.Time      `json:"issued_at"`
 	ExpiresAt time.Time      `json:"expires_at,omitempty"`
+	// Backend queue metadata. The agent protocol does not carry assignment ownership.
+	RolloutID   string `json:"-"`
+	DeploySince string `json:"-"`
 }
 
 // ReportResponse is the JSON body the backend MAY return in a 200 response

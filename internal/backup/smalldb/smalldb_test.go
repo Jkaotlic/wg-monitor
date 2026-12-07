@@ -216,6 +216,38 @@ func TestBuildCopiesEverythingButHistory(t *testing.T) {
 	}
 }
 
+func TestBuildDoesNotResumeCompletedCampaignAssignments(t *testing.T) {
+	d, src := liveDB(t)
+	for _, query := range []string{
+		`INSERT INTO rollout_jobs (id,target_version,state,created_at,updated_at) VALUES ('completed','v1.2.3','complete','2026-10-15T08:00:00Z','2026-10-15T08:01:00Z')`,
+		`INSERT INTO rollout_targets (job_id,router_id,ordinal,role,status,deferred) VALUES ('completed',2,0,'fleet','queued',1)`,
+		`UPDATE users SET pending_version='v1.2.3',pending_since='2026-10-15T08:00:00Z',pending_rollout_id='completed' WHERE id=2`,
+		`UPDATE users SET pending_version='v1.2.3',pending_since='2026-10-15T08:00:00Z' WHERE id=3`,
+	} {
+		if _, err := d.SQL().Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), "small.db")
+	if err := Build(context.Background(), src, dst); err != nil {
+		t.Fatal(err)
+	}
+	small := openRO(t, dst)
+	var campaign, manual, revoked int
+	if err := small.QueryRow(`SELECT (SELECT count(*) FROM users WHERE id=2 AND pending_version IS NOT NULL),
+		(SELECT count(*) FROM users WHERE id=3 AND pending_version='v1.2.3'),
+		(SELECT count(*) FROM rollout_targets WHERE job_id='completed' AND revoked_at IS NOT NULL)`).Scan(&campaign, &manual, &revoked); err != nil {
+		t.Fatal(err)
+	}
+	if campaign != 0 || manual != 1 || revoked != 1 {
+		t.Fatalf("restored assignments: campaign=%d manual=%d revoked=%d", campaign, manual, revoked)
+	}
+	st, err := d.Users().PendingDeploy(2)
+	if err != nil || st.RolloutID != "completed" {
+		t.Fatalf("live campaign changed by backup: %v %v", st, err)
+	}
+}
+
 func TestBuildPreservesAutoincrementSequences(t *testing.T) {
 	d, src := liveDB(t)
 	dst := filepath.Join(t.TempDir(), "small.db")

@@ -158,8 +158,12 @@ export function cancelRouterAgentUpdate(routerID) {
 
 // Обновить всех отставших. Итог -- по роутеру: поставлено, ждёт включения,
 // пропущено с причиной или ошибка. Слово подтверждения сервер сверяет сам.
-export function updateFleetAgents(confirm) {
-  return request('/fleet/agent/update', { method: 'POST', body: JSON.stringify({ confirm }) })
+export function updateFleetAgents(confirm, { targetVersion, releaseChannel, retryJobID } = {}) {
+  const body = { confirm }
+  if (targetVersion) body.target_version = targetVersion
+  if (releaseChannel) body.release_channel = releaseChannel
+  if (retryJobID) body.retry_job_id = retryJobID
+  return request('/fleet/agent/update', { method: 'POST', body: JSON.stringify(body) })
 }
 
 export function fetchFleetAgentRollout(jobID) {

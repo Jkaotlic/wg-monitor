@@ -89,3 +89,91 @@ func TestRolloutReplacementRollsBackIfTargetsCannotBeSaved(t *testing.T) {
 		t.Fatalf("lost previous rollout: job=%+v err=%v", active, err)
 	}
 }
+
+func TestStopAndAgentDeliveryHaveOneDurableOrdering(t *testing.T) {
+	for _, first := range []string{"stop", "delivery"} {
+		t.Run(first, func(t *testing.T) {
+			d, err := Open(filepath.Join(t.TempDir(), "rollout.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			uid, _ := d.Users().Insert("canary", "rollout-token", "", "")
+			now := time.Now().UTC()
+			job := RolloutJob{ID: "job", TargetVersion: "v1.2.3", State: "planned", CreatedAt: now, UpdatedAt: now}
+			if err := d.Rollouts().Create(job, []int64{uid}, ""); err != nil {
+				t.Fatal(err)
+			}
+			if queued, err := d.Rollouts().MarkTargetQueued(job.ID, uid, "queued-command", now); err != nil || !queued {
+				t.Fatalf("queue target: %v %v", queued, err)
+			}
+			if err := d.Users().MarkPendingDeployAssignment(uid, PendingDeployState{Version: job.TargetVersion, Since: now.Format(time.RFC3339Nano), RolloutID: job.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.Rollouts().Transition(job.ID, "planned", "canary_pending", "", now); err != nil {
+				t.Fatal(err)
+			}
+			stop := func() {
+				t.Helper()
+				if err := d.Rollouts().Cancel(job.ID, now.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if first == "stop" {
+				stop()
+			}
+			claimed, err := d.Rollouts().ClaimCommand(job.ID, uid, job.TargetVersion, now.Add(time.Second), "")
+			if err != nil || claimed != (first == "delivery") {
+				t.Fatalf("claimed=%v first=%s err=%v", claimed, first, err)
+			}
+			if first == "delivery" {
+				stop()
+			}
+			_, targets, err := d.Rollouts().Get(job.ID)
+			if err != nil || len(targets) != 1 {
+				t.Fatalf("stopped targets=%v err=%v", targets, err)
+			}
+			r := targets[0]
+			if r.Pending || (r.DispatchedAt != nil) != claimed || (r.RevokedAt != nil) == claimed {
+				t.Fatalf("stop must distinguish claimed and revoked: %+v", r)
+			}
+		})
+	}
+}
+
+func TestBackendVersionChangeRetiresSleepingCampaignAssignments(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "rollout.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	uid, _ := d.Users().Insert("sleeping", "rollout-sleeping", "", "")
+	now := time.Now().UTC()
+	job := RolloutJob{ID: "job", TargetVersion: "v1.2.2", BackendVersion: "v1.2.3-rc1", State: "rolling", CreatedAt: now, UpdatedAt: now}
+	if err := d.Rollouts().Create(job, []int64{uid}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := d.Rollouts().MarkTargetQueued(job.ID, uid, "queued-command", now); err != nil || !queued {
+		t.Fatalf("queue target: %v %v", queued, err)
+	}
+	if err := d.Users().MarkPendingDeployAssignment(uid, PendingDeployState{Version: job.TargetVersion, Since: now.Format(time.RFC3339Nano), RolloutID: job.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Rollouts().Transition(job.ID, "rolling", "complete", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := d.Rollouts().DispatchAllowed(job.ID, job.BackendVersion); err != nil || !allowed {
+		t.Fatalf("explicit stable release not deliverable under its original backend: %v %v", allowed, err)
+	}
+	if allowed, err := d.Rollouts().DispatchAllowed(job.ID, "v1.2.3"); err != nil || allowed {
+		t.Fatalf("old campaign allowed by new backend: %v %v", allowed, err)
+	}
+	if err := d.Rollouts().FailStaleCampaigns("v1.2.3", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, targets, err := d.Rollouts().Get(job.ID)
+	if err != nil || got.State != "failed" || got.PauseReason != "backend_changed" ||
+		len(targets) != 1 || targets[0].Pending || targets[0].RevokedAt == nil {
+		t.Fatalf("campaign retained stale target: %+v %+v %v", got, targets, err)
+	}
+}

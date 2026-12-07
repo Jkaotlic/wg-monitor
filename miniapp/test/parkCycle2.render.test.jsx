@@ -3,11 +3,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 
-const mocks = vi.hoisted(() => ({ fleet: null, deploys: [], deployReply: null }))
+const mocks = vi.hoisted(() => ({ fleet: null, deploys: [], deployReply: null, fleetUpdates: [] }))
 
 vi.mock('../src/api.js', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchFleet: () => Promise.resolve(mocks.fleet),
+  fetchFleetAgentRollout: () => Promise.resolve({ job: { id: '', state: '' }, targets: [] }),
+  updateFleetAgents: (confirm, options) => {
+    mocks.fleetUpdates.push({ confirm, ...options })
+    return Promise.resolve({ job: { id: 'campaign', state: 'canary_pending' }, targets: [] })
+  },
   deployBackend: (target, confirm) => {
     mocks.deploys.push({ target, confirm })
     return mocks.deployReply instanceof Error ? Promise.reject(mocks.deployReply) : Promise.resolve(mocks.deployReply)
@@ -66,7 +71,24 @@ async function confirmSheet(sheet, typed) {
 beforeEach(() => {
   mocks.fleet = FLEET({ version: 'v0.35.0', latest_version: 'v0.36.0', update_available: true })
   mocks.deploys = []
+  mocks.fleetUpdates = []
   mocks.deployReply = { accepted: true, target_version: 'v0.36.0' }
+})
+
+it('Парк на RC просит выбрать канал и отправляет выбранный стабильный тег', async () => {
+  mocks.fleet = FLEET({ version: 'v0.36.0-rc1', update_available: false })
+  mocks.fleet.routers[0].agent_behind = true
+  const { root, sheets } = await mountPark()
+  expect(button(root, 'Остановить раскатку')).toBeFalsy()
+  await act(async () => button(root, 'Обновить всех отставших (1)').click())
+  expect(sheets).toHaveLength(1)
+  const sheet = sheets[0]
+  expect(sheet.fieldsReady({ channel: '', stableTarget: '' })).toBe(false)
+  expect(sheet.fieldsReady({ channel: 'stable', stableTarget: 'v0.35.1-rc1' })).toBe(false)
+  expect(sheet.fieldsReady({ channel: 'stable', stableTarget: 'v0.35.1' })).toBe(true)
+  await sheet.perform('обновить', { channel: 'stable', stableTarget: 'v0.35.1' })
+  expect(mocks.fleetUpdates).toEqual([{ confirm: 'обновить', targetVersion: 'v0.35.1', releaseChannel: 'stable' }])
+  cleanup(root)
 })
 
 describe('Парк: раскатка бэкенда', () => {

@@ -351,8 +351,10 @@ Legacy unencrypted `.tgz` archives are still handled by `restore-backup`.
 
 | Архив | Имя | Что внутри | Куда уходит |
 |---|---|---|---|
-| малый | `wg-monitor-small-backup-<время UTC>.tgz.enc` | всё для восстановления системы, **кроме истории**: строки таблиц `events`, `daily_soft_flaps`, `awgm_ping_runs`, `alert_messages` не переносятся (схема остаётся) | админу в личку Telegram |
+| малый | `wg-monitor-small-backup-<время UTC>.tgz.enc` | настройки и данные для восстановления, схема всех таблиц. Список исключённых строк истории и рабочих очередей указан в `skipped_tables` в манифесте | админу в личку Telegram |
 | полный | `wg-monitor-full-backup-<время UTC>.tgz.enc` | вся база с историей | остаётся на диске; копируется на внешний сервер, если он настроен. В Telegram не отправляется никогда |
+
+После восстановления малого архива очереди Telegram и автопочинки начинают работу пустыми.
 
 В обоих: `state.db`, `backend.yaml`, токены бота, мастера и дашборда, четыре
 JSON-хранилища (`amnezia-premium.json`, `amnezia-selfhosted.json`,

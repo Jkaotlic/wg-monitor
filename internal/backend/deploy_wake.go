@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -27,18 +28,23 @@ type activeEnqueueChecker interface {
 // buildSelfUpdateCommand собирает команду обновления агента. Тело одинаковое
 // у постановки после рестарта (deploy_resume.go) и у постановки при
 // пробуждении, поэтому живёт в одном месте.
-func buildSelfUpdateCommand(id, target, publicBaseURL, publicIP string, now time.Time) wire.Command {
+func buildSelfUpdateCommand(id, publicBaseURL, publicIP string, now time.Time, assignment db.PendingDeployState) wire.Command {
 	cmd := wire.Command{
-		ID:     id,
-		Action: "self_update",
+		ID:          id,
+		Action:      "self_update",
+		DeploySince: assignment.Since,
+		RolloutID:   assignment.RolloutID,
 		Args: map[string]any{
-			"version":   target,
+			"version":   assignment.Version,
 			"repo_base": strings.TrimRight(strings.TrimSpace(publicBaseURL), "/") + "/v1/releases/download",
 		},
 		IssuedAt: now,
 	}
 	if ip := strings.TrimSpace(publicIP); ip != "" {
 		cmd.Args["repo_resolve_ip"] = ip
+	}
+	if assignment.AllowDowngrade && assignment.RolloutID == "" {
+		cmd.Args["allow_downgrade"] = true
 	}
 	return cmd
 }
@@ -69,6 +75,8 @@ func ensurePendingDeployQueued(d Deps, uid int64, nickname string, now time.Time
 		// такой команде ничего не скачает.
 		return
 	}
+	agentDeployMu.Lock()
+	defer agentDeployMu.Unlock()
 	st, err := d.DB.Users().PendingDeploy(uid)
 	if err != nil {
 		if d.Logger != nil {
@@ -77,6 +85,9 @@ func ensurePendingDeployQueued(d Deps, uid int64, nickname string, now time.Time
 		return
 	}
 	if st.Version == "" {
+		return
+	}
+	if !rolloutDispatchAllowed(d.DB, st) || rolloutMaintenanceActive(d.CommandSink, uid) && st.RolloutID != "" {
 		return
 	}
 	if pendingDeployExpired(st.Since, now) {
@@ -102,7 +113,53 @@ func ensurePendingDeployQueued(d Deps, uid int64, nickname string, now time.Time
 		}
 		return
 	}
-	enqueuePendingDeployIfNoActive(d, uid, nickname, st.Version, base, now)
+	enqueuePendingDeployIfNoActive(d, uid, nickname, base, now, st)
+}
+
+func rolloutDispatchAllowed(d *db.DB, st db.PendingDeployState) bool {
+	if st.RolloutID == "" {
+		return true
+	}
+	allowed, err := d.Rollouts().DispatchAllowed(st.RolloutID, serverVersion)
+	return err == nil && allowed
+}
+
+func rolloutMaintenanceActive(sink CommandSink, uid int64) bool {
+	checker, ok := sink.(activeCommandChecker)
+	if !ok {
+		return false
+	}
+	for _, action := range []string{"firmware_install", "awgm_update", "hrneo_update", "opkg_upgrade", "opkg_upgrade_selected", "opkg_feed_disable", "opkg_busybox_hold", "service_restart"} {
+		if checker.HasActiveCommand(uid, action) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchDeployAssignment(st db.PendingDeployState, cmd wire.Command) bool {
+	allowDowngrade, _ := cmd.Args["allow_downgrade"].(bool)
+	return st.Version == commandVersionArg(cmd) && st.Since == cmd.DeploySince && st.RolloutID == cmd.RolloutID &&
+		st.AllowDowngrade == allowDowngrade
+}
+
+func authorizeDeployCommand(d Deps, uid int64, command wire.Command, now time.Time) (bool, error) {
+	if command.Action != "self_update" || command.DeploySince == "" || d.DB == nil {
+		return true, nil
+	}
+	agentDeployMu.Lock()
+	defer agentDeployMu.Unlock()
+	st, err := d.DB.Users().PendingDeploy(uid)
+	if err != nil || !matchDeployAssignment(st, command) || pendingDeployExpired(st.Since, now) {
+		return false, err
+	}
+	if command.RolloutID == "" {
+		return true, nil
+	}
+	if rolloutMaintenanceActive(d.CommandSink, uid) {
+		return false, nil
+	}
+	return d.DB.Rollouts().ClaimCommand(command.RolloutID, uid, st.Version, now, serverVersion)
 }
 
 // enqueuePendingDeployIfNoActive кладёт свежую команду обновления, только
@@ -117,7 +174,7 @@ func ensurePendingDeployQueued(d Deps, uid int64, nickname string, now time.Time
 //
 // Прежняя протухшая команда того же действия вытесняется очередью сама
 // (queue.go supersede) в обоих путях.
-func enqueuePendingDeployIfNoActive(d Deps, uid int64, nickname, target, base string, now time.Time) bool {
+func enqueuePendingDeployIfNoActive(d Deps, uid int64, nickname, base string, now time.Time, assignment db.PendingDeployState) bool {
 	id, err := newCmdID()
 	if err != nil {
 		if d.Logger != nil {
@@ -125,7 +182,8 @@ func enqueuePendingDeployIfNoActive(d Deps, uid int64, nickname, target, base st
 		}
 		return false
 	}
-	cmd := buildSelfUpdateCommand(id, target, base, d.PublicIP, now)
+	target := assignment.Version
+	cmd := buildSelfUpdateCommand(id, base, d.PublicIP, now, assignment)
 	if enq, ok := d.CommandSink.(activeEnqueueChecker); ok {
 		queued, err := enq.EnqueueIfNoActive(uid, cmd)
 		if err != nil {

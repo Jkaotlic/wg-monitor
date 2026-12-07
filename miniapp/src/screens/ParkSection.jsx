@@ -135,7 +135,6 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
   const [notice, setNotice] = useState('')
   const [fleetResult, setFleetResult] = useState(null)
   const [rolloutResp, setRolloutResp] = useState(null)
-  const [rolloutBusy, setRolloutBusy] = useState(false)
   const [rolloutError, setRolloutError] = useState('')
   const rolloutID = useRef(null)
   // «Ещё ▸» на карточке -- по роутеру: раскрытие одной не трогает другие.
@@ -203,18 +202,23 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
       return fetchFleetAgentRollout(rolloutID.current)
         .then((resp) => {
           if (!aliveRef.current || seq !== rolloutSeq.current) return
-          if (!resp?.job) {
+          setRolloutError('')
+          const result = rolloutSummary(resp)
+          if (!result) {
             rolloutID.current = null
             setRolloutResp(null)
+            setFleetResult((previous) => previous?.canStop ? null : previous)
             return
           }
-          const result = rolloutSummary(resp)
-          rolloutID.current = result.active ? resp.job.id : null
+          const wasTracking = Boolean(rolloutID.current)
+          rolloutID.current = result.canStop ? resp.job?.id ?? null : null
           setRolloutResp(resp)
           setFleetResult(result)
-          if (!result.active) load()
+          if (wasTracking && !result.canStop) load()
         })
-        .catch(() => {})
+        .catch(() => {
+          if (aliveRef.current && seq === rolloutSeq.current) setRolloutError('Не удалось прочитать состояние раскатки.')
+        })
     }
     refreshRollout()
     const timer = setInterval(() => {
@@ -251,24 +255,13 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
       })
   }
 
-  function stopRollout() {
-    if (!rolloutResp?.job || rolloutBusy) return
+  function acceptRollout(resp) {
     rolloutSeq.current++
-    setRolloutBusy(true)
     setRolloutError('')
-    cancelFleetAgentRollout(rolloutResp.job.id)
-      .then((resp) => {
-        if (!aliveRef.current) return
-        rolloutSeq.current++
-        setRolloutResp(resp)
-        setFleetResult(rolloutSummary(resp))
-      })
-      .catch(() => {
-        if (aliveRef.current) setRolloutError('Не удалось остановить раскатку. Попробуйте ещё раз.')
-      })
-      .finally(() => {
-        if (aliveRef.current) setRolloutBusy(false)
-      })
+    rolloutID.current = resp?.job?.id ?? null
+    setRolloutResp(resp)
+    setFleetResult(rolloutSummary(resp))
+    load()
   }
 
   function askUpdate(router) {
@@ -436,26 +429,61 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
     )
   }
 
-  function askUpdateAll() {
+  function askUpdateAll(retry) {
     const text = fleetUpdateSheetText(fleet)
+    const targetVersion = retry?.target_version ?? fleet?.backend?.version ?? ''
+    const releaseChannel = targetVersion.includes('-rc') ? 'rc' : 'stable'
+    const channelText = releaseChannel === 'rc' ? 'пробный выпуск' : 'стабильный выпуск'
+    const versionText = targetVersion ? `Целевая версия ${targetVersion} (${channelText}).` : ''
+    const body = retry ? 'Предыдущая кампания будет закрыта, выдача снова начнётся с тестовых роутеров.' : text.body
+    const needsChannel = !retry && releaseChannel === 'rc'
+    const fields = needsChannel ? [
+      {
+        name: 'channel', label: 'Канал выпуска', type: 'select', keep: true,
+        options: [
+          { value: '', label: 'Выберите канал' },
+          { value: 'stable', label: 'Стабильный' },
+          { value: 'rc', label: `Пробный (${targetVersion})` },
+        ],
+      },
+      {
+        name: 'stableTarget', label: 'Тег стабильного выпуска', placeholder: 'vX.Y.Z', keep: true,
+        showIf: (values) => values.channel === 'stable',
+      },
+    ] : []
     openSheet(
       localSheet({
-        title: text.title,
-        body: text.body,
-        buttonLabel: 'Начать с canary',
+        title: retry ? 'Повторить раскатку?' : text.title,
+        body: needsChannel ? body : `${versionText} ${body}`.trim(),
+        buttonLabel: 'Начать с тестовых роутеров',
         busyLabel: 'Запускаем…',
         confirmPhrase: FLEET_UPDATE_PHRASE,
         errorText: fleetUpdateErrorText,
-        perform: (typed) => updateFleetAgents(typed),
+        fields,
+        fieldsReady: (values) => !needsChannel || values.channel === 'rc' ||
+          values.channel === 'stable' && /^v\d+\.\d+\.\d+$/.test(values.stableTarget.trim()),
+        perform: (typed, values) => {
+          const channel = needsChannel ? values.channel : releaseChannel
+          const version = needsChannel && channel === 'stable' ? values.stableTarget.trim() : targetVersion
+          return updateFleetAgents(typed, { targetVersion: version, releaseChannel: channel, retryJobID: retry?.id })
+        },
         onDone: (resp) => {
           setNotice('')
-          rolloutID.current = resp.job?.id ?? null
-          setRolloutResp(resp)
-          setFleetResult(rolloutSummary(resp))
-          load()
+          acceptRollout(resp)
         },
       }),
     )
+  }
+
+  function askStopRollout(job) {
+    openSheet(localSheet({
+      title: 'Остановить раскатку?',
+      body: 'Сервер снимет назначения этой кампании. Роутеры, которым уже начали передавать команду, могут завершить обновление.',
+      buttonLabel: 'Остановить раскатку',
+      danger: true,
+      perform: () => cancelFleetAgentRollout(job.id),
+      onDone: acceptRollout,
+    }))
   }
 
   // Раскатка бэкенда: подтверждение набором версии, дальше -- полноэкранное
@@ -618,7 +646,7 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
           <Section title="Все роутеры сразу">
             <div class="action-row action-row-pair park-batch">
               {behind > 0 && (
-                <button type="button" class="btn btn-primary" onClick={askUpdateAll}>
+                <button type="button" class="btn btn-primary" onClick={() => askUpdateAll()}>
                   Обновить всех отставших ({behind})
                 </button>
               )}
@@ -654,6 +682,7 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
                 </div>
               )
             })()}
+            {rolloutError && <p class="state state-error" role="alert">{rolloutError}</p>}
             {fleetResult && (
               <div class="park-result">
                 <p class="hint">
@@ -664,12 +693,16 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
                     <Quoted text={line.text} />
                   </p>
                 ))}
-                {fleetResult.active && rolloutResp?.job && (
-                  <button type="button" class="btn btn-ghost btn-row" disabled={rolloutBusy} onClick={stopRollout}>
-                    {rolloutBusy ? 'Останавливаем…' : 'Остановить раскатку'}
+                {fleetResult.canStop && rolloutResp?.job?.id && (
+                  <button type="button" class="btn btn-ghost btn-row" onClick={() => askStopRollout(rolloutResp.job)}>
+                    Остановить раскатку
                   </button>
                 )}
-                {rolloutError && <p class="state state-error" role="alert">{rolloutError}</p>}
+                {rolloutResp?.job?.state === 'paused' && (
+                  <button type="button" class="btn btn-ghost btn-row" onClick={() => askUpdateAll(rolloutResp.job)}>
+                    Повторить раскатку
+                  </button>
+                )}
               </div>
             )}
             {notice && (

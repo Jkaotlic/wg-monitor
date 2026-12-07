@@ -63,13 +63,14 @@ func ResumePendingDeploys(d *db.DB, sink deployEnqueuer, publicBaseURL, publicIP
 		if logger != nil {
 			logger.Warn("resume deploys: read attempts failed", "err", err)
 		}
-		states = nil
+		return 0
 	}
 	now := time.Now().UTC()
 	resumed := 0
 	for _, u := range users {
+		st, ok := states[u.ID]
 		target := strings.TrimSpace(stringValue(u.PendingVersion))
-		if target == "" {
+		if !ok || target == "" || st.Version != target {
 			continue
 		}
 		if pendingDeployExpired(stringValue(u.PendingSince), now) {
@@ -81,7 +82,7 @@ func ResumePendingDeploys(d *db.DB, sink deployEnqueuer, publicBaseURL, publicIP
 			}
 			continue
 		}
-		if st, ok := states[u.ID]; ok && st.Attempts >= pendingDeployMaxAttempts {
+		if !rolloutDispatchAllowed(d, st) || st.Attempts >= pendingDeployMaxAttempts {
 			if logger != nil {
 				logger.Info("resume deploys: attempts exhausted; left to next contact",
 					"nickname", u.Nickname, "target_version", target, "attempts", st.Attempts)
@@ -95,7 +96,7 @@ func ResumePendingDeploys(d *db.DB, sink deployEnqueuer, publicBaseURL, publicIP
 			}
 			continue
 		}
-		cmd := buildSelfUpdateCommand(id, target, base, publicIP, now)
+		cmd := buildSelfUpdateCommand(id, base, publicIP, now, st)
 		dropped := sink.DropPending(u.ID, "self_update")
 		if len(dropped) > 0 && logger != nil {
 			logger.Info("resume deploys: сняли прежние команды обновления",

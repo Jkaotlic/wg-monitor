@@ -967,6 +967,96 @@ dashboard:
 	}
 }
 
+func TestRunBackendUpdateRunnerVerifiesRollbackReadiness(t *testing.T) {
+	const version, oldVersion = "v0.67.2", "v0.67.1"
+	const health = "http://127.0.0.1:8080"
+	priv := withBackendUpdateSigningKey(t)
+	for _, tc := range []struct {
+		name, reportedVersion, wantMessage string
+		readyStatus, wantReadyReads        int
+	}{
+		{"recovered", oldVersion, "rollback verified", http.StatusOK, 1},
+		{"restored database still unavailable", oldVersion, "rollback not verified", http.StatusServiceUnavailable, 1},
+		{"different process answered", version, "rollback not verified", http.StatusOK, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			binary, pending := filepath.Join(dir, "backend"), filepath.Join(dir, "pending.json")
+			oldBinary := fmt.Appendf(nil, "#!/bin/sh\n[ \"$1\" = -version ] || exit 2\nprintf '%%s\\n' %s\n", oldVersion)
+			if err := os.WriteFile(binary, oldBinary, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			config := filepath.Join(dir, "backend.yaml")
+			// The host updater can read the YAML, while the backend token is
+			// mounted only inside the container it restarts.
+			configBody := fmt.Appendf(nil, "listen: 0.0.0.0:8080\ndb_path: /data/state.db\ntelegram:\n  bot_token_file: %s\n", filepath.Join(dir, "container-only-token"))
+			if err := os.WriteFile(config, configBody, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			repo := releaseorigin.DefaultBackendMirrorBase
+			if err := os.WriteFile(pending, fmt.Appendf(nil, `{"target_version":%q,"repo_base":%q}`, version, repo), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			updated := []byte("new")
+			asset := "wg-monitor-backend-linux-" + runtime.GOARCH
+			sumsBody := fmt.Appendf(nil, "%x  %s\n%s\n", sha256.Sum256(updated), asset, releasesig.VersionBindingLine(version))
+			sigBody := ed25519.Sign(priv, sumsBody)
+			var restoredHealthReads, restoredReadyReads int
+			withBackendUpdateHTTPClient(t, func(r *http.Request) (*http.Response, error) {
+				status := http.StatusOK
+				body := updated
+				switch r.URL.String() {
+				case repo + "/" + version + "/checksums.txt":
+					body = sumsBody
+				case repo + "/" + version + "/checksums.txt.sig":
+					body = sigBody
+				case health + "/healthz", health + "/readyz":
+					onDisk, err := os.ReadFile(binary)
+					if err != nil {
+						return nil, err
+					}
+					restored := bytes.Equal(onDisk, oldBinary)
+					if r.URL.Path == "/healthz" {
+						reportedVersion := version
+						if restored {
+							restoredHealthReads++
+							reportedVersion = tc.reportedVersion
+						}
+						body = fmt.Appendf(nil, `{"status":"ok","version":%q}`, reportedVersion)
+					} else {
+						status, body = http.StatusServiceUnavailable, []byte("database unavailable")
+						if restored {
+							restoredReadyReads++
+							status, body = tc.readyStatus, []byte("ready\n")
+						}
+					}
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})
+			marker := filepath.Join(dir, "restarted")
+			err := runBackendUpdateRunner(backendUpdateRunnerOptions{
+				ConfigPath: config, PendingFile: pending, BinaryPath: binary,
+				RestartCmd: "echo restart >> " + marker, HealthTimeout: 20 * time.Millisecond,
+			})
+			if err == nil || !strings.Contains(err.Error(), "readyz") {
+				t.Fatalf("unready update must retain the original error, got %v", err)
+			}
+			if got, err := os.ReadFile(binary); err != nil || !bytes.Equal(got, oldBinary) {
+				t.Fatalf("binary after rollback: %q (%v)", got, err)
+			}
+			if got, err := os.ReadFile(marker); err != nil || string(got) != "restart\nrestart\n" {
+				t.Fatalf("expected health failure to restart restored binary, got %q (%v)", got, err)
+			}
+			if restoredHealthReads == 0 || restoredReadyReads != tc.wantReadyReads {
+				t.Fatalf("post-rollback checks: healthz=%d, readyz=%d, want healthz and %d readyz", restoredHealthReads, restoredReadyReads, tc.wantReadyReads)
+			}
+			if got, err := os.ReadFile(pending + ".last"); err != nil || !strings.Contains(string(got), tc.wantMessage) {
+				t.Fatalf("want rollback outcome %q in status, got %q (%v)", tc.wantMessage, got, err)
+			}
+		})
+	}
+}
+
 func (f backendUpdateRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }

@@ -118,6 +118,10 @@ func Open(path string) (*DB, error) {
 		d.Close()
 		return nil, fmt.Errorf("migrate users.pending_attempts: %w", err)
 	}
+	if err := migrateRolloutDelivery(d); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("migrate rollout delivery: %w", err)
+	}
 	if err := migrateReviveGeneration(d); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("migrate revive_intents.generation: %w", err)
@@ -338,8 +342,12 @@ func migratePendingAttempts(d *sql.DB) error {
 		`ALTER TABLE users ADD COLUMN pending_attempts INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
-	return addColumnIfMissing(d, "users", "pending_last_error",
-		`ALTER TABLE users ADD COLUMN pending_last_error TEXT`)
+	if err := addColumnIfMissing(d, "users", "pending_last_error",
+		`ALTER TABLE users ADD COLUMN pending_last_error TEXT`); err != nil {
+		return err
+	}
+	return addColumnIfMissing(d, "users", "pending_allow_downgrade",
+		`ALTER TABLE users ADD COLUMN pending_allow_downgrade INTEGER NOT NULL DEFAULT 0`)
 }
 
 // migrateReviveGeneration добавляет revive_intents.generation (Fix round 2,

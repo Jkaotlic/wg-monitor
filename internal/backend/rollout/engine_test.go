@@ -224,6 +224,130 @@ func TestEngineCancelIsPersistent(t *testing.T) {
 	}
 }
 
+func TestEngineFailedCanaryStopsAndReleasesActiveSlot(t *testing.T) {
+	d, ids := rolloutDB(t)
+	now := time.Now().UTC()
+	e := Engine{
+		DB: d, Now: func() time.Time { return now },
+		Deploy: func(int64, string) (string, error) { return "cmd", nil },
+		Probe: func(int64, time.Time) Probe {
+			return Probe{Fresh: true, Version: "v1.2.2", LastSeenAt: now}
+		},
+	}
+	job, err := e.Create("v1.2.3", 1, ids, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	job, err = e.Tick(job.ID)
+	if err != nil || job.State != "failed" || job.PauseReason != "install_failed" {
+		t.Fatalf("job=%+v err=%v", job, err)
+	}
+	if _, err := e.Create("v1.2.3", 1, ids, ""); err != nil {
+		t.Fatalf("could not start fresh campaign: %v", err)
+	}
+}
+
+func TestEngineControlsWaveSizeUntilPreviousRoutersReport(t *testing.T) {
+	d, ids := rolloutDB(t)
+	for _, name := range []string{"c", "d", "e"} {
+		id, err := d.Users().Insert(name, "rollout-"+name, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	target := "v1.2.3"
+	now := time.Now().UTC()
+	upgraded := map[int64]bool{}
+	var sent []int64
+	e := Engine{DB: d, ObservationWindow: time.Minute, Now: func() time.Time { return now },
+		Deploy: func(id int64, _ string) (string, error) {
+			sent = append(sent, id)
+			return "command", nil
+		},
+		Probe: func(id int64, _ time.Time) Probe {
+			version := "v1.2.2"
+			if upgraded[id] {
+				version = target
+			}
+			return Probe{Fresh: true, Version: version, LastSeenAt: now, PendingVersion: target}
+		},
+	}
+	job, err := e.Create(target, 1, ids, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	upgraded[ids[0]] = true
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 3 {
+		t.Fatalf("first wave dispatched %v, want canary plus two devices", sent)
+	}
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 3 {
+		t.Fatalf("sent another wave before fresh confirmations: %v", sent)
+	}
+	upgraded[ids[1]], upgraded[ids[2]] = true, true
+	now = now.Add(time.Minute)
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 5 {
+		t.Fatalf("second wave not sent after fresh confirmations: %v", sent)
+	}
+}
+
+func TestEngineCountsDistinctFreshCanaryReports(t *testing.T) {
+	d, ids := rolloutDB(t)
+	now := time.Now().UTC()
+	reported := now.Add(time.Second)
+	var deployed int
+	e := Engine{
+		DB: d, RequiredReports: 3, ObservationWindow: time.Minute, Now: func() time.Time { return now },
+		Deploy: func(int64, string) (string, error) { deployed++; return "command", nil },
+		Probe: func(int64, time.Time) Probe {
+			return Probe{Fresh: true, Version: "v1.2.3", LastSeenAt: reported}
+		},
+	}
+	job, err := e.Create("v1.2.3", 1, ids, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, delta := range []time.Duration{0, time.Second, time.Minute, time.Second} {
+		now = now.Add(delta)
+		if _, err := e.Tick(job.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if deployed != 1 {
+		t.Fatalf("polling the same report released fleet, dispatches=%d", deployed)
+	}
+	for range 2 {
+		now = now.Add(time.Second)
+		reported = now
+		if _, err := e.Tick(job.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if deployed != 2 {
+		t.Fatalf("distinct confirmations did not release fleet, dispatches=%d", deployed)
+	}
+}
+
 func TestEngineDistinguishesOfflineFleetTargetFromLostReports(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

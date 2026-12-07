@@ -14,6 +14,7 @@ import (
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/rollout"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // Обновление агента из мини-аппа. Только админ: радиус -- агент на чужом
@@ -220,7 +221,7 @@ type miniappFleetAgentUpdateResult struct {
 }
 
 type miniappFleetAgentUpdateResp struct {
-	Job     db.RolloutJob                   `json:"job"`
+	Job     *db.RolloutJob                  `json:"job"`
 	Targets []db.RolloutTarget              `json:"targets"`
 	Results []miniappFleetAgentUpdateResult `json:"results,omitempty"` // old clients ignore the new job fields safely
 }
@@ -231,22 +232,22 @@ func miniappRolloutEngine(d Deps, ctx context.Context, actorID int64) (rollout.E
 		return rollout.Engine{}, false
 	}
 	return rollout.Engine{
-		DB: d.DB,
-		Deploy: func(routerID int64, target string) (string, error) {
+		DB: d.DB, RequiredReports: 3, BackendVersion: serverVersion,
+		DeployOwned: func(jobID string, routerID int64, target string) (string, error) {
+			if rolloutMaintenanceActive(d.CommandSink, routerID) {
+				return "", rollout.ErrMaintenance
+			}
 			u, err := d.DB.Users().GetByID(routerID)
 			if err != nil {
 				return "", err
 			}
 			local := opts
 			local.Context, local.ActorID = ctx, actorID
+			local.RolloutID = jobID
 			res, derr := agentDeployCore(d, u, target, local)
 			if derr != nil {
 				if derr.Code == deployErrPending {
-					pending, err := d.DB.Users().PendingDeploy(routerID)
-					if err == nil && pending.Version == target {
-						// An individual update was assigned after this fleet job was planned.
-						return "existing-pending", nil
-					}
+					return "existing-pending", nil
 				}
 				return "", derr
 			}
@@ -266,9 +267,23 @@ func miniappRolloutEngine(d Deps, ctx context.Context, actorID int64) (rollout.E
 			if err != nil {
 				return rollout.Probe{Unavailable: true}
 			}
+			criticalFailed := false
+			if fresh && !queuedAt.IsZero() {
+				for _, check := range []string{"dns", "external_reach", "awg_manager", "bypass_leak", "agent_heartbeat"} {
+					row, exists, err := d.DB.Events().LatestEvent(routerID, check)
+					if err != nil {
+						return rollout.Probe{Unavailable: true}
+					}
+					if exists && row.Status == "fail" && !row.TS.Before(queuedAt) {
+						criticalFailed = true
+						break
+					}
+				}
+			}
 			return rollout.Probe{
 				Fresh: fresh, Version: stringValue(u.LastDeployedVersion), NewHardIncidents: hard,
 				ReportGap: !fresh, LastSeenAt: lastSeen, PendingVersion: stringValue(u.PendingVersion),
+				Maintenance: rolloutMaintenanceActive(d.CommandSink, routerID), CriticalFailed: criticalFailed,
 			}
 		},
 	}, true
@@ -287,6 +302,12 @@ func RunRolloutWorker(ctx context.Context, d Deps, interval time.Duration) {
 	tick := func() {
 		miniappRolloutMu.Lock()
 		defer miniappRolloutMu.Unlock()
+		if err := d.DB.Rollouts().FailStaleCampaigns(serverVersion, time.Now().UTC()); err != nil {
+			if d.Logger != nil {
+				d.Logger.Error("rollout version check failed", "err", err)
+			}
+			return
+		}
 		job, _, err := d.DB.Rollouts().Active()
 		if errors.Is(err, sql.ErrNoRows) {
 			return
@@ -301,8 +322,15 @@ func RunRolloutWorker(ctx context.Context, d Deps, interval time.Duration) {
 		if !ok {
 			return
 		}
-		if _, err := engine.Tick(job.ID); err != nil && d.Logger != nil {
-			d.Logger.Error("rollout worker tick failed", "job_id", job.ID, "err", err)
+		updated, err := engine.Tick(job.ID)
+		if err != nil {
+			if d.Logger != nil {
+				d.Logger.Error("rollout worker tick failed", "job_id", job.ID, "err", err)
+			}
+			return
+		}
+		if updated.State == "paused" || updated.State == "failed" {
+			dropPendingRolloutCommands(d, updated.ID)
 		}
 	}
 	tick()
@@ -318,6 +346,24 @@ func RunRolloutWorker(ctx context.Context, d Deps, interval time.Duration) {
 	}
 }
 
+func dropPendingRolloutCommands(d Deps, rolloutID string) {
+	agentDeployMu.Lock()
+	defer agentDeployMu.Unlock()
+	if q, ok := d.CommandSink.(interface {
+		DropPendingRolloutByRouter(string) map[int64][]wire.Command
+	}); ok {
+		for uid, cmds := range q.DropPendingRolloutByRouter(rolloutID) {
+			for _, cmd := range cmds {
+				_ = FinishOperationByCommand(d.DB, uid, cmd.ID, "not_delivered", "rollout_stopped", time.Now())
+			}
+		}
+		return
+	}
+	if q, ok := d.CommandSink.(interface{ DropPendingRollout(string) []wire.Command }); ok {
+		_ = q.DropPendingRollout(rolloutID)
+	}
+}
+
 func writeMiniappRollout(w http.ResponseWriter, d *db.DB, job db.RolloutJob) {
 	current, targets, err := d.Rollouts().Get(job.ID)
 	if err != nil {
@@ -325,7 +371,7 @@ func writeMiniappRollout(w http.ResponseWriter, d *db.DB, job db.RolloutJob) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(miniappFleetAgentUpdateResp{Job: current, Targets: targets})
+	_ = json.NewEncoder(w).Encode(miniappFleetAgentUpdateResp{Job: &current, Targets: targets})
 }
 
 // miniappFleetAgentUpdateHandler -- POST /v1/miniapp/fleet/agent/update.
@@ -338,7 +384,10 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		var req struct {
-			Confirm string `json:"confirm"`
+			Confirm        string `json:"confirm"`
+			ReleaseChannel string `json:"release_channel"`
+			TargetVersion  string `json:"target_version"`
+			RetryJobID     string `json:"retry_job_id"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, miniappAgentUpdateMaxBody)).Decode(&req); err != nil {
 			writeMiniappDeployError(w, http.StatusBadRequest, "bad_request", "Не удалось прочитать запрос.")
@@ -361,6 +410,31 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 				"Сервер собран без номера выпуска: обновлять агентов не до чего.")
 			return
 		}
+		targetVersion := strings.TrimSpace(req.TargetVersion)
+		if targetVersion == "" {
+			targetVersion = serverVersion
+		}
+		if _, ok := parseDashboardReleaseTagRank(targetVersion); !ok || compareDashboardReleaseTags(targetVersion, serverVersion) > 0 {
+			writeMiniappDeployError(w, http.StatusConflict, deployErrNoRelease, miniappDeployErrorText(deployErrNoRelease))
+			return
+		}
+		channel := "stable"
+		if strings.Contains(targetVersion, "-rc") {
+			channel = "rc"
+		}
+		if req.ReleaseChannel != channel && (req.ReleaseChannel != "" || channel == "rc") {
+			writeMiniappDeployError(w, http.StatusBadRequest, "release_channel_mismatch", "Подтвердите канал выпуска и целевую версию.")
+			return
+		}
+		if targetVersion != serverVersion {
+			checkCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+			_, err := verifiedReleaseChecksums(checkCtx, releaseDownloadBase, targetVersion)
+			cancel()
+			if err != nil {
+				writeMiniappDeployError(w, http.StatusConflict, deployErrNoRelease, "Не удалось проверить подписанный манифест выбранного выпуска.")
+				return
+			}
+		}
 		engine, ok := miniappRolloutEngine(d, context.WithoutCancel(r.Context()), adminID)
 		if !ok {
 			writeMiniappDeployError(w, http.StatusServiceUnavailable, "not_configured", miniappDeployErrorText("not_configured"))
@@ -375,7 +449,7 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 		}
 		var replacePausedID string
 		if active, _, err := d.DB.Rollouts().Active(); err == nil {
-			if active.State != "paused" || compareDashboardReleaseTags(serverVersion, active.TargetVersion) <= 0 {
+			if active.State != "paused" || (req.RetryJobID != active.ID && compareDashboardReleaseTags(targetVersion, active.TargetVersion) <= 0) {
 				writeMiniappRollout(w, d.DB, active)
 				return
 			}
@@ -384,8 +458,12 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 			writeMiniappDeployError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось прочитать текущую раскатку.")
 			return
 		}
+		assignments, err := d.DB.Users().PendingDeployStates()
+		if err != nil {
+			writeMiniappDeployError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось сверить назначения обновлений.")
+			return
+		}
 		candidates := []rollout.Candidate{}
-		candidateUsers := map[int64]db.User{}
 		for i := range users {
 			u := &users[i]
 			// agentUpdateVerdictFor держит Behind=false для агентов ниже
@@ -393,31 +471,43 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 			// вовсе, и ему тут не место -- ни в счётчике, ни в этом отчёте.
 			// Экран «Парк» покажет причину отдельно, через
 			// agent_update_warning (/fleet).
-			verdict := agentUpdateVerdictFor(stringValue(u.LastDeployedVersion), serverVersion)
-			if !verdict.Behind || stringValue(u.PendingVersion) == serverVersion {
+			verdict := agentUpdateVerdictFor(stringValue(u.LastDeployedVersion), targetVersion)
+			pending := assignments[u.ID]
+			independent := pending.Version != "" && (replacePausedID == "" || pending.RolloutID != replacePausedID)
+			if !verdict.Behind || independent && pending.Version == targetVersion {
 				continue
 			}
-			hard, _ := d.DB.State().HardCount(u.ID)
+			hard, err := d.DB.State().HardCount(u.ID)
+			if err != nil {
+				writeMiniappDeployError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось сверить тревоги для выбора тестового роутера.")
+				return
+			}
 			fresh := u.LastSeenAt != nil && time.Since(u.LastSeenAt.UTC()) <= rollout.ReportFreshness
-			candidates = append(candidates, rollout.Candidate{RouterID: u.ID, Fresh: fresh, HardIncidents: hard})
-			candidateUsers[u.ID] = *u
+			candidates = append(candidates, rollout.Candidate{
+				RouterID: u.ID, Fresh: fresh, HardIncidents: hard, Arch: stringValue(u.Arch), Kind: u.Kind,
+				Busy: independent || rolloutMaintenanceActive(d.CommandSink, u.ID), Preferred: stringValue(u.Ring) == "canary",
+			})
 		}
 		if len(candidates) == 0 {
 			writeMiniappDeployError(w, http.StatusConflict, "no_targets", "Нет отставших агентов для обновления.")
 			return
 		}
-		canary := rollout.SelectCanary(candidates)
-		if canary == 0 {
-			writeMiniappDeployError(w, http.StatusConflict, "no_online_canary", "Для начала раскатки дождитесь свежего отчёта хотя бы от одного из отставших роутеров.")
+		canaries := rollout.SelectCanaries(candidates)
+		if len(canaries) == 0 {
+			writeMiniappDeployError(w, http.StatusConflict, "no_online_canary", "Для начала нужен отставший роутер со свежим отчётом, без тревог и обслуживания.")
 			return
 		}
-		ids := []int64{canary}
+		selected := make(map[int64]bool, len(canaries))
+		for _, id := range canaries {
+			selected[id] = true
+		}
+		ids := append([]int64(nil), canaries...)
 		for _, candidate := range candidates {
-			if candidate.RouterID != canary {
+			if !selected[candidate.RouterID] {
 				ids = append(ids, candidate.RouterID)
 			}
 		}
-		job, err := engine.Create(serverVersion, adminID, ids, replacePausedID)
+		job, err := engine.CreateWithCanaries(targetVersion, adminID, ids, len(canaries), replacePausedID)
 		if err != nil {
 			if active, _, readErr := d.DB.Rollouts().Active(); readErr == nil && active.ID != replacePausedID {
 				writeMiniappRollout(w, d.DB, active)
@@ -426,13 +516,19 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 			writeMiniappDeployError(w, http.StatusConflict, "rollout_exists", "Раскатка уже идёт.")
 			return
 		}
+		if replacePausedID != "" {
+			dropPendingRolloutCommands(d, replacePausedID)
+		}
 		job, err = engine.Tick(job.ID)
 		if err != nil {
 			writeMiniappDeployError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось запустить canary.")
 			return
 		}
+		if job.State == "paused" || job.State == "failed" {
+			dropPendingRolloutCommands(d, job.ID)
+		}
 		if d.Logger != nil {
-			d.Logger.Info("miniapp fleet canary rollout started", "job_id", job.ID, "target_version", serverVersion, "canary_router_id", canary, "targets", len(candidateUsers), "by", adminID)
+			d.Logger.Info("miniapp fleet canary rollout started", "job_id", job.ID, "target_version", targetVersion, "canaries", len(canaries), "targets", len(candidates), "by", adminID)
 		}
 		writeMiniappRollout(w, d.DB, job)
 	}
@@ -444,10 +540,17 @@ func miniappFleetRolloutStatusHandler(d Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		if d.DB == nil {
+			writeMiniappDeployError(w, http.StatusServiceUnavailable, "not_configured", miniappDeployErrorText("not_configured_db"))
+			return
+		}
 		job, _, err := d.DB.Rollouts().Active()
 		if id := r.URL.Query().Get("job_id"); id != "" && errors.Is(err, sql.ErrNoRows) {
 			// A client tracking a job can still read its terminal result.
 			job, _, err = d.DB.Rollouts().Get(id)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			job, err = d.DB.Rollouts().Deferred()
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			// Normal idle state, not a failed network request.  Returning 200 keeps
@@ -470,9 +573,20 @@ func miniappFleetRolloutCancelHandler(d Deps) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		if d.DB == nil {
+			writeMiniappDeployError(w, http.StatusServiceUnavailable, "not_configured", miniappDeployErrorText("not_configured_db"))
+			return
+		}
 		miniappRolloutMu.Lock()
 		defer miniappRolloutMu.Unlock()
 		job, _, err := d.DB.Rollouts().Active()
+		if errors.Is(err, sql.ErrNoRows) {
+			if id := r.URL.Query().Get("job_id"); id != "" {
+				job, _, err = d.DB.Rollouts().Get(id)
+			} else {
+				job, err = d.DB.Rollouts().Deferred()
+			}
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			writeMiniappDeployError(w, http.StatusNotFound, "no_rollout", "Активной раскатки нет.")
 			return
@@ -487,12 +601,12 @@ func miniappFleetRolloutCancelHandler(d Deps) http.HandlerFunc {
 			writeMiniappRollout(w, d.DB, job)
 			return
 		}
-		// Cancelling only changes the persisted rollout state.
-		engine := rollout.Engine{DB: d.DB}
-		if err := engine.Cancel(job.ID); err != nil {
+		if err := d.DB.Rollouts().Cancel(job.ID, time.Now().UTC()); err != nil {
 			writeMiniappDeployError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось отменить раскатку.")
 			return
 		}
+		dropPendingRolloutCommands(d, job.ID)
+		job, _, _ = d.DB.Rollouts().Get(job.ID)
 		writeMiniappRollout(w, d.DB, job)
 	}
 }

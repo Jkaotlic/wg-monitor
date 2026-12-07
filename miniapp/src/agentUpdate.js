@@ -149,10 +149,8 @@ export function agentUpdateSheetText(router, backendVersion) {
   return { title: `Обновить агент на «${name}»?`, body: parts.join(' ') }
 }
 
-// Назначенное обновление не исключает роутер, если оно устарело
-// (pending_stale, решает сервер): свежая версия его вытеснит.
 export function fleetUpdateTargets(fleet) {
-  return (fleet?.routers ?? []).filter((r) => r?.agent_behind && (!r?.pending_version || r?.pending_stale))
+  return (fleet?.routers ?? []).filter((r) => r?.agent_behind && !r?.pending_version)
 }
 
 export function fleetUpdateSheetText(fleet) {
@@ -163,13 +161,13 @@ export function fleetUpdateSheetText(fleet) {
   const word = pluralRu(n, 'роутер', 'роутера', 'роутеров')
   return {
     title: 'Обновить агент на всех отставших?',
-    body: `${verb} ${n} ${word}: ${names}. Выключенные и спящие получат обновление, когда выйдут на связь. Сначала обновится один свежий canary-роутер; после 10 минут без новых тревог и пропусков отчётов сервер продолжит с остальными.`,
+    body: `${verb} ${n} ${word}: ${names}. Сначала сервер обновит тестовые роутеры, затем продолжит небольшими группами по подтверждённым отчётам. Выключенные и спящие получат назначение после проверки устройств на связи.`,
   }
 }
 
 export function fleetUpdateErrorText(err) {
   if (err?.code === 'confirm_mismatch') return `Слово «${FLEET_UPDATE_PHRASE}» набрано неверно — ничего не поставлено.`
-  if (err?.code === 'no_online_canary') return String(err.serverMessage ?? '').trim()
+  if (['no_online_canary', 'release_channel_mismatch'].includes(err?.code)) return String(err.serverMessage ?? '').trim()
   return errorText(err)
 }
 
@@ -198,32 +196,49 @@ export function fleetUpdateSummary(results) {
 
 const ROLLOUT_PAUSE = {
   new_hard_incident: 'после обновления появилась новая тревога',
+  failed_post_update_check: 'после назначения провалилась проверка DNS, связи или VPN',
   report_gap: 'от роутера перестали приходить свежие отчёты',
   deploy_failed: 'не удалось поставить обновление на следующий роутер',
   canary_version_changed: 'тестовый роутер перестал сообщать целевую версию',
   probe_unavailable: 'сервер не смог проверить состояние роутера',
+  dispatch_uncertain: 'результат назначения после перезапуска неизвестен',
+  maintenance_active: 'роутер занят обслуживанием',
+  install_failed: 'целевую версию не подтвердил роутер на связи, назначение снято',
+  timed_out: 'истекло время ожидания подтверждения',
+  insufficient_reports: 'слишком мало свежих отчётов с целевой версией',
+  backend_changed: 'версия сервера сменилась, выберите выпуск для новой кампании',
 }
 
 export function rolloutSummary(resp) {
   // Compatibility with an older backend during a rolling backend/frontend
   // deploy: it returned the all-at-once result array.
-  if (!resp?.job) return fleetUpdateSummary(resp?.results)
+  if (!resp?.job?.id) return Array.isArray(resp?.results) ? fleetUpdateSummary(resp.results) : null
   const state = resp.job.state
   const targets = resp.targets ?? []
   const observed = targets.filter((t) => t.status === 'observed').length
-  const deferred = targets.filter((t) => t.role === 'fleet' && t.status === 'queued').length
+  const deferred = targets.filter((t) => t.deferred && t.pending && !t.revoked_at).length
+  const issued = targets.filter((t) => t.dispatched_at && t.status !== 'observed').length
+  const installing = targets.filter((t) => t.install_reported_at && t.status !== 'observed').length
+  const revoked = targets.filter((t) => t.revoked_at).length
+  const skipped = targets.filter((t) => t.status === 'skipped').length
   const total = targets.length
   const byState = {
     planned: 'Готовим безопасную раскатку.',
-    canary_pending: 'Canary обновляется · остальные роутеры пока не затронуты.',
-    observing: 'Canary обновился · наблюдаем 10 минут перед остальными.',
-    rolling: `Canary прошёл проверку · обновляем остальные (${observed} из ${total} подтверждено).`,
+    canary_pending: 'Обновляются тестовые роутеры.',
+    observing: 'Тестовые роутеры прислали новую версию. Ждём свежих отчётов за 10 минут наблюдения.',
+    rolling: `Тестовые роутеры прошли проверку · обновляем группами (${observed} из ${total} подтвердили версию).`,
     complete: `Раскатка завершена. Новую версию подтвердили ${observed} из ${total}.${deferred ? ` Ждёт выхода на связь: ${deferred}.` : ''}`,
-    failed: 'Раскатка остановилась с ошибкой.',
+    failed: `Раскатка остановлена. ${ROLLOUT_PAUSE[resp.job.pause_reason] ?? 'Обновление завершилось с ошибкой'}.`,
     cancelled: 'Раскатка отменена.',
   }
   const headline = state === 'paused'
     ? `Раскатка на паузе: ${ROLLOUT_PAUSE[resp.job.pause_reason] ?? 'защитная проверка не пройдена'}.`
     : (byState[state] ?? 'Состояние раскатки уточняется.')
-  return { headline, lines: [], active: !['complete', 'failed', 'cancelled'].includes(state) }
+  const active = !['complete', 'failed', 'cancelled'].includes(state)
+  const lines = []
+  if (issued) lines.push({ id: 'issued', text: `Выдача начата, версия ещё не подтверждена: ${issued}.` })
+  if (installing) lines.push({ id: 'installing', text: `Агент сообщил о начале установки: ${installing}.` })
+  if (revoked) lines.push({ id: 'revoked', text: `Отозвано до выдачи: ${revoked}.` })
+  if (skipped) lines.push({ id: 'skipped', text: `Сохранены самостоятельные назначения: ${skipped}.` })
+  return { headline, lines, active, canStop: active || state === 'complete' && targets.some((t) => t.pending) }
 }

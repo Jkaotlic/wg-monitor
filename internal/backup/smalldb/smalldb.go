@@ -170,6 +170,28 @@ func BuildCounted(ctx context.Context, src, dst string) (counts Counts, err erro
 				WHERE state NOT IN ('complete','failed','cancelled')`); err != nil {
 				return counts, fmt.Errorf("pause restored rollout jobs: %w", err)
 			}
+			// A finished campaign may still own sleeping routers. Cancel
+			// their assignments in the portable snapshot without changing
+			// manual pending updates or the live database.
+			var ownershipColumn int
+			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('users', 'main')
+				WHERE name='pending_rollout_id'`).Scan(&ownershipColumn); err != nil {
+				return counts, fmt.Errorf("read restored rollout ownership: %w", err)
+			}
+			if ownershipColumn > 0 {
+				if _, err := conn.ExecContext(ctx, `UPDATE main.rollout_targets
+					SET revoked_at=CURRENT_TIMESTAMP
+					WHERE dispatched_at IS NULL AND status='queued' AND EXISTS(
+					  SELECT 1 FROM main.users u JOIN main.rollout_jobs j ON j.id=u.pending_rollout_id
+					  WHERE u.id=router_id AND j.id=job_id AND j.state='complete' AND u.pending_version=j.target_version)`); err != nil {
+					return counts, fmt.Errorf("revoke restored deferred rollout targets: %w", err)
+				}
+				if _, err := conn.ExecContext(ctx, `UPDATE main.users
+					SET pending_version=NULL,pending_since=NULL,pending_rollout_id=NULL,pending_attempts=0,pending_last_error=NULL
+					WHERE EXISTS(SELECT 1 FROM main.rollout_jobs j WHERE j.id=pending_rollout_id AND j.state='complete')`); err != nil {
+					return counts, fmt.Errorf("clear restored deferred rollout assignments: %w", err)
+				}
+			}
 			break
 		}
 	}
