@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -104,7 +105,19 @@ func (o *OpkgRunner) now() time.Time {
 // package in the estimate", so the headroom check errs on the side of
 // *under-estimating* the install need (the caller's 10% margin absorbs
 // the slack).
-func (o *OpkgRunner) SmartUpgrade(ctx context.Context) (status, output string, payload wire.OpkgUpgradeResult) {
+func (o *OpkgRunner) UpgradeSelected(ctx context.Context, packages []string) (string, string, wire.OpkgUpgradeResult) {
+	names, ok := wire.OpkgPackageSelection(packages)
+	if !ok {
+		return "err", "Укажите имена пакетов Entware.", wire.OpkgUpgradeResult{}
+	}
+	return o.smartUpgrade(ctx, names)
+}
+
+func (o *OpkgRunner) SmartUpgrade(ctx context.Context) (string, string, wire.OpkgUpgradeResult) {
+	return o.smartUpgrade(ctx, nil)
+}
+
+func (o *OpkgRunner) smartUpgrade(ctx context.Context, selection []string) (status, output string, payload wire.OpkgUpgradeResult) {
 	if _, _, ok := o.lockHeldFresh(); ok {
 		return "locked", opkgLockHeldText, payload
 	}
@@ -122,6 +135,9 @@ func (o *OpkgRunner) SmartUpgrade(ctx context.Context) (status, output string, p
 	updateOut, updateErr := o.Exec(ctx, "opkg", "update")
 	upd := parseOpkgUpdate(string(updateOut))
 	payload.FailedFeeds = upd.failedFeeds
+	if selection != nil && (updateErr != nil || len(upd.failedFeeds) != 0) {
+		return "err", "Списки Entware обновились не полностью. Выбранные пакеты не устанавливались.", payload
+	}
 	if updateErr != nil && upd.feedsUpdated == 0 {
 		// Total failure: no feed downloaded successfully — can't proceed.
 		return "err", "opkg update failed: " + updateErr.Error() + "\n" + string(updateOut), payload
@@ -135,6 +151,17 @@ func (o *OpkgRunner) SmartUpgrade(ctx context.Context) (status, output string, p
 	}
 	pkgs := parseUpgradablePkgs(string(listing))
 	listingHasNoise := strings.Contains(string(listing), "ERROR") || strings.Contains(string(listing), "WARNING")
+	if selection != nil {
+		if listingHasNoise {
+			return "err", "Список обновлений Entware не подтверждён. Выбранные пакеты не устанавливались.", payload
+		}
+		pkgs = slices.DeleteFunc(pkgs, func(name string) bool { return !slices.Contains(selection, name) })
+		if len(pkgs) == 0 {
+			out := "✅ Для выбранных пакетов обновлений нет."
+			payload.Output = out
+			return "ok", out, payload
+		}
+	}
 	if len(pkgs) == 0 && !listingHasNoise {
 		out := "✅ Все пакеты актуальны — обновлять нечего."
 		out = appendFailedFeedsBlock(out, upd.failedFeeds)
@@ -172,7 +199,11 @@ func (o *OpkgRunner) SmartUpgrade(ctx context.Context) (status, output string, p
 	// AGENT-14: установка отвязана от срока команды -- SIGKILL посреди
 	// распаковки оставляет пакеты сломанными. Свой потолок у неё есть.
 	upCtx, cancelUp := context.WithTimeout(context.WithoutCancel(ctx), opkgUpgradeHardCap)
-	upgradeOut, err := o.Exec(upCtx, "opkg", "upgrade")
+	args := []string{"upgrade"}
+	if selection != nil {
+		args = append(args, pkgs...)
+	}
+	upgradeOut, err := o.Exec(upCtx, "opkg", args...)
 	cancelUp()
 	if err != nil {
 		return "err", "opkg upgrade failed: " + err.Error() + "\n" + string(upgradeOut), payload

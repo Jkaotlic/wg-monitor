@@ -83,6 +83,7 @@ type Reporter struct {
 	// планового (не хук) отчёта. По нему ForceReport решает, свежий ли отчёт
 	// дошёл, пока он ждал замка: дошедший, но собранный до нажатия -- нет.
 	lastDeliveredStartAt time.Time
+	lastMaintenanceCheck wire.MaintenanceVerification
 	// forceLockPoll -- как часто ForceReport заглядывает за занятый замок
 	// (тесты удлиняют, чтобы очередь была детерминированной).
 	forceLockPoll time.Duration
@@ -371,6 +372,7 @@ func (r *Reporter) sendOnceLocked(ctx context.Context, trigger string, kick bool
 		// сна потерял бы Resumed=true.
 		r.lastReportAt = now
 		r.lastDeliveredStartAt = start
+		r.lastMaintenanceCheck = maintenanceCheck(results)
 	}
 	r.consecutiveAuthRejects = 0
 	r.lastAuthErrorAt = time.Time{}

@@ -59,6 +59,23 @@ describe('обслуживание на экране настроек', () => {
     unmount()
   })
 
+  it('выбранные пакеты уходят отдельной командой, а сбой постпроверки виден после установки', async () => {
+    const { root, sheets, unmount } = await mount()
+    const input = root.querySelector('#opkg-packages')
+    const selected = button(root, 'Обновить выбранные')
+    expect(selected.disabled).toBe(true)
+    await act(async () => {
+      input.value = 'example-utils, example-tools'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(selected)
+    expect(sheets[0].action).toBe('opkg_upgrade_selected')
+    expect(sheets[0].args).toEqual({ packages: ['example-utils', 'example-tools'] })
+    await deliver(sheets[0], { status: 'ok', verification: { status: 'degraded' } })
+    expect(root.textContent).toContain('Свежий отчёт содержит сбой.')
+    unmount()
+  })
+
   it('B2: версия агента неизвестна -- нейтральная фраза, а не «после обновления»', async () => {
     for (const agent_version of ['', 'garbage']) {
       const { root, unmount } = await mount({ settings: { role: 'owner', agent_version } })

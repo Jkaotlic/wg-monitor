@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -46,10 +47,13 @@ func (f *replayDNSExec) exec(_ context.Context, name string, args ...string) ([]
 // Конфиг «после» в форме, отличной от той, которой мы просили: KeenOS дописал
 // порт :853. Решение оператора 13.09 («делаем по факту») требует, чтобы такую
 // строку проверка УЗНАЛА, а не сочла пропажей.
-func configAfterApplyWithPorts() string {
+func configAfterApplyWithPorts(omit ...string) string {
 	var b strings.Builder
 	b.WriteString("! configuration\ndns-proxy\n")
 	for _, line := range dnsref.ReferenceDoTLines() {
+		if slices.Contains(omit, dnsServerID(line)) {
+			continue
+		}
 		f := strings.Fields(line)
 		// "tls upstream <host> ..." -> "tls upstream <host>:853 ..."
 		f[2] += ":853"
@@ -89,7 +93,7 @@ func TestDNSResetKeepsOwnResolver(t *testing.T) {
 !
 `
 	f := &replayDNSExec{configs: []string{cfg, configAfterApplyWithPorts()}}
-	_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{KeepHosts: []string{"dns.example.com"}})
+	_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir(), KeepHosts: []string{"dns.example.com"}})
 	for _, c := range f.calls {
 		if strings.Contains(c, "no https upstream") && strings.Contains(c, "dns.example.com") {
 			t.Errorf("сброс снёс свой резолвер оператора: %q\n%s", c, out)
@@ -128,7 +132,7 @@ func TestDNSResetWritesSnapshotFileAndNamesIt(t *testing.T) {
 // самое по смыслу.
 func TestDNSResetConfirmsByFactAcceptingOtherForm(t *testing.T) {
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	if status != "ok" {
 		t.Fatalf("status = %q, хотим ok: роутер записал строки в другой форме, это не отказ\n%s", status, out)
 	}
@@ -145,7 +149,7 @@ func TestDNSResetSaysWhatDidNotApply(t *testing.T) {
 !
 `
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, after}}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	if status == "ok" {
 		t.Fatalf("применение не подтвердилось, а статус ok — молчаливый успех\n%s", out)
 	}
@@ -176,7 +180,7 @@ func TestDNSResetMasksSecretDoHPaths(t *testing.T) {
 `, dohEndpoint)
 	for _, dry := range []bool{true, false} {
 		f := &replayDNSExec{configs: []string{cfg, configAfterApplyWithPorts()}}
-		_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{DryRun: dry, KeepHosts: []string{"own.example.com"}})
+		_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir(), DryRun: dry, KeepHosts: []string{"own.example.com"}})
 		for _, secret := range []string{"s3cr3t-own-path", "abc123-private-id", "fakeuser", "fakepassword", "fake-query", "fake-fragment", "fake-root-query"} {
 			if strings.Contains(out, secret) {
 				t.Errorf("dry=%v: секрет %q утёк в вывод:\n%s", dry, secret, out)
@@ -202,7 +206,7 @@ func TestDNSResetDoesNotSaveWhenReferenceNotApplied(t *testing.T) {
 		configs: []string{sampleRunningConfig, "! configuration\ndns-proxy\n!\n"},
 		failOn:  map[string]bool{"dns-proxy " + ref[0]: true},
 	}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	for _, c := range f.calls {
 		if c == "system configuration save" {
 			t.Fatalf("сохранил конфиг, хотя эталон не встал:\n%s", out)
@@ -219,7 +223,7 @@ func TestDNSResetDoesNotSaveWhenReferenceNotApplied(t *testing.T) {
 // Удачный сброс по-прежнему сохраняется.
 func TestDNSResetSavesWhenReferenceConfirmed(t *testing.T) {
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
-	_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	_, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	saved := false
 	for _, c := range f.calls {
 		saved = saved || c == "system configuration save"

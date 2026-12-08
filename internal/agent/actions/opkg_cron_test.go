@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,9 +63,6 @@ func TestOpkgCronInstallWritesScriptAndManagedCrontab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(script), "opkg update") || !strings.Contains(string(script), "opkg upgrade") {
-		t.Fatalf("script missing opkg pipeline:\n%s", script)
-	}
 	if !strings.Contains(string(script), "MIN_FREE_KB=10240") || !strings.Contains(string(script), "trim_log") {
 		t.Fatalf("script missing space guard or log cleanup:\n%s", script)
 	}
@@ -75,6 +73,43 @@ func TestOpkgCronInstallWritesScriptAndManagedCrontab(t *testing.T) {
 	}
 	if !status.Installed || status.Schedule != "45 3 * * *" || status.FreeKB != 75000 || status.MinFreeKB != 10240 {
 		t.Fatalf("status=%+v", status)
+	}
+}
+
+func TestScheduledOpkgRefreshListsUpdatesWithoutInstallingPackages(t *testing.T) {
+	m := newTestOpkgCronManager(t)
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	t.Setenv("WGM_TEST_OPKG_CALLS", calls)
+	for name, body := range map[string]string{
+		"df": `printf '%s\n' 'Filesystem Blocks Used Available Capacity Mounted' '/dev/test 99999 10000 89999 10% /opt'` + "\n",
+		"opkg": `printf '%s\n' "$1" >> "$WGM_TEST_OPKG_CALLS"
+case "$1" in
+  update) exit 0 ;;
+  list-upgradable) printf '%s\n' 'busybox - 1 - 2' 'hrneo - 3 - 4' ;;
+  *) exit 11 ;;
+esac` + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := strings.Replace(m.scriptText(), "PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin", "PATH="+dir+":/usr/bin:/bin", 1)
+	script = strings.Replace(script, "LOCK="+OpkgCronSharedLockDir, "LOCK="+filepath.Join(dir, "lock"), 1)
+	// The real scheduled script runs against local command doubles for opkg and disk space.
+	if out, err := exec.Command("sh", "-c", script).CombinedOutput(); err != nil {
+		got, _ := os.ReadFile(calls)
+		t.Fatalf("scheduled inventory failed: %v %s; opkg calls=%s", err, out, got)
+	}
+	if got, err := os.ReadFile(calls); err != nil || string(got) != "update\nlist-upgradable\n" {
+		t.Fatalf("scheduled package actions = %q (%v)", got, err)
+	}
+	log, err := os.ReadFile(m.LogPath)
+	if err != nil || !strings.Contains(string(log), "status=checked available=2") {
+		t.Fatalf("availability was not reported: %s (%v)", log, err)
+	}
+	if _, status := parseOpkgCronLogTail(string(log)); status != "checked" {
+		t.Fatalf("last status = %q, want checked", status)
 	}
 }
 

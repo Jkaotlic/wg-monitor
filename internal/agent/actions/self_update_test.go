@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/releasesig"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 type zeroReader struct{}
@@ -221,6 +222,37 @@ func TestSelfUpdateAllowsDowngradeOverrideAndProceedsPastGuard(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "checksums.txt") {
 		t.Fatalf("expected a checksums.txt download error proving guard bypass, got %v", err)
+	}
+}
+
+func TestRunnerSelfUpdateRequiresBooleanDowngradeApproval(t *testing.T) {
+	const localRefusal = "isolated architecture probe"
+	oldArch := selfUpdateDetectArch
+	selfUpdateDetectArch = func() (string, error) { return "", errors.New(localRefusal) }
+	t.Cleanup(func() { selfUpdateDetectArch = oldArch })
+
+	r := &Runner{Version: "v0.45.0"}
+	for _, tc := range []struct {
+		name    string
+		version string
+		flag    any
+		refusal string
+	}{
+		{"absent", "v0.40.0", nil, "older than the running"},
+		{"string true", "v0.40.0", "true", "older than the running"},
+		{"explicit boolean", "v0.40.0", true, localRefusal},
+		{"unsigned version", "v0.12.5", true, "signature floor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"version": tc.version}
+			if tc.flag != nil {
+				args["allow_downgrade"] = tc.flag
+			}
+			result := r.Execute(t.Context(), wire.Command{ID: tc.name, Action: "self_update", Args: args})
+			if result.Status != "err" || !strings.Contains(result.Output, tc.refusal) {
+				t.Fatalf("result status=%s output=%s, want %q", result.Status, result.Output, tc.refusal)
+			}
+		})
 	}
 }
 
@@ -602,12 +634,14 @@ func TestSelfUpdate_HappyPath_InstallsSignedRelease(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	out, err := SelfUpdate(context.Background(), version, "", false, srv.URL)
-	if err != nil {
-		t.Fatalf("SelfUpdate: %v", err)
-	}
-	if !strings.Contains(out, version) {
-		t.Fatalf("output = %q, want it to mention %s", out, version)
+	// Exercise the agent command boundary for an explicitly approved rollback.
+	// The harness stages the verified file and records the swap without executing it.
+	r := &Runner{Version: "v0.14.0"}
+	result := r.Execute(t.Context(), wire.Command{ID: "approved-rollback", Action: "self_update", Args: map[string]any{
+		"version": version, "repo_base": srv.URL, "allow_downgrade": true,
+	}})
+	if result.Status != "ok" || !strings.Contains(result.Output, version) {
+		t.Fatalf("self_update result = %+v, want successful staging of %s", result, version)
 	}
 
 	got, err := os.ReadFile(selfUpdateBinPath + ".new")

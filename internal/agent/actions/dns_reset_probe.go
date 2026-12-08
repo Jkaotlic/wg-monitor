@@ -28,6 +28,17 @@ func dnsProbeDomain(p dnsref.Purpose) string {
 	return "example.com"
 }
 
+func probeDNSLine(ctx context.Context, probe DNSLineProbe, line, domain string) error {
+	done := make(chan error, 1)
+	go func() { done <- probe(ctx, line, domain) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // dnsServerID -- кого спрашивает строка: идентификатор после `upstream`
 // без порта :853 (как у снятия -- dnsProxyRemovalCommand). У Яндекса шесть
 // строк, по одной на зону, а сервер один: и проба одна.

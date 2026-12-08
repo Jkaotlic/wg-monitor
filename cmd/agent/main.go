@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -31,6 +32,8 @@ import (
 
 // Version is overridable at link time: -ldflags "-X main.Version=0.5.0"
 var Version = "0.8.0-tunnel-import"
+
+var dnsConfigLock sync.Mutex
 
 func main() {
 	configPath := flag.String("config", "/opt/etc/wg-monitor/config.yaml", "path to YAML config")
@@ -101,7 +104,8 @@ func main() {
 	if resolverGuard != nil {
 		singleChecks = append(singleChecks, resolverGuard)
 	}
-	unstickWatcher, unstickCheck := buildUnstick(cfg, awgClient, actions.DefaultExec, logger)
+	var maintenanceActive atomic.Bool
+	unstickWatcher, unstickCheck := buildUnstick(cfg, awgClient, actions.DefaultExec, logger, maintenanceActive.Load)
 	singleChecks = append(singleChecks, unstickCheck)
 	if unstickWatcher != nil {
 		signals.hub.Unstick = unstickWatcher.Facts
@@ -161,6 +165,8 @@ func main() {
 	refreshOpkgCronScript(logger)
 	refreshEntwareCleanScript(logger)
 	runner := buildRunner(cfg, *configPath, awgClient, opkg, rep.ForceReport, singleChecks, multiChecks)
+	runner.MaintenanceChanged = maintenanceActive.Store
+	runner.VerifyMaintenance = rep.VerifyMaintenance
 	// Действия с туннелем шлют внеплановый отчёт без Resumed (AG-05);
 	// ForceReport -- только force_recheck.
 	runner.ReportNow = rep.SendNow
@@ -196,8 +202,25 @@ func main() {
 	rep.Run(ctx)
 	waitCmdLoop()
 	waitDNSWatchdog()
+	waitDNSConfigRelease(logger)
 	waitUnstick()
 	logger.Info("stopped")
+}
+
+func waitDNSConfigRelease(logger *slog.Logger) {
+	done := make(chan struct{})
+	go func() {
+		dnsConfigLock.Lock()
+		defer dnsConfigLock.Unlock()
+		close(done)
+	}()
+	timer := time.NewTimer(45 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		logger.Warn("DNS configuration operation did not finish before shutdown")
+	}
 }
 
 // runDNSWatchdog starts the watchdog loop (nil → nothing) and returns a
@@ -249,13 +272,14 @@ func dnsWatchdogConfig(cfg *agent.Config) dnswatch.Config {
 
 // buildUnstick собирает сторож зависших состояний awg-manager (v0.59) и его
 // проверку. Выключен в конфиге -- сторожа нет, проверка отвечает disabled.
-func buildUnstick(cfg *agent.Config, awg unstick.AWG, exec actions.ExecFunc, logger *slog.Logger) (*unstick.Watcher, checks.Check) {
+func buildUnstick(cfg *agent.Config, awg unstick.AWG, exec actions.ExecFunc, logger *slog.Logger, maintenanceActive func() bool) (*unstick.Watcher, checks.Check) {
 	if !cfg.Unstick.IsEnabled() {
 		return nil, unstick.Check{Disabled: true}
 	}
 	if exec == nil {
 		exec = actions.DefaultExec
 	}
+	cronRunning := upgradeInProgress(actions.OpkgCronSharedLockDir, time.Now)
 	w := unstick.New(unstick.Config{
 		Enabled:         true,
 		BrokenAfter:     unstickThreshold(cfg.Unstick.BrokenAfterSec),
@@ -265,7 +289,7 @@ func buildUnstick(cfg *agent.Config, awg unstick.AWG, exec actions.ExecFunc, log
 	}, unstick.Deps{
 		AWG:               awg,
 		RestartService:    awgmServiceRestart(exec),
-		UpgradeInProgress: upgradeInProgress(actions.OpkgCronSharedLockDir, time.Now),
+		UpgradeInProgress: func() bool { return maintenanceActive != nil && maintenanceActive() || cronRunning() },
 		Logger:            logger.With("component", "unstick"),
 	})
 	return w, unstick.Check{Source: w}
@@ -400,7 +424,7 @@ func buildDNSWatchdog(cfg *agent.Config, exec actions.ExecFunc, logger *slog.Log
 	if !cfg.DNSWatchdog.Enabled {
 		return nil, nil
 	}
-	w := dnswatch.New(dnsWatchdogConfig(cfg), dnswatch.Deps{Exec: exec, Logger: logger})
+	w := dnswatch.New(dnsWatchdogConfig(cfg), dnswatch.Deps{Exec: exec, Logger: logger, DNSConfigLock: &dnsConfigLock})
 	return w, dnswatch.Check{Source: w}
 }
 
@@ -448,6 +472,11 @@ func buildRunner(cfg *agent.Config, configPath string, awgClient *awgmgr.Client,
 		FirmwareSiteGroups:   func() int { return int(firmwareSiteGroups.Load()) },
 		// v0.57: сброс DNS пробует эталон той же пробой, что сторож DNS.
 		DNSProbe: dnswatch.ProbeLine,
+		DNSPostcheck: func(ctx context.Context, domain string) error {
+			_, err := resolveVia(ctx, "127.0.0.1", strings.TrimSuffix(domain, ".")+".")
+			return err
+		},
+		DNSConfigLock: &dnsConfigLock,
 	}
 }
 

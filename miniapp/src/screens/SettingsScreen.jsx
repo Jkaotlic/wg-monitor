@@ -19,6 +19,7 @@ import {
   rebootSheet,
   restartSheet,
   opkgUpgradeSheet,
+  opkgPackageNames,
   busyboxHoldAvailable,
   busyboxHoldSheet,
   maintenanceOutcomeLabel,
@@ -68,6 +69,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
   // меняет кнопку на объяснение.
   const [awgmResult, setAwgmResult] = useState(null)
   const [opkgResult, setOpkgResult] = useState(null)
+  const [opkgSelection, setOpkgSelection] = useState('')
   const [recoveryNote, setRecoveryNote] = useState('')
   const [recoveryDownloading, setRecoveryDownloading] = useState(false)
   const [busyboxResult, setBusyboxResult] = useState(null)
@@ -106,6 +108,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
   }
 
   useEffect(() => {
+    setOpkgSelection('')
     load()
     loadVersions()
   }, [routerID])
@@ -127,6 +130,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
   const newsRows = versionsRows(versions)
   const showReboot = rebootBannerVisible({ versions, awgmResult })
   const opkgOut = opkgUpgradeOutcome(opkgResult)
+  const selectedPackages = opkgPackageNames(opkgSelection)
   // Метка времени обязательна рядом с «проверить не удалось»: обещание без
   // неё говорит больше, чем мы знаем.
   const checkedAgo = checkedAtText(versions?.checked_at)
@@ -449,6 +453,17 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
 
               </div>
             )}
+            <details class="card settings-card">
+              <summary>Выбрать пакеты Entware</summary>
+              <div class="field">
+                <label for="opkg-packages">Имена пакетов через пробел или запятую</label>
+                <input id="opkg-packages" type="text" value={opkgSelection} onInput={(event) => setOpkgSelection(event.currentTarget.value)} />
+              </div>
+              <button type="button" class="btn btn-ghost btn-wide" disabled={!selectedPackages.length}
+                onClick={() => openSheet(opkgUpgradeSheet({ routerID, asleep, onResult: setOpkgResult, packages: selectedPackages }))}>
+                Обновить выбранные
+              </button>
+            </details>
             <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(opkgUpgradeSheet({ routerID, asleep, onResult: setOpkgResult }))}>
               Обновить пакеты Entware
             </button>

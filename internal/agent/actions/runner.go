@@ -79,7 +79,11 @@ type Runner struct {
 	// OnMutationDone fires after a mutating command completes with status ok or partial
 	// so the agent can invalidate caches and wake the reporter for fresh telemetry.
 	OnMutationDone func(action string)
-	AwgClient      *awgmgr.Client
+	// MaintenanceChanged keeps the watchdog passive until the operation and
+	// its fresh report have both finished.
+	MaintenanceChanged func(bool)
+	VerifyMaintenance  func(context.Context) wire.MaintenanceVerification
+	AwgClient          *awgmgr.Client
 	// ForceRecheck -- внеплановый отчёт для force_recheck («Проверить ещё
 	// раз», reporter.ForceReport): без Resumed (AG-05), со свежим пингчеком.
 	// Ошибка -- отчёт не дошёл до сервера, проверка на бэкенде не обновилась.
@@ -145,8 +149,10 @@ type Runner struct {
 	Porthop *PorthopManager
 	// DNSProbe -- проба сервера эталона перед сбросом DNS (v0.57; сборка
 	// агента ставит dnswatch.ProbeLine). nil -- сброс без проб, как раньше.
-	DNSProbe DNSLineProbe
-	routeMu  sync.Mutex // serialises concurrent route_rebind calls
+	DNSProbe      DNSLineProbe
+	DNSPostcheck  func(context.Context, string) error
+	DNSConfigLock *sync.Mutex
+	routeMu       sync.Mutex // serialises concurrent route_rebind calls
 	// entwareClean -- для тестов: свои пути очистки. nil -- пути по умолчанию.
 	entwareClean *EntwareCleanManager
 }
@@ -187,11 +193,13 @@ const forceRecheckNotDelivered = "Отчёт не дошёл до сервера
 // /api/diagnostics/status poll fallback if the stream connection drops —
 // comfortably inside 75s, well outside the 45s default.
 var actionTimeoutOverrides = map[string]time.Duration{
-	"opkg_upgrade":          300 * time.Second,
-	"opkg_feed_disable":     300 * time.Second,
-	"hrneo_update":          300 * time.Second,
-	"opkg_cron_install":     300 * time.Second,
-	"entware_clean_install": 300 * time.Second,
+	"opkg_upgrade":           300 * time.Second,
+	"opkg_upgrade_selected":  300 * time.Second,
+	"opkg_feed_disable":      300 * time.Second,
+	"hrneo_update":           300 * time.Second,
+	"opkg_cron_install":      300 * time.Second,
+	"opkg_inventory_install": 300 * time.Second,
+	"entware_clean_install":  300 * time.Second,
 	// entware_clean_run: find+rm -rf в /opt/tmp и sync на медленной или
 	// почти полной флешке (AG-01). 330 с -- раньше, чем мини-апп перестаёт
 	// ждать (6 минут, miniapp/src/space.js spaceDeadlineMs).
@@ -375,10 +383,23 @@ var reportsAfter = map[string]bool{
 // (internal/backend/linkrepair agentBudget), тест там сверяет её с этой.
 func AnswerBudget(action string) time.Duration {
 	d := actionTimeoutFor(action)
-	if reportsAfter[action] {
+	if reportsAfter[action] || verifiesMaintenance(action) {
 		d += reportNowTimeout
 	}
 	return d
+}
+
+func verifiesMaintenance(action string) bool {
+	switch action {
+	case "opkg_upgrade", "opkg_upgrade_selected", "opkg_feed_disable", "awgm_update", "hrneo_update":
+		return true
+	default:
+		return false
+	}
+}
+
+func changesMaintenance(action string) bool {
+	return verifiesMaintenance(action) || action == "self_update" || action == "firmware_install" || action == "service_restart"
 }
 
 // reportNow -- внеплановый отчёт после действия с туннелем (AG-05).
@@ -414,6 +435,10 @@ func (r *Runner) sleep(ctx context.Context, d time.Duration) error {
 
 func (r *Runner) Execute(ctx context.Context, cmd wire.Command) wire.CommandResult {
 	start := r.now()
+	if r.MaintenanceChanged != nil && changesMaintenance(cmd.Action) {
+		r.MaintenanceChanged(true)
+		defer r.MaintenanceChanged(false)
+	}
 	if r.OnCommand != nil {
 		r.OnCommand(cmd)
 		defer r.OnCommand(cmd)
@@ -444,6 +469,13 @@ func (r *Runner) Execute(ctx context.Context, cmd wire.Command) wire.CommandResu
 	}
 	if r.OnMutationDone != nil && (status == "ok" || status == "partial") && isMutatingAction(cmd.Action) {
 		r.OnMutationDone(cmd.Action)
+	}
+	if r.VerifyMaintenance != nil && verifiesMaintenance(cmd.Action) && (status == "ok" || status == "partial") {
+		verifyCtx, stop := context.WithTimeout(ctx, reportNowTimeout)
+		defer stop()
+		result := r.VerifyMaintenance(verifyCtx)
+		res.Verification = &result
+		res.DurationMs = r.now().Sub(start).Milliseconds()
 	}
 	return res
 }
@@ -523,6 +555,19 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		}
 		s, o, p := r.Opkg.SmartUpgrade(ctx)
 		return s, o, p
+	case "opkg_upgrade_selected":
+		updater, ok := r.Opkg.(interface {
+			UpgradeSelected(context.Context, []string) (string, string, wire.OpkgUpgradeResult)
+		})
+		if !ok {
+			return "err", "opkg runner not configured", payload
+		}
+		packages, valid := wire.OpkgPackageSelection(cmd.Args["packages"])
+		if !valid {
+			return "err", "Укажите имена пакетов Entware.", payload
+		}
+		s, o, p := updater.UpgradeSelected(ctx, packages)
+		return s, o, p
 	case "opkg_feed_disable":
 		if r.Opkg == nil {
 			return "err", "opkg runner not configured", payload
@@ -539,7 +584,7 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		}
 		s, o := r.Opkg.HrneoUpdate(ctx)
 		return s, o, payload
-	case "opkg_cron_status", "opkg_cron_install", "opkg_cron_logs", "opkg_cron_remove":
+	case "opkg_cron_status", "opkg_cron_install", "opkg_inventory_install", "opkg_cron_logs", "opkg_cron_remove":
 		if r.Exec == nil {
 			return "err", "exec not configured", payload
 		}
@@ -552,7 +597,7 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		switch cmd.Action {
 		case "opkg_cron_status":
 			status, err = manager.Status(ctx, lines)
-		case "opkg_cron_install":
+		case "opkg_cron_install", "opkg_inventory_install":
 			schedule, _ := cmd.Args["schedule"].(string)
 			status, err = manager.Install(ctx, schedule)
 		case "opkg_cron_logs":
@@ -948,11 +993,21 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		if r.Exec == nil {
 			return "err", "exec not configured", payload
 		}
-		mode, _ := cmd.Args["mode"].(string)
-		if raw, exists := cmd.Args["mode"]; exists && raw != mode {
+		mode, modeOK := cmd.Args["mode"].(string)
+		if _, exists := cmd.Args["mode"]; exists && !modeOK {
 			return "err", "dns_reset: mode must be a string", payload
 		}
-		dryRun, _ := cmd.Args["dry_run"].(bool)
+		dryRun, dryOK := cmd.Args["dry_run"].(bool)
+		if _, exists := cmd.Args["dry_run"]; exists && !dryOK {
+			return "err", "dns_reset: dry_run must be a boolean", payload
+		}
+		planID, _ := cmd.Args["plan_id"].(string)
+		if r.DNSConfigLock != nil {
+			if !r.DNSConfigLock.TryLock() {
+				return "err", "Сторож DNS сейчас проверяет конфигурацию. Повторите запрос через несколько секунд.", payload
+			}
+			defer r.DNSConfigLock.Unlock()
+		}
 		if !dryRun {
 			// AGENT-04: сторож DNS держит роутер (запасные серверы, переход
 			// или уборка) -- его строки живут только в текущем конфиге.
@@ -967,9 +1022,12 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		s, o, probed := DNSResetProbed(ctx, r.Exec, DNSResetOpts{
 			Mode:   mode,
 			DryRun: dryRun,
+			PlanID: planID,
+			Now:    r.now,
 			// v0.57: каждый сервер эталона пробуется перед применением;
 			// мёртвые не пишутся, ни одного живого заграничного -- отказ.
-			Probe: r.DNSProbe,
+			Probe:     r.DNSProbe,
+			Postcheck: r.DNSPostcheck,
 			// Свой резолвер оператора сбросом не сносим: иначе «починить DNS»
 			// кнопкой увело бы сторожа в idle ровно тем действием, которым
 			// человек чинит DNS.

@@ -140,9 +140,13 @@ func TestDNSReportsRedactDoH(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertSafeDoHText(t, string(output))
+			wantStatus := "ok"
+			if check.Name == "dns_ru" {
+				wantStatus = "fail"
+			}
 			if !strings.Contains(string(output), `"target":"https://resolver.example:8443/***"`) ||
 				!strings.Contains(string(output), "synthetic transport failure") ||
-				check.Status != "fail" {
+				check.Status != wantStatus {
 				t.Errorf("DoH report lost endpoint identity or failure details: %s", output)
 			}
 		})

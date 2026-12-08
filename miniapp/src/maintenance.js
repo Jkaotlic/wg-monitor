@@ -164,12 +164,21 @@ export function busyboxHoldSheet({ routerID, asleep = false, onResult }) {
   })
 }
 
-export function opkgUpgradeSheet({ routerID, asleep = false, onResult }) {
+export function opkgPackageNames(input) {
+  const names = [...new Set(String(input).split(/[\s,]+/).filter(Boolean))]
+  return names.length <= 32 && names.every((name) => /^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$/.test(name)) ? names : []
+}
+
+export function opkgUpgradeSheet({ routerID, asleep = false, onResult, packages = [] }) {
+  const selected = packages.length > 0
   return confirmSheet({
     routerID,
-    title: 'Обновить пакеты Entware?',
-    body: 'Роутер скачает свежие списки пакетов, проверит свободное место и обновит всё устаревшее. Обновление может перезапустить службы роутера: HydraRoute Neo и awg-manager на несколько секунд перестанут отвечать.',
-    action: 'opkg_upgrade',
+    title: selected ? 'Обновить выбранные пакеты Entware?' : 'Обновить пакеты Entware?',
+    body: selected
+      ? `Выбраны пакеты ${packages.join(', ')}. Роутер проверит список версий и свободное место. Установка может обновить зависимости и перезапустить службы.`
+      : 'Роутер скачает свежие списки пакетов, проверит свободное место и обновит всё устаревшее. Обновление может перезапустить службы роутера: HydraRoute Neo и awg-manager на несколько секунд перестанут отвечать.',
+    action: selected ? 'opkg_upgrade_selected' : 'opkg_upgrade',
+    args: selected ? { packages } : {},
     buttonLabel: 'Обновить пакеты',
     commandLabel: 'обновление пакетов Entware',
     danger: true,
@@ -283,8 +292,16 @@ export function opkgUpgradeOutcome(result) {
   } else {
     text = 'Не удалось обновить пакеты Entware — роутер ответил ошибкой.'
   }
-  const tone = result.status === 'ok' ? (failedFeeds.length > 0 ? 'warn' : 'ok') : 'error'
-  return { text, tone, failedFeeds }
+  const tone = result.status === 'ok' ? (failedFeeds.length > 0 || ['degraded', 'unverified'].includes(result.verification?.status) ? 'warn' : 'ok') : 'error'
+  return { text: withMaintenanceVerification(text, result), tone, failedFeeds }
+}
+
+function withMaintenanceVerification(text, result) {
+  const status = result?.verification?.status
+  if (status === 'verified') return `${text} Свежие проверки связи, DNS и VPN прошли.`
+  if (status === 'degraded') return `${text} Свежий отчёт содержит сбой. Откройте «Проверки» роутера.`
+  if (status === 'unverified') return `${text} Состояние связи, DNS и VPN ещё не подтверждено.`
+  return text
 }
 
 const SERVICE_OK = {
@@ -332,7 +349,7 @@ export function firmwareStatusErrorText(result) {
   return MAINT_TEXTS.firmwareStatusFailed
 }
 
-const MAINT_ACTIONS = new Set(['opkg_busybox_hold', 'awgm_update', 'hrneo_update', 'opkg_upgrade', 'opkg_feed_disable', 'service_restart', 'firmware_install'])
+const MAINT_ACTIONS = new Set(['opkg_busybox_hold', 'awgm_update', 'hrneo_update', 'opkg_upgrade', 'opkg_upgrade_selected', 'opkg_feed_disable', 'service_restart', 'firmware_install'])
 
 // maintenanceOutcomeLabel -- итог на листе для действий обслуживания; для
 // остальных пусто, и лист берёт commandOutcomeLabel.
@@ -349,10 +366,11 @@ export function maintenanceOutcomeLabel(action, result, args = {}) {
     case 'opkg_busybox_hold':
       return result.status === 'ok' ? 'BusyBox защищён от обновления — запрет проверен на роутере. Остальные пакеты продолжат обновляться.' : 'Защита BusyBox не подтверждена. Проверьте связь с роутером и повторите.'
     case 'awgm_update':
-      return awgmUpdateText(result)
+      return withMaintenanceVerification(awgmUpdateText(result), result)
     case 'hrneo_update':
-      return hrneoUpdateText(result)
+      return withMaintenanceVerification(hrneoUpdateText(result), result)
     case 'opkg_upgrade':
+    case 'opkg_upgrade_selected':
     case 'opkg_feed_disable':
       return opkgUpgradeOutcome(result)?.text ?? ''
     case 'service_restart':
@@ -412,6 +430,7 @@ const COMMAND_NAMES = {
   awgm_update: 'обновление awg-manager',
   hrneo_update: 'обновление HydraRoute Neo',
   opkg_upgrade: 'обновление пакетов Entware',
+  opkg_upgrade_selected: 'обновление выбранных пакетов Entware',
   opkg_feed_disable: 'отключение источника пакетов',
 }
 
@@ -457,9 +476,11 @@ export function asleepNote(sent) {
 // Сколько лист ждёт итога. awgm_update опрашивает демона до 5 минут,
 // hrneo_update и пакеты качают из сети; спящему роутеру -- ещё пять минут.
 const LONG_MS = {
+  dns_reset: 150_000,
   awgm_update: 7 * 60_000,
   hrneo_update: 6 * 60_000,
   opkg_upgrade: 6 * 60_000,
+  opkg_upgrade_selected: 6 * 60_000,
   opkg_feed_disable: 6 * 60_000,
 }
 

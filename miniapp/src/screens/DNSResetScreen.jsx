@@ -13,10 +13,13 @@ import { Section } from '../ui/Section.jsx'
 import { DataRow } from '../ui/DataRow.jsx'
 import {
   dnsResetAvailable,
+  dnsPlansAvailable,
+  DNS_ADD_MODE,
+  DNS_REPLACE_MODE,
   dnsResetConfirmBody,
   dnsResetScreenTexts,
-  dnsReferenceCommands,
   doneText,
+  parseDNSPlan,
   parsePreview,
   parseProbes,
   parseReset,
@@ -31,6 +34,32 @@ import {
 } from '../dnsReset.js'
 
 const T = dnsResetScreenTexts()
+
+function DNSPlanPreview({ plan }) {
+  const sections = [
+    ['Добавим', '+', plan.add],
+    ['Оставим', '=', plan.keep],
+    ['Уберём', '−', plan.remove],
+  ]
+  return (
+    <div class="card">
+      <p class="traffic-title">Профиль {plan.profile}</p>
+      {sections.map(([title, mark, lines]) => lines.length > 0 && (
+        <div key={title}>
+          <p class="hint">{title}</p>
+          <pre class="raw-dump">{lines.map((line) => `${mark} ${line}`).join('\n')}</pre>
+        </div>
+      ))}
+      {plan.skipped.length > 0 && (
+        <div>
+          <p class="hint">Пропустим</p>
+          <pre class="raw-dump">{plan.skipped.map(({ line, reason }) => `${line} · ${reason}`).join('\n')}</pre>
+        </div>
+      )}
+      {plan.add.length + plan.remove.length === 0 && <p class="hint">Резервный DNS уже настроен и отвечает.</p>}
+    </div>
+  )
+}
 
 // Пробы эталона (агент v0.57+): кто отвечает, кого агент не ставит. Ответ
 // старого агента проб не несёт -- строка «с агента v0.57».
@@ -66,7 +95,10 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
   const [loadError, setLoadError] = useState(null)
   const [before, setBefore] = useState([])
   const [after, setAfter] = useState(null)
-  const [previewFresh, setPreviewFresh] = useState(false)
+  const [mode, setMode] = useState(DNS_ADD_MODE)
+  const [previewState, setPreviewState] = useState(null)
+  const [prepared, setPrepared] = useState(null)
+  const [expired, setExpired] = useState(false)
   const [reset, setReset] = useState(null)
   // Момент сброса по часам роутера (из имени снимка): отчёты не новее него -- про состояние до сброса.
   const [resetAt, setResetAt] = useState(null)
@@ -75,15 +107,20 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
   // Поздний ответ про роутер не должен трогать закрытый экран или перебивать новый сброс.
   const aliveRef = useRef(true)
   const resetSeq = useRef(0)
+  const previewSeq = useRef(0)
   useLayoutEffect(() => () => { aliveRef.current = false }, [])
 
   function copyCommands() {
-    copyText(dnsReferenceCommands()).then((ok) => setCopyState(ok ? 'ok' : 'fail'))
+    if (!prepared?.commands || Date.now() >= prepared.expiresAt) return
+    copyText(prepared.commands).then((ok) => setCopyState(ok ? 'ok' : 'fail'))
   }
   const preview = useCommand(routerID)
   const recheck = useCommand(routerID)
 
   useEffect(() => {
+    previewSeq.current++
+    setPreviewState(null)
+    setPrepared(null)
     Promise.all([fetchRouterSettings(routerID), fetchRouterChecks(routerID)])
       .then(([s, c]) => {
         setSettings(s)
@@ -93,15 +130,46 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
       .catch(() => setLoadError('Не удалось прочитать настройки роутера.'))
   }, [routerID])
 
+  useEffect(() => {
+    if (!prepared) return undefined
+    const timer = setTimeout(() => setExpired(true), Math.max(0, prepared.expiresAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [prepared])
+
   const available = dnsResetAvailable(settings)
-  const parsed = preview.result?.status === 'ok' ? parsePreview(preview.result.output) : null
-  const notAPreview = preview.result?.status === 'ok' && !parsed
-  const previewUnreachable = referenceUnreachable(preview.result)
+  const planned = dnsPlansAvailable(settings)
+  const additive = planned && mode === DNS_ADD_MODE
+  const applyLabel = additive ? 'Добавить резервный DNS' : T.resetButton
+  const currentPreview = previewState?.routerID === routerID ? previewState.result : null
+  const parsed = !planned && currentPreview?.status === 'ok' ? parsePreview(currentPreview.output) : null
+  const plan = parseDNSPlan(currentPreview, mode)
+  const hasChanges = (plan?.add.length ?? 0) + (plan?.remove.length ?? 0) > 0
+  const notAPreview = currentPreview?.status === 'ok' && !parsed && !plan
+  const previewUnreachable = referenceUnreachable(currentPreview)
+  const canApply = Boolean(planned && prepared?.routerID === routerID && prepared.mode === mode && hasChanges && !expired)
+
+  function selectMode(next) {
+    if (next === mode) return
+    previewSeq.current++
+    setMode(next)
+    setPreviewState(null)
+    setPrepared(null)
+    setExpired(false)
+    setCopyState('')
+  }
 
   function askPreview() {
-    setPreviewFresh(false)
-    preview.run('dns_reset', { dry_run: true }, deadline).then((res) => {
-      setPreviewFresh(res?.status === 'ok' && parsePreview(res.output) != null)
+    const seq = ++previewSeq.current
+    setPreviewState(null)
+    setPrepared(null)
+    setExpired(false)
+    setCopyState('')
+    const args = planned ? { dry_run: true, mode } : { dry_run: true }
+    preview.run('dns_reset', args, deadline).then((res) => {
+      if (!aliveRef.current || seq !== previewSeq.current) return
+      setPreviewState({ routerID, result: res })
+      const checked = parseDNSPlan(res, mode)
+      if (planned && checked) setPrepared({ ...checked, routerID, expiresAt: Date.now() + checked.validFor * 1000 })
     })
   }
 
@@ -124,20 +192,20 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
         : ''
 
   function askReset() {
-    if (!routerName) return
+    if (!routerName || !canApply || Date.now() >= prepared.expiresAt) return
     // Кнопка закрывается в момент отправки, а не по приходу ответа: ответа
     // может не быть вовсе (таймаут, спящий роутер), а команда уже в очереди.
     // Отмена в шите тоже потребует нового предпросмотра -- для самого опасного
     // действия цикла это правильная цена.
-    setPreviewFresh(false)
+    setPrepared(null)
     openSheet(
       confirmSheet({
         routerID,
-        title: `Сбросить DNS на «${routerName}»?`,
-        body: dnsResetConfirmBody(routerName),
+        title: `${applyLabel} на «${routerName}»?`,
+        body: additive ? `Наберите имя роутера «${routerName}». Его текущие DNS-серверы сохранятся.` : dnsResetConfirmBody(routerName),
         action: 'dns_reset',
-        args: { dry_run: false },
-        buttonLabel: 'Сбросить DNS',
+        args: { dry_run: false, mode, plan_id: prepared.id },
+        buttonLabel: applyLabel,
         danger: true,
         asleep,
         confirmPhrase: routerName || '',
@@ -183,8 +251,14 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
 
         {available && (
           <>
+            {planned && (
+              <Section title="Режим DNS">
+                <button type="button" class="btn btn-ghost" aria-pressed={additive} disabled={preview.busy} onClick={() => selectMode(DNS_ADD_MODE)}>Добавить резерв</button>
+                <button type="button" class="btn btn-ghost" aria-pressed={!additive} disabled={preview.busy} onClick={() => selectMode(DNS_REPLACE_MODE)}>Заменить на эталон</button>
+              </Section>
+            )}
             <Section title="Что изменится">
-              <p class="hint">{T.intro}</p>
+              <p class="hint">{additive ? 'Роутер проверит резервный DNS и сохранит все действующие серверы.' : T.intro}</p>
               <button type="button" class="btn btn-ghost btn-wide" disabled={preview.busy} onClick={askPreview}>
                 {preview.busy ? 'Спрашиваем роутер…' : T.previewButton}
               </button>
@@ -192,11 +266,11 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
               {previewUnreachable && (
                 <>
                   <p class="state state-error dns-unreachable">{T.unreachable}</p>
-                  <ProbeList probes={parseProbes(preview.result)} />
+                  <ProbeList probes={parseProbes(currentPreview)} />
                 </>
               )}
-              {preview.result && preview.result.status !== 'ok' && !previewUnreachable && (
-                <p class="state state-error">{agentReplyText(preview.result, 'Роутер не показал предпросмотр — попробуйте ещё раз через минуту.')}</p>
+              {currentPreview && currentPreview.status !== 'ok' && !previewUnreachable && (
+                <p class="state state-error">{agentReplyText(currentPreview, 'Роутер не показал предпросмотр — попробуйте ещё раз через минуту.')}</p>
               )}
               {notAPreview && (
                 <p class="state state-error">
@@ -210,19 +284,22 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
                   {parsed.keep.length > 0 && <pre class="raw-dump">{parsed.keep.map((l) => `= ${l}`).join('\n')}</pre>}
                 </div>
               )}
-              {parsed && <ProbeList probes={parseProbes(preview.result)} />}
+              {plan && <DNSPlanPreview plan={plan} />}
+              {(plan || parsed) && <ProbeList probes={parseProbes(currentPreview)} />}
             </Section>
 
-            <Section title="Сброс">
+            <Section title="Применение">
               <button
                 type="button"
                 class="btn btn-danger btn-wide"
-                disabled={!routerName || !resetEnabled({ previewed: previewFresh })}
+                disabled={!routerName || !resetEnabled({ previewed: canApply })}
                 onClick={askReset}
               >
-                {T.resetButton}
+                {applyLabel}
               </button>
-              {!previewFresh && <p class="hint">{T.previewFirst}</p>}
+              {!planned && <p class="hint">Обновите агент, чтобы применять проверенный план DNS.</p>}
+              {planned && expired && <p class="hint">План истёк. Запросите новый предпросмотр.</p>}
+              {planned && !expired && !canApply && (!plan || hasChanges) && <p class="hint">{T.previewFirst}</p>}
             </Section>
 
             {reset && (
@@ -252,13 +329,10 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
             )}
           </>
         )}
-        {/* Ручной прогон нужен и тогда, когда кнопки сброса нет (старый
-            агент): команды не зависят от версии агента. Только админу --
-            как и весь экран. */}
-        {settings && settings.role === 'admin' && (
+        {canApply && prepared.commands && (
           <Section title={T.manualTitle}>
             <p class="hint">{T.manualIntro}</p>
-            <pre class="raw-dump dns-commands">{dnsReferenceCommands()}</pre>
+            <pre class="raw-dump dns-commands">{prepared.commands}</pre>
             <button type="button" class="btn btn-ghost btn-wide dns-copy" onClick={copyCommands}>
               {T.copyButton}
             </button>

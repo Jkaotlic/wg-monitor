@@ -12,7 +12,7 @@ import (
 
 // This fixed mode adds redundancy without replacing the operator's DNS policy.
 // There is deliberately no caller-controlled upstream or shell command.
-const dnsSecondaryLine = "tls upstream 1.0.0.1 sni cloudflare-dns.com"
+const dnsSecondaryLine = dnsref.SecondaryDoTLine
 
 func dnsSecondaryKey(line string) string {
 	f := strings.Fields(line)
@@ -31,6 +31,8 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 		return "err", "cannot read running-config; DNS unchanged", res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))
+	plain := parsePlainNameServers(string(rc))
+	bound := opts.Mode == wire.DNSAddSecondaryPlan
 	tlsCount := 0
 	alreadyConfigured := false
 	for _, line := range existing {
@@ -41,11 +43,11 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 		if strings.HasPrefix(line, "tls upstream ") {
 			tlsCount++
 		}
-		if dnsServerID(line) == "1.0.0.1" {
+		if dnsServerID(line) == dnsServerID(dnsSecondaryLine) {
 			return "err", "1.0.0.1 already has different DNS settings; nothing changed", res
 		}
 	}
-	if opts.DryRun && alreadyConfigured {
+	if opts.DryRun && alreadyConfigured && !bound {
 		return "ok", "Preview only; secondary DNS already configured; nothing changed", res
 	}
 	if !alreadyConfigured && tlsCount >= dnsref.KeeneticDoTLimit {
@@ -56,14 +58,8 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 	}
 	pctx, cancel := context.WithTimeout(ctx, dnsProbeTimeout)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- opts.Probe(pctx, dnsSecondaryLine, dnsProbeDomain(dnsref.PurposeForeign)) }()
-	select {
-	case err = <-done:
-	case <-pctx.Done():
-		err = pctx.Err()
-	}
-	probe := wire.DNSProbe{Server: "1.0.0.1", Purpose: string(dnsref.PurposeForeign), OK: err == nil}
+	err = probeDNSLine(pctx, opts.Probe, dnsSecondaryLine, dnsProbeDomain(dnsref.PurposeForeign))
+	probe := wire.DNSProbe{Server: dnsServerID(dnsSecondaryLine), Purpose: string(dnsref.PurposeForeign), OK: err == nil}
 	if err != nil {
 		probe.Error = truncateProbeError(err.Error())
 	}
@@ -71,8 +67,32 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 	if err != nil {
 		return "err", "secondary DNS probe failed; nothing changed: " + probe.Error, res
 	}
+	var add []string
+	if !alreadyConfigured {
+		add = []string{dnsSecondaryLine}
+	}
+	if bound {
+		if opts.DryRun {
+			res.Plan = newDNSPlan(opts, existing, plain, nil, existing, add, nil, nil)
+		} else if !dnsPlanMatches(opts, existing, plain, nil, existing, add) {
+			return "err", dnsPlanExpired, res
+		}
+	}
 	if opts.DryRun {
+		if alreadyConfigured {
+			return "ok", "Preview only; secondary DNS already configured; nothing changed", res
+		}
 		return "ok", "Preview only; existing DNS unchanged. Add: dns-proxy " + dnsSecondaryLine, res
+	}
+	if bound {
+		if alreadyConfigured {
+			return "ok", "Резервный DNS уже настроен и отвечает. Настройки сохранены без изменений.", res
+		}
+		var b strings.Builder
+		b.WriteString("Добавление резервного DNS с сохранением действующих серверов.\n")
+		status, rollback := applyDNSResetTransaction(ctx, exec, opts, &b, rc, existing, existing, nil, add)
+		res.Rollback = rollback
+		return status, b.String(), res
 	}
 	if opts.SnapshotDir == "" {
 		return "err", "snapshot directory unavailable; nothing changed", res

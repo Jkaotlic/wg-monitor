@@ -19,7 +19,7 @@ import (
 func TestBuildUnstick(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := &agent.Config{}
-	w, c := buildUnstick(cfg, awgmgr.New("http://127.0.0.1:1"), nil, log)
+	w, c := buildUnstick(cfg, awgmgr.New("http://127.0.0.1:1"), nil, log, nil)
 	if w == nil || c == nil || c.Name() != unstick.CheckName {
 		t.Fatalf("default: w=%v c=%v", w, c)
 	}
@@ -28,7 +28,7 @@ func TestBuildUnstick(t *testing.T) {
 	}
 	off := false
 	cfg.Unstick.Enabled = &off
-	w, c = buildUnstick(cfg, awgmgr.New("http://127.0.0.1:1"), nil, log)
+	w, c = buildUnstick(cfg, awgmgr.New("http://127.0.0.1:1"), nil, log, nil)
 	if w != nil {
 		t.Error("disabled config still built a watcher")
 	}

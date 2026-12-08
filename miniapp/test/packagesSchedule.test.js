@@ -17,7 +17,7 @@ import { AGENT_OLDER_THAN_APP } from '../src/labels.js'
 import { MAINT_TEXTS } from '../src/maintenance.js'
 
 const OPKG = {
-  installed: true, schedule: '30 4 * * *', script_path: '/opt/bin/wgm-opkg-cron', log_path: '/opt/var/log/wgm-opkg.log',
+  installed: true, mode: 'check_only', schedule: '30 4 * * *', script_path: '/opt/bin/wgm-opkg-cron', log_path: '/opt/var/log/wgm-opkg.log',
   cron_service: 'running', free_kb: 512000, total_kb: 1024000, min_free_kb: 102400,
   last_run: '2026-09-17T01:30:00Z', last_status: 'ok', log_tail: '2026-09-17T01:30:00Z status=ok',
 }
@@ -30,7 +30,7 @@ const ok = (v) => ({ status: 'ok', output: JSON.stringify(v) })
 describe('действия и аргументы', () => {
   it('имена действий агента; «Запустить сейчас» -- только у очистки', () => {
     expect(packagesAction('opkg', 'status')).toBe('opkg_cron_status')
-    expect(packagesAction('opkg', 'install')).toBe('opkg_cron_install')
+    expect(packagesAction('opkg', 'install')).toBe('opkg_inventory_install')
     expect(packagesAction('opkg', 'logs')).toBe('opkg_cron_logs')
     expect(packagesAction('opkg', 'remove')).toBe('opkg_cron_remove')
     expect(packagesAction('opkg', 'run')).toBe('')
@@ -87,7 +87,7 @@ describe('время HH:MM', () => {
 describe('разбор ответа агента', () => {
   it('статус -- из JSON; ошибка и мусор -- null', () => {
     expect(parsePackagesStatus(ok(OPKG))).toEqual({
-      installed: true, schedule: '30 4 * * *', time: '04:30', freeKB: 512000, minFreeKB: 102400, memAvailableKB: 0,
+      installed: true, mode: 'check_only', schedule: '30 4 * * *', time: '04:30', freeKB: 512000, minFreeKB: 102400, memAvailableKB: 0,
       lastRun: '2026-09-17T01:30:00Z', lastStatus: 'ok', lastFreedKB: 0, logTail: '2026-09-17T01:30:00Z status=ok',
     })
     expect(parsePackagesStatus({ status: 'err', output: 'exec not configured' })).toBe(null)
@@ -103,6 +103,11 @@ describe('разбор ответа агента', () => {
       { key: 'last', title: 'Последний запуск', value: '17 сен, 01:30 · прошёл' },
       { key: 'space', title: 'Свободно на накопителе', value: '500 МБ · нужно от 100 МБ' },
     ])
+  })
+
+  it('отличает прежнее расписание с установкой от проверки списка', () => {
+    const rows = packagesStatusRows(parsePackagesStatus(ok({ ...OPKG, mode: undefined })), 'opkg')
+    expect(rows.find((row) => row.key === 'legacy').tone).toBe('warn')
   })
 
   it('строки карточки очистки: выключено, мало места, память, освобождено', () => {

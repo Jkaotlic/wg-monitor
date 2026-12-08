@@ -592,6 +592,29 @@ func TestRunner_OpkgUpgrade_DispatchesToOpkg(t *testing.T) {
 	}
 }
 
+func TestRunner_MaintenanceKeepsGuardThroughPostflight(t *testing.T) {
+	var active, checked bool
+	stub := stubOpkg{smartFn: func(context.Context) (string, string, wire.OpkgUpgradeResult) {
+		if !active {
+			t.Error("watcher was not gated during upgrade")
+		}
+		return "ok", "packages installed", wire.OpkgUpgradeResult{}
+	}}
+	r := Runner{Opkg: &stub, MaintenanceChanged: func(value bool) { active = value },
+		VerifyMaintenance: func(context.Context) wire.MaintenanceVerification {
+			checked = true
+			if !active {
+				t.Error("watcher guard dropped before postflight")
+			}
+			return wire.MaintenanceVerification{Status: "degraded", Failed: []string{"dns"}}
+		},
+	}
+	result := r.Execute(context.Background(), wire.Command{ID: "upgrade", Action: "opkg_upgrade"})
+	if active || !checked || result.Status != "ok" || result.Verification == nil || result.Verification.Status != "degraded" {
+		t.Fatalf("installed-result and independent check must both be visible, active=%v checked=%v result=%+v", active, checked, result)
+	}
+}
+
 func TestRunner_OpkgCronStatusDispatches(t *testing.T) {
 	exec := fakeOpkgCronExec(map[string]fakeExecResult{
 		"df -k /opt": {out: "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 200000 100000 75000 60% /opt\n"},

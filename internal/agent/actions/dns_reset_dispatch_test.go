@@ -23,7 +23,7 @@ func TestDispatchDNSResetKeepsOwnResolver(t *testing.T) {
 !
 `
 	f := &replayDNSExec{configs: []string{before, configAfterApplyWithPorts()}}
-	r := &Runner{Exec: f.exec, OwnResolverEndpoint: "https://dns.example.com/s3cret"}
+	r := &Runner{Exec: f.exec, ConfigPath: filepath.Join(t.TempDir(), "agent.yaml"), OwnResolverEndpoint: "https://dns.example.com/s3cret"}
 
 	res := r.Execute(context.Background(), wire.Command{ID: "c1", Action: "dns_reset"})
 
@@ -148,7 +148,7 @@ func TestDispatchDNSResetRefusesWhileWatchdogHolds(t *testing.T) {
 
 	// Сторож спокоен -- сброс идёт.
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
-	r := &Runner{Exec: f.exec, DNSWatchdogStatePath: writeWatchdogState(t, `{"mode":"primary"}`)}
+	r := &Runner{Exec: f.exec, ConfigPath: filepath.Join(t.TempDir(), "agent.yaml"), DNSWatchdogStatePath: writeWatchdogState(t, `{"mode":"primary"}`)}
 	if res := r.Execute(context.Background(), wire.Command{ID: "c3", Action: "dns_reset"}); res.Status == "err" {
 		t.Fatalf("спокойный сторож не должен мешать сбросу:\n%s", res.Output)
 	}

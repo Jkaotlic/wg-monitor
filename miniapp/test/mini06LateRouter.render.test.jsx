@@ -18,7 +18,7 @@ const BEFORE = [{ check_name: 'dns_split', ts: '2025-09-11T14:00:00Z', details: 
 vi.mock('../src/api.js', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchRouter: () => new Promise((resolve, reject) => mocks.fetches.push({ resolve, reject })),
-  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.57.0' }),
+  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.66.10-rc4' }),
   fetchRouterChecks: () => Promise.resolve({ checks: mocks.calls++ === 0 ? BEFORE : mocks.after, tunnels: [] }),
 }))
 vi.mock('../src/useCommand.js', async () => {
@@ -29,7 +29,10 @@ vi.mock('../src/useCommand.js', async () => {
       return {
         ...state,
         run: (action) => {
-          const res = action === 'force_recheck' ? { status: 'ok', output: '' } : { status: 'ok', output: PREVIEW }
+          const res = action === 'force_recheck' ? { status: 'ok', output: '' } : { status: 'ok', output: PREVIEW, payload: { plan: {
+            id: '1795669250-' + 'a'.repeat(64), mode: 'add_secondary_plan', profile: 'test-profile',
+            valid_for_sec: 240, add: ['tls upstream 198.51.100.53'],
+          } } }
           setState({ busy: false, result: res, error: null, errorCode: null })
           return Promise.resolve(res)
         },
@@ -49,7 +52,7 @@ async function mount() {
   await flush()
   await act(async () => button(root, 'Посмотреть, что изменится').click())
   await flush()
-  await act(async () => button(root, 'Сбросить DNS').click())
+  await act(async () => button(root, 'Добавить резервный DNS').click())
   return { root, sheet }
 }
 const reset = (unix) => `DNS reset → reference DoT\n\nснимок «до»: /opt/etc/wg-monitor/dns-before-${unix}.txt\n`

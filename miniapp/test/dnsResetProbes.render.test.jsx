@@ -91,7 +91,7 @@ describe('«Эталонный DNS» (v0.57)', () => {
     expect(probes.textContent).toContain('не отвечает')
     expect(probes.textContent).toContain('нет ответа за 5s')
     expect(root.querySelector('.dns-probes-skipped').textContent).toBe('Не отвечает и в роутер не ставится: 1.1.1.1.')
-    expect(button(root, 'Сбросить DNS').disabled).toBe(false)
+    expect(button(root, 'Сбросить DNS').disabled).toBe(true)
     render(null, root)
     root.remove()
   })
@@ -114,7 +114,17 @@ describe('«Эталонный DNS» (v0.57)', () => {
   })
 
   it('итог сброса -- пробы и пропущенные; отказ reference_unreachable -- «ничего не изменено»', async () => {
-    const { root, sheet } = await previewWith({ status: 'ok', output: PREVIEW, payload: { probes: PROBES } })
+    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
+    mocks.answers = { dns_reset: { status: 'ok', output: PREVIEW, payload: { probes: PROBES, plan: {
+      id: '1795669250-' + 'a'.repeat(64), mode: 'replace_reference_plan', profile: 'test-profile',
+      valid_for_sec: 240, add: ['tls upstream 198.51.100.53'],
+    } } } }
+    let selected = null
+    const root = await mount(<DNSResetScreen routerID={2} routerName="home" openSheet={(value) => (selected = value)} onClose={() => {}} />)
+    const sheet = () => selected
+    await act(async () => button(root, 'Заменить на эталон').click())
+    await act(async () => button(root, 'Посмотреть, что изменится').click())
+    await flush()
     await act(async () => button(root, 'Сбросить DNS').click())
     await act(async () => sheet().onResult({ status: 'ok', output: RESET, payload: { probes: PROBES } }))
     await flush()

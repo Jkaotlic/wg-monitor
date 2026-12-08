@@ -7,6 +7,13 @@ import { act } from 'preact/test-utils'
 // агенту), предпросмотр перед кнопкой сброса и полный ответ сброса на экране.
 const PREVIEW = 'Предпросмотр сброса DNS — ничего не изменено\n\nУберём (1):\n  − tls upstream 8.8.8.8 sni dns.google\n\nЗаменим на эталонные (9):\n  + tls upstream 9.9.9.9 sni dns.quad9.net\n'
 const RESET = 'DNS reset → reference DoT\n\nснимок «до»: /opt/etc/wg-monitor/dns-before-1757600000.txt\n'
+const PLAN_ID = '1795669250-' + 'a'.repeat(64)
+const plannedPreview = (mode) => ({
+  status: 'ok', output: PREVIEW, payload: { plan: {
+    id: PLAN_ID, mode, profile: 'keenetic-split-dns-v1', valid_for_sec: 240,
+    add: ['tls upstream 198.51.100.1'], keep: ['tls upstream resolver.example.com'],
+  } },
+})
 
 const mocks = vi.hoisted(() => ({ settings: null, checks: { checks: [], tunnels: [] }, calls: [], answers: {} }))
 
@@ -69,23 +76,23 @@ describe('«Сброс DNS»', () => {
     root.remove()
   })
 
-  it('сброс неактивен до предпросмотра; после -- открывает шит с набором имени и dry_run=false', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.31.0' }
+  it('начинает с добавления резерва и отправляет тот же план после подтверждения', async () => {
+    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
     mocks.calls = []
-    mocks.answers = { dns_reset: (args) => (args.dry_run ? { status: 'ok', output: PREVIEW } : { status: 'ok', output: RESET }) }
+    mocks.answers = { dns_reset: (args) => (args.dry_run ? plannedPreview(args.mode) : { status: 'ok', output: RESET }) }
     let sheet = null
     const root = await mount(<DNSResetScreen routerID={2} routerName="home" openSheet={(s) => (sheet = s)} onClose={() => {}} />)
 
-    expect(button(root, 'Сбросить DNS').disabled).toBe(true)
+    expect(button(root, 'Добавить резервный DNS').disabled).toBe(true)
     await act(async () => button(root, 'Посмотреть, что изменится').click())
     await flush()
-    expect(mocks.calls).toEqual([{ action: 'dns_reset', args: { dry_run: true } }])
-    expect(root.textContent).toContain('Сейчас на роутере 1 строка DNS. Заменим на эталонные: 9.')
-    expect(button(root, 'Сбросить DNS').disabled).toBe(false)
+    expect(mocks.calls).toEqual([{ action: 'dns_reset', args: { dry_run: true, mode: 'add_secondary_plan' } }])
+    expect(root.textContent).toContain('tls upstream 198.51.100.1')
+    expect(button(root, 'Добавить резервный DNS').disabled).toBe(false)
 
-    await act(async () => button(root, 'Сбросить DNS').click())
+    await act(async () => button(root, 'Добавить резервный DNS').click())
     expect(sheet.action).toBe('dns_reset')
-    expect(sheet.args).toEqual({ dry_run: false })
+    expect(sheet.args).toEqual({ dry_run: false, mode: 'add_secondary_plan', plan_id: PLAN_ID })
     expect(sheet.confirmPhrase).toBe('home')
     expect(sheet.danger).toBe(true)
 
@@ -95,7 +102,7 @@ describe('«Сброс DNS»', () => {
     expect(root.textContent).toContain('Сброс прошёл не целиком')
     expect(root.textContent).toContain('/opt/etc/wg-monitor/dns-before-1757600000.txt')
     // Второй сброс -- только после нового предпросмотра.
-    expect(button(root, 'Сбросить DNS').disabled).toBe(true)
+    expect(button(root, 'Добавить резервный DNS').disabled).toBe(true)
     render(null, root)
     root.remove()
   })
@@ -104,15 +111,17 @@ describe('«Сброс DNS»', () => {
   // тем временем уже в очереди. Кнопка закрывается в момент отправки, а не по
   // приходу ответа: иначе второй сброс уходил бы без нового предпросмотра.
   it('без ответа на сброс кнопка всё равно закрыта', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.31.0' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
     mocks.calls = []
-    mocks.answers = { dns_reset: { status: 'ok', output: PREVIEW } }
+    mocks.answers = { dns_reset: (args) => plannedPreview(args.mode) }
     let sheet = null
     const root = await mount(<DNSResetScreen routerID={2} routerName="home" openSheet={(s) => (sheet = s)} onClose={() => {}} />)
+    await act(async () => button(root, 'Заменить на эталон').click())
     await act(async () => button(root, 'Посмотреть, что изменится').click())
     await flush()
     await act(async () => button(root, 'Сбросить DNS').click())
     expect(sheet).toBeTruthy()
+    expect(sheet.args).toEqual({ dry_run: false, mode: 'replace_reference_plan', plan_id: PLAN_ID })
     // onResult так и не пришёл.
     expect(button(root, 'Сбросить DNS').disabled).toBe(true)
     render(null, root)

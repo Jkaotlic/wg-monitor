@@ -60,7 +60,7 @@ beforeEach(() => {
   mocks.answers = {
     opkg_cron_status: ok(OPKG),
     entware_clean_status: ok(CLEAN),
-    opkg_cron_install: (args) => ok({ ...OPKG, schedule: cronOf(args.schedule) }),
+    opkg_inventory_install: (args) => ok({ ...OPKG, mode: 'check_only', schedule: cronOf(args.schedule) }),
     opkg_cron_logs: ok({ ...OPKG, log_tail: 'строка 1\nстрока 2' }),
     opkg_cron_remove: ok({ ...OPKG, installed: false, schedule: '' }),
     entware_clean_run: ok({ ...CLEAN, last_freed_kb: 2048 }),
@@ -73,7 +73,7 @@ describe('«Пакеты по расписанию»', () => {
     expect(mocks.calls.map((c) => [c.action, c.args])).toEqual([['opkg_cron_status', { lines: 40 }]])
     expect(card(root, 'clean')).toBeNull()
     const opkg = card(root, 'opkg')
-    expect(opkg.textContent).toContain('Обновление пакетов по расписанию')
+    expect(opkg.textContent).toContain('Проверка пакетов по расписанию')
     expect(opkg.textContent).toContain('каждый день в 04:30')
     expect(opkg.querySelector('input[id^="packages-time-"]').value).toBe('04:30')
     expect(opkg.querySelector('input[id^="packages-time-"]').getAttribute('autocomplete')).toBe('off')
@@ -89,7 +89,7 @@ describe('«Пакеты по расписанию»', () => {
     await setTime(opkg, '03:15')
     await act(async () => button(opkg, 'Изменить время').click())
     await flush()
-    const call = mocks.calls.find((c) => c.action === 'opkg_cron_install')
+    const call = mocks.calls.find((c) => c.action === 'opkg_inventory_install')
     expect(call.args).toEqual({ schedule: '03:15' })
     expect(call.deadlineMs).toBe(6 * 60_000)
     expect(opkg.textContent).toContain('Расписание сохранено: каждый день в 03:15.')

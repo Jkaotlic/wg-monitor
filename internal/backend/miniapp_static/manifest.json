@@ -6,13 +6,13 @@
       "_jsxRuntime-DK7c0SzP.js"
     ]
   },
-  "_PackagesCard-1pLnVw6K.js": {
-    "file": "assets/PackagesCard-1pLnVw6K.js",
+  "_PackagesCard-DNDla3p7.js": {
+    "file": "assets/PackagesCard-DNDla3p7.js",
     "name": "PackagesCard",
     "imports": [
       "_jsxRuntime-DK7c0SzP.js",
       "index.html",
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "_stamp-DeteVMMk.js"
     ]
   },
@@ -30,14 +30,29 @@
       "_jsxRuntime-DK7c0SzP.js"
     ]
   },
-  "_agentJobs-CHV7iD9-.js": {
-    "file": "assets/agentJobs-CHV7iD9-.js",
+  "_agentJobs-D_6SxYKG.js": {
+    "file": "assets/agentJobs-D_6SxYKG.js",
     "name": "agentJobs",
     "imports": [
-      "_jsxRuntime-DK7c0SzP.js",
-      "_staleness-BJgim8nB.js",
+      "_agentUpdate-BACkqQCz.js",
       "_formRules-D_-y6LiM.js",
       "index.html"
+    ]
+  },
+  "_agentUpdate-BACkqQCz.js": {
+    "file": "assets/agentUpdate-BACkqQCz.js",
+    "name": "agentUpdate",
+    "imports": [
+      "_jsxRuntime-DK7c0SzP.js",
+      "_staleness-BJgim8nB.js"
+    ]
+  },
+  "_agentVersionPick-qxpWCQSM.js": {
+    "file": "assets/agentVersionPick-qxpWCQSM.js",
+    "name": "agentVersionPick",
+    "imports": [
+      "_formRules-D_-y6LiM.js",
+      "_agentUpdate-BACkqQCz.js"
     ]
   },
   "_backendDeploy-Boui912f.js": {
@@ -52,8 +67,8 @@
       "_jobPoll-Bwa4aNu-.js"
     ]
   },
-  "_errorText-CKVMfan0.js": {
-    "file": "assets/errorText-CKVMfan0.js",
+  "_errorText-COiUwWyO.js": {
+    "file": "assets/errorText-COiUwWyO.js",
     "name": "errorText",
     "imports": [
       "_jsxRuntime-DK7c0SzP.js",
@@ -75,8 +90,8 @@
     "file": "assets/jsxRuntime-DK7c0SzP.js",
     "name": "jsxRuntime"
   },
-  "_provisionWizard-DGCiKxok.js": {
-    "file": "assets/provisionWizard-DGCiKxok.js",
+  "_provisionWizard-Y0qpjpbk.js": {
+    "file": "assets/provisionWizard-Y0qpjpbk.js",
     "name": "provisionWizard",
     "imports": [
       "_formRules-D_-y6LiM.js",
@@ -102,14 +117,14 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-DZ9tpM2j.js",
+    "file": "assets/index-BXzgHt9-.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "imports": [
       "_jsxRuntime-DK7c0SzP.js",
       "_staleness-BJgim8nB.js",
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "_commandWait-DBRvHEcK.js",
       "_sheet-BrpY6fxV.js",
       "_Q-DLBthPbs.js"
@@ -137,32 +152,32 @@
     ]
   },
   "src/screens/AgentConfigScreen.jsx": {
-    "file": "assets/AgentConfigScreen-B0fYmJbf.js",
+    "file": "assets/AgentConfigScreen-xJ_SVqDj.js",
     "name": "AgentConfigScreen",
     "src": "src/screens/AgentConfigScreen.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "_jsxRuntime-DK7c0SzP.js",
       "index.html",
       "_sheet-BrpY6fxV.js"
     ]
   },
   "src/screens/AgentConnectionScreen.jsx": {
-    "file": "assets/AgentConnectionScreen-_5ZRBspu.js",
+    "file": "assets/AgentConnectionScreen-rNHmad_3.js",
     "name": "AgentConnectionScreen",
     "src": "src/screens/AgentConnectionScreen.jsx",
     "isDynamicEntry": true,
     "imports": [
       "_jsxRuntime-DK7c0SzP.js",
-      "_provisionWizard-DGCiKxok.js",
+      "_provisionWizard-Y0qpjpbk.js",
       "_formRules-D_-y6LiM.js",
       "index.html",
       "_Q-DLBthPbs.js"
     ]
   },
   "src/screens/Awg3PanelFormScreen.jsx": {
-    "file": "assets/Awg3PanelFormScreen-Dgahd8qJ.js",
+    "file": "assets/Awg3PanelFormScreen-DKt_3qDw.js",
     "name": "Awg3PanelFormScreen",
     "src": "src/screens/Awg3PanelFormScreen.jsx",
     "isDynamicEntry": true,
@@ -174,7 +189,7 @@
     ]
   },
   "src/screens/Awg3PanelScreen.jsx": {
-    "file": "assets/Awg3PanelScreen-Pfr2vh8H.js",
+    "file": "assets/Awg3PanelScreen-Bj8fXc77.js",
     "name": "Awg3PanelScreen",
     "src": "src/screens/Awg3PanelScreen.jsx",
     "isDynamicEntry": true,
@@ -199,7 +214,7 @@
     ]
   },
   "src/screens/CabinetScreen.jsx": {
-    "file": "assets/CabinetScreen-7XDuggdp.js",
+    "file": "assets/CabinetScreen-C7D_KYEi.js",
     "name": "CabinetScreen",
     "src": "src/screens/CabinetScreen.jsx",
     "isDynamicEntry": true,
@@ -209,23 +224,24 @@
       "_sheet-BrpY6fxV.js",
       "_Q-DLBthPbs.js",
       "_commandWait-DBRvHEcK.js",
-      "_errorText-CKVMfan0.js"
+      "_errorText-COiUwWyO.js"
     ]
   },
   "src/screens/DNSResetScreen.jsx": {
-    "file": "assets/DNSResetScreen-DAEWBP2n.js",
+    "file": "assets/DNSResetScreen-BKBKFwZp.js",
     "name": "DNSResetScreen",
     "src": "src/screens/DNSResetScreen.jsx",
     "isDynamicEntry": true,
     "imports": [
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "_jsxRuntime-DK7c0SzP.js",
       "index.html",
-      "_sheet-BrpY6fxV.js"
+      "_sheet-BrpY6fxV.js",
+      "_agentVersionPick-qxpWCQSM.js"
     ]
   },
   "src/screens/JobProgress.jsx": {
-    "file": "assets/JobProgress-BSVwM2nR.js",
+    "file": "assets/JobProgress-CO03MMcB.js",
     "name": "JobProgress",
     "src": "src/screens/JobProgress.jsx",
     "isDynamicEntry": true,
@@ -237,7 +253,7 @@
     ]
   },
   "src/screens/ManageTab.jsx": {
-    "file": "assets/ManageTab-Bo0jA4Gt.js",
+    "file": "assets/ManageTab-Cq-OsXav.js",
     "name": "ManageTab",
     "src": "src/screens/ManageTab.jsx",
     "isDynamicEntry": true,
@@ -245,25 +261,25 @@
       "_jsxRuntime-DK7c0SzP.js",
       "index.html",
       "_sheet-BrpY6fxV.js",
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "_Fold-tRa_kmmY.js",
       "_PeoplePicker-BBxDXTEI.js",
-      "_agentJobs-CHV7iD9-.js"
+      "_agentJobs-D_6SxYKG.js"
     ]
   },
   "src/screens/PackagesScreen.jsx": {
-    "file": "assets/PackagesScreen-BHIMA5Xd.js",
+    "file": "assets/PackagesScreen-BcOzPAQ6.js",
     "name": "PackagesScreen",
     "src": "src/screens/PackagesScreen.jsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_PackagesCard-1pLnVw6K.js",
+      "_PackagesCard-DNDla3p7.js",
       "_jsxRuntime-DK7c0SzP.js"
     ]
   },
   "src/screens/ParkTab.jsx": {
-    "file": "assets/ParkTab-DIvQR8h6.js",
+    "file": "assets/ParkTab-DPPO1A2X.js",
     "name": "ParkTab",
     "src": "src/screens/ParkTab.jsx",
     "isDynamicEntry": true,
@@ -273,26 +289,27 @@
       "_Q-DLBthPbs.js",
       "_Fold-tRa_kmmY.js",
       "_sheet-BrpY6fxV.js",
-      "_agentJobs-CHV7iD9-.js",
+      "_agentUpdate-BACkqQCz.js",
       "_staleness-BJgim8nB.js",
       "_backendDeploy-Boui912f.js",
       "_stamp-DeteVMMk.js",
-      "_formRules-D_-y6LiM.js"
+      "_agentVersionPick-qxpWCQSM.js",
+      "_agentJobs-D_6SxYKG.js"
     ]
   },
   "src/screens/PorthopScreen.jsx": {
-    "file": "assets/PorthopScreen-B67YDxfl.js",
+    "file": "assets/PorthopScreen-CgDArG8K.js",
     "name": "PorthopScreen",
     "src": "src/screens/PorthopScreen.jsx",
     "isDynamicEntry": true,
     "imports": [
       "_jsxRuntime-DK7c0SzP.js",
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "index.html"
     ]
   },
   "src/screens/ProvisionWizard.jsx": {
-    "file": "assets/ProvisionWizard-Bm7yvbGK.js",
+    "file": "assets/ProvisionWizard-DntoelzH.js",
     "name": "ProvisionWizard",
     "src": "src/screens/ProvisionWizard.jsx",
     "isDynamicEntry": true,
@@ -300,13 +317,13 @@
       "_jsxRuntime-DK7c0SzP.js",
       "_sheet-BrpY6fxV.js",
       "_formRules-D_-y6LiM.js",
-      "_provisionWizard-DGCiKxok.js",
+      "_provisionWizard-Y0qpjpbk.js",
       "index.html",
       "_Q-DLBthPbs.js"
     ]
   },
   "src/screens/SelfhostedInstanceScreen.jsx": {
-    "file": "assets/SelfhostedInstanceScreen-BdtK839S.js",
+    "file": "assets/SelfhostedInstanceScreen-BYxZdsmE.js",
     "name": "SelfhostedInstanceScreen",
     "src": "src/screens/SelfhostedInstanceScreen.jsx",
     "isDynamicEntry": true,
@@ -319,7 +336,7 @@
     ]
   },
   "src/screens/SelfhostedScreen.jsx": {
-    "file": "assets/SelfhostedScreen-DJMXB4B0.js",
+    "file": "assets/SelfhostedScreen-Cb2BV647.js",
     "name": "SelfhostedScreen",
     "src": "src/screens/SelfhostedScreen.jsx",
     "isDynamicEntry": true,
@@ -329,15 +346,15 @@
     ]
   },
   "src/screens/SpaceScreen.jsx": {
-    "file": "assets/SpaceScreen-Dg1aiGNO.js",
+    "file": "assets/SpaceScreen--CuDBXjY.js",
     "name": "SpaceScreen",
     "src": "src/screens/SpaceScreen.jsx",
     "isDynamicEntry": true,
     "imports": [
       "_jsxRuntime-DK7c0SzP.js",
-      "_errorText-CKVMfan0.js",
+      "_errorText-COiUwWyO.js",
       "index.html",
-      "_PackagesCard-1pLnVw6K.js"
+      "_PackagesCard-DNDla3p7.js"
     ]
   }
 }

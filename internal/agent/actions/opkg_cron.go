@@ -20,8 +20,9 @@ const (
 	defaultOpkgCronMinFreeKB  = int64(10 * 1024)
 	defaultOpkgCronMaxLogKB   = int64(64)
 
-	opkgCronBegin = "# wg-monitor opkg auto-upgrade begin"
-	opkgCronEnd   = "# wg-monitor opkg auto-upgrade end"
+	opkgCronBegin           = "# wg-monitor opkg auto-upgrade begin"
+	opkgCronEnd             = "# wg-monitor opkg auto-upgrade end"
+	opkgCronInventoryMarker = "# wg-monitor opkg inventory only"
 )
 
 type OpkgCronManager struct {
@@ -55,7 +56,7 @@ func (m *OpkgCronManager) Install(ctx context.Context, schedule string) (wire.Op
 	if err := os.MkdirAll(filepath.Dir(m.logPath()), 0o755); err != nil {
 		return wire.OpkgCronStatus{}, fmt.Errorf("create log dir: %w", err)
 	}
-	if err := os.WriteFile(m.scriptPath(), []byte(m.scriptText()), 0o755); err != nil {
+	if err := writeFileAtomic(m.scriptPath(), []byte(m.scriptText()), 0o755); err != nil {
 		return wire.OpkgCronStatus{}, fmt.Errorf("write script: %w", err)
 	}
 	current, err := m.readCrontab(ctx)
@@ -75,6 +76,7 @@ func (m *OpkgCronManager) Install(ctx context.Context, schedule string) (wire.Op
 	}
 	return wire.OpkgCronStatus{
 		Installed:   true,
+		Mode:        "check_only",
 		Schedule:    sched,
 		ScriptPath:  m.scriptPath(),
 		CronPath:    "root crontab",
@@ -93,8 +95,11 @@ func (m *OpkgCronManager) Status(ctx context.Context, tailLines int) (wire.OpkgC
 	free, total, _ := m.dfOpt(ctx)
 	crontab, cronErr := m.readCrontab(ctx)
 	installed, schedule := parseManagedCron(crontab, m.scriptPath())
-	if _, err := os.Stat(m.scriptPath()); err != nil {
+	mode := "check_only"
+	if script, err := os.ReadFile(m.scriptPath()); err != nil {
 		installed = false
+	} else if installed && !strings.Contains(string(script), opkgCronInventoryMarker) {
+		mode = "legacy_upgrade"
 	}
 	tail := m.readLogTail(tailLines)
 	lastRun, lastStatus := parseOpkgCronLogTail(tail)
@@ -104,6 +109,7 @@ func (m *OpkgCronManager) Status(ctx context.Context, tailLines int) (wire.OpkgC
 	}
 	return wire.OpkgCronStatus{
 		Installed:   installed,
+		Mode:        mode,
 		Schedule:    schedule,
 		ScriptPath:  m.scriptPath(),
 		CronPath:    "root crontab",
@@ -287,6 +293,8 @@ func parseOpkgCronLogTail(tail string) (lastRun, lastStatus string) {
 		}
 		lower := strings.ToLower(line)
 		switch {
+		case strings.Contains(lower, "status=checked"):
+			lastStatus = "checked"
 		case strings.Contains(lower, "status=ok") || strings.HasSuffix(lower, " ok") || strings.Contains(lower, " ok"):
 			lastStatus = "ok"
 		case strings.Contains(lower, "skipped"):
@@ -315,6 +323,7 @@ func (m *OpkgCronManager) dfOpt(ctx context.Context) (free, total int64, err err
 
 func (m *OpkgCronManager) scriptText() string {
 	return fmt.Sprintf(`#!/bin/sh
+# wg-monitor opkg inventory only
 set -u
 PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin
 LOG=%q
@@ -383,12 +392,16 @@ if ! opkg update >> "$LOG" 2>&1; then
   trim_log
   exit 1
 fi
-if ! opkg upgrade >> "$LOG" 2>&1; then
-  log "status=opkg_upgrade_failed"
+available="$(opkg list-upgradable 2>> "$LOG")" || {
+  log "status=opkg_list_failed"
   trim_log
   exit 1
+}
+if [ -n "$available" ]; then
+  printf '%%s\n' "$available" >> "$LOG"
 fi
-log "status=ok"
+count="$(printf '%%s\n' "$available" | awk '/^[^ ]+ - / { n++ } END { print n+0 }')"
+log "status=checked available=$count"
 trim_log
 `, m.logPath(), m.minFreeKB(), m.maxLogKB())
 }

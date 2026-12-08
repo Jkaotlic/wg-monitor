@@ -1,10 +1,12 @@
 package checks
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -732,5 +734,86 @@ func TestDNS_AllEndpointsSkippedIsUnverified(t *testing.T) {
 	got := chk.Run(context.Background(), Deps{})
 	if got.Status != "ok" || got.Details["unverified"] != true {
 		t.Fatalf("want ok+unverified when every endpoint was skipped: %+v", got)
+	}
+}
+
+func TestDNS_RKNOperationalFailureDoesNotProveSpoofing(t *testing.T) {
+	for _, mode := range []string{"http_failure", "empty_answer", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pkt, _ := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("dns"))
+				var q dnsmessage.Message
+				if err := q.Unpack(pkt); err != nil {
+					t.Error(err)
+					return
+				}
+				basic := q.Questions[0].Name.String() == "example.com."
+				if !basic && mode == "timeout" {
+					time.Sleep(60 * time.Millisecond)
+				}
+				if !basic && mode == "http_failure" {
+					w.WriteHeader(503)
+					return
+				}
+				_, _ = w.Write(buildDoHResponse(t, pkt, dnsmessage.RCodeSuccess, [4]byte{198, 51, 100, 10}, basic))
+			}))
+			defer srv.Close()
+			got := (DNS{Endpoints: []keenetic.DNSEndpoint{{Type: "doh", URL: srv.URL}}, TestDomain: "example.com", RKNTestDomains: DefaultRKNTestDomains, PerProbeTimeout: 30 * time.Millisecond}).Run(context.Background(), Deps{})
+			if got.Status != "ok" || got.Details["rkn_suspect"] != 0 || got.Details["rkn_probed"] != 0 {
+				t.Fatalf("operational failure mislabeled spoofing: %+v", got)
+			}
+		})
+	}
+}
+
+type dnsTestTransport func(*http.Request) (*http.Response, error)
+
+func (f dnsTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestDNS_RKNMixedReachableVerdicts(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wantStatus string
+		unverified bool
+	}{
+		{name: "inconclusive", wantStatus: "ok", unverified: true},
+		{name: "clean", wantStatus: "ok"},
+		{name: "suspect", wantStatus: "fail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: dnsTestTransport(func(req *http.Request) (*http.Response, error) {
+				query, _ := base64.RawURLEncoding.DecodeString(req.URL.Query().Get("dns"))
+				var pkt dnsmessage.Message
+				if err := pkt.Unpack(query); err != nil {
+					return nil, err
+				}
+				status := http.StatusOK
+				ip := [4]byte{198, 51, 100, 10}
+				if pkt.Questions[0].Name.String() != "example.com." {
+					switch {
+					case req.URL.Host == "first.example.com", tc.name == "suspect":
+						ip = [4]byte{}
+					case tc.name == "inconclusive":
+						status = http.StatusServiceUnavailable
+					}
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(buildDoHResponse(t, query, dnsmessage.RCodeSuccess, ip, true)))}, nil
+			})}
+			checker := DNS{
+				Endpoints: []keenetic.DNSEndpoint{
+					{Type: "doh", URL: "https://first.example.com/dns-query"},
+					{Type: "doh", URL: "https://second.example.com/dns-query"},
+				},
+				TestDomain: "example.com", RKNTestDomains: []string{"one.example.com", "two.example.com", "three.example.com"}, HTTPClient: client,
+			}
+			got := checker.Run(context.Background(), Deps{})
+			unverified, _ := got.Details["unverified"].(bool)
+			if got.Status != tc.wantStatus || unverified != tc.unverified || got.Details["failed_count"] != 0 {
+				t.Fatalf("got %s (unverified=%v, %v); want %s (unverified=%v) with both resolvers reachable", got.Status, unverified, got.Details["error"], tc.wantStatus, tc.unverified)
+			}
+			if tc.unverified && (got.Details["rkn_probed"] != 1 || got.Details["rkn_suspect"] != 1) {
+				t.Fatalf("should retain evidence for the one suspect upstream: %+v", got.Details)
+			}
+		})
 	}
 }

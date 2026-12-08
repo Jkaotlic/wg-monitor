@@ -1,47 +1,31 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import {
-  DNS_REFERENCE_FOREIGN,
-  DNS_REFERENCE_RU_ZONES,
-  DNS_REFERENCE_YANDEX,
-  dnsReferenceCommands,
-  dnsResetScreenTexts,
-} from '../src/dnsReset.js'
+import { dnsPlansAvailable, parseDNSPlan } from '../src/dnsReset.js'
 
-const GO = readFileSync(fileURLToPath(new URL('../../internal/agent/dnsref/dnsref.go', import.meta.url)), 'utf8')
-
-// Строки из `name = []string{ … }` в dnsref.go.
-function goStrings(name) {
-  const at = GO.indexOf(`${name} = []string{`)
-  expect(at, name).toBeGreaterThan(-1)
-  const body = GO.slice(at, GO.indexOf('}', at))
-  return [...body.matchAll(/"([^"]*)"/g)].map((m) => m[1])
-}
-
-describe('эталон ручного сброса совпадает с агентом', () => {
-  it('заграничная часть, русские зоны и хост Яндекса -- как в dnsref.go', () => {
-    expect(DNS_REFERENCE_FOREIGN).toEqual(goStrings('referenceForeignDoT'))
-    expect(DNS_REFERENCE_RU_ZONES).toEqual(goStrings('ruZones'))
-    expect(GO).toContain(`const yandexDoTHost = "${DNS_REFERENCE_YANDEX}"`)
+describe('структурированный план DNS', () => {
+  it('использует команды, режим и причины пропуска из ответа агента', () => {
+    const id = '1795669250-' + 'a'.repeat(64)
+    const plan = {
+      id, mode: 'replace_reference_plan', profile: 'profile-v2', valid_for_sec: 220,
+      add: ['tls upstream 198.51.100.53'], keep: ['tls upstream private.example.com'],
+      remove: ['tls upstream old.example.com'],
+      skipped: [{ line: 'tls upstream unreachable.example.com', reason: 'unreachable' }],
+      commands: "ndmc -c 'dns-proxy tls upstream 198.51.100.53'",
+    }
+    const result = { status: 'ok', payload: JSON.stringify({ plan }) }
+    const parsed = parseDNSPlan(result, 'replace_reference_plan')
+    expect(parsed).toMatchObject({
+      id, profile: 'profile-v2', add: ['tls upstream 198.51.100.53'],
+      skipped: [{ line: 'tls upstream unreachable.example.com', reason: 'сервер не ответил' }],
+      commands: plan.commands,
+    })
+    expect(parseDNSPlan(result, 'add_secondary_plan')).toBeNull()
+    expect(parseDNSPlan({ ...result, status: 'err' }, 'replace_reference_plan')).toBeNull()
   })
 
-  it('команды: сначала заграничные, затем зона за зоной, в конце сохранение', () => {
-    const lines = dnsReferenceCommands().split('\n')
-    expect(lines[0]).toBe('ndmc -c "dns-proxy tls upstream 1.1.1.1 sni cloudflare-dns.com"')
-    expect(lines[1]).toBe('ndmc -c "dns-proxy tls upstream 1.0.0.1 sni cloudflare-dns.com"')
-    expect(lines[2]).toBe('ndmc -c "dns-proxy tls upstream common.dot.dns.yandex.net domain ru"')
-    expect(lines).toHaveLength(DNS_REFERENCE_FOREIGN.length + DNS_REFERENCE_RU_ZONES.length + 1)
-    expect(lines.at(-1)).toBe('ndmc -c "system configuration save"')
-  })
-
-  it('тексты блока ручного прогона предупреждают о дублях', () => {
-    const T = dnsResetScreenTexts()
-    expect(T.manualTitle).toBe('Команды для ручного прогона')
-    expect(T.manualIntro).toContain('не снимают прежние')
-    expect(T.copyButton).toBe('Скопировать команды')
-    expect(T.copied).toBe('Команды скопированы.')
-    expect(T.copyFailed).toBe('Не удалось скопировать — выделите текст вручную.')
+  it('открывает применение только агентам с поддержкой планов', () => {
+    expect(dnsPlansAvailable({ role: 'admin', agent_version: 'v0.66.10-rc3' })).toBe(false)
+    expect(dnsPlansAvailable({ role: 'admin', agent_version: 'v0.66.10-rc10' })).toBe(true)
+    expect(dnsPlansAvailable({ role: 'owner', agent_version: 'v0.66.10' })).toBe(false)
   })
 })
 

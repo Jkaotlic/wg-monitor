@@ -146,12 +146,13 @@ var miniappCommandAllowlist = map[string]bool{
 	//     (sanitizeOpkgFeedURL);
 	//   - service_restart -- имя из miniappServiceRestartNames; перезагрузка
 	//     роутера требует набора имени и держит кулдаун.
-	"awgm_update":       true,
-	"hrneo_update":      true,
-	"opkg_upgrade":      true,
-	"opkg_busybox_hold": true,
-	"opkg_feed_disable": true,
-	"service_restart":   true,
+	"awgm_update":           true,
+	"hrneo_update":          true,
+	"opkg_upgrade":          true,
+	"opkg_upgrade_selected": true,
+	"opkg_busybox_hold":     true,
+	"opkg_feed_disable":     true,
+	"service_restart":       true,
 
 	// Правка конфига агента (решение оператора № 3, отменяет D4 программы
 	// мини-аппа). Радиус router-global, поэтому границ у неё сразу три, и
@@ -194,15 +195,16 @@ var miniappCommandAllowlist = map[string]bool{
 	// 404 и на постановке, и на опросе результата. Аргументы -- явные ветки
 	// sanitizeWizardCommandArgs: расписание HH:MM или пять полей cron, число
 	// строк журнала 1..300; всё прочее клиентское до агента не доезжает.
-	"opkg_cron_status":      true,
-	"opkg_cron_install":     true,
-	"opkg_cron_logs":        true,
-	"opkg_cron_remove":      true,
-	"entware_clean_status":  true,
-	"entware_clean_install": true,
-	"entware_clean_run":     true,
-	"entware_clean_logs":    true,
-	"entware_clean_remove":  true,
+	"opkg_cron_status":       true,
+	"opkg_cron_install":      true,
+	"opkg_inventory_install": true,
+	"opkg_cron_logs":         true,
+	"opkg_cron_remove":       true,
+	"entware_clean_status":   true,
+	"entware_clean_install":  true,
+	"entware_clean_run":      true,
+	"entware_clean_logs":     true,
+	"entware_clean_remove":   true,
 
 	// v0.47. Адрес выхода одного VPN-туннеля по кнопке: только чтение, круг --
 	// все с доступом к роутеру (как check_via_tunnel). Туннель адресуется

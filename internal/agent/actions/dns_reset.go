@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
@@ -46,8 +48,10 @@ var dnsReferenceUpstreams = dnsref.ReferenceDoTLines()
 //
 // DNSResetOpts -- как выполнять сброс.
 type DNSResetOpts struct {
-	// Mode is empty for reference replacement, or add_secondary for an additive repair.
-	Mode string
+	// Mode selects legacy behavior or one of the preview-bound modes.
+	Mode   string
+	PlanID string
+	Now    func() time.Time
 	// DryRun -- предпросмотр: читает конфиг, показывает, что изменилось бы, и
 	// НЕ делает ничего: ни команды, ни файла. Человек нажал «посмотреть».
 	DryRun bool
@@ -56,12 +60,21 @@ type DNSResetOpts struct {
 	// действием, которым человек чинит DNS.
 	KeepHosts []string
 	// SnapshotDir -- куда лечь снимку «до». Транскрипт живёт час и архивом
-	// прежних настроек не годится; пусто -> снимок не пишется.
+	// прежних настроек не годится. Без снимка изменение не начинается.
 	SnapshotDir string
 	// Probe -- проба одного сервера эталона настоящим запросом (v0.57,
 	// dnswatch.ProbeLine: та же проба, что у сторожа DNS). nil -- без проб,
 	// весь эталон, как до v0.57 (и тесты не ходят в сеть).
 	Probe DNSLineProbe
+	// Postcheck resolves an ordinary name through the local DNS proxy.
+	Postcheck func(context.Context, string) error
+}
+
+func (opts DNSResetOpts) now() time.Time {
+	if opts.Now != nil {
+		return opts.Now()
+	}
+	return time.Now()
 }
 
 // DNSLineProbe спрашивает сервер строки dns-proxy (`tls upstream ...`) имя
@@ -91,13 +104,27 @@ func DNSResetProbed(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (stat
 	for i := range res.Probes {
 		res.Probes[i].Error = redact.DoHText(res.Probes[i].Error)
 	}
+	if plan := res.Plan; plan != nil {
+		for _, lines := range [][]string{plan.Keep, plan.Remove, plan.Add} {
+			for i, line := range lines {
+				lines[i] = redact.DoHText(line)
+			}
+		}
+		for i := range plan.Skipped {
+			plan.Skipped[i].Line = redact.DoHText(plan.Skipped[i].Line)
+		}
+	}
 	return status, redact.DoHText(output), res
 }
 
 func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, output string, res wire.DNSResetResult) {
 	switch opts.Mode {
-	case "add_secondary":
+	case "add_secondary", wire.DNSAddSecondaryPlan:
 		return dnsAddSecondary(ctx, exec, opts)
+	case wire.DNSReplaceReferencePlan:
+		if opts.Probe == nil {
+			return "err", "Проверка серверов DNS недоступна. DNS не изменён.", res
+		}
 	case "":
 	default:
 		return "err", "unknown DNS reset mode; nothing changed", res
@@ -134,7 +161,32 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 			return "err", dnsReferenceUnreachableText(res.Probes), res
 		}
 	}
+	// KeenOS groups scoped records by server identifier. Applying another
+	// record for a protected identifier could overwrite that server's policy.
+	protected := groupDNSLines(kept)
+	var conflicts []string
+	full = slices.DeleteFunc(slices.Clone(full), func(line string) bool {
+		key, _ := dnsProxyRemovalCommand(line)
+		if len(protected[key]) == 0 {
+			return false
+		}
+		conflicts = append(conflicts, line)
+		return true
+	})
 	reference, skipped := dnsReferenceWithin(full, kept)
+	if !hasDefaultDNSUpstream(reference) && !hasWorkingKeptDefault(ctx, opts.Probe, kept) {
+		return "err", "DNS не изменён: после учёта лимита DoT в плане нет рабочего общего DNS-сервера.", res
+	}
+	if opts.Mode == wire.DNSReplaceReferencePlan {
+		if opts.DryRun {
+			res.Plan = newDNSPlan(opts, existing, plain, remove, kept, reference, dead, skipped)
+			for _, line := range conflicts {
+				res.Plan.Skipped = append(res.Plan.Skipped, wire.DNSPlanSkipped{Line: line, Reason: "protected"})
+			}
+		} else if !dnsPlanMatches(opts, existing, plain, remove, kept, reference) {
+			return "err", dnsPlanExpired, res
+		}
+	}
 
 	var b strings.Builder
 	if opts.DryRun {
@@ -163,13 +215,6 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 
 	fmt.Fprintf(&b, "DNS reset → reference DoT\n\n")
 	writeDNSProbes(&b, res.Probes, dead)
-	if opts.SnapshotDir != "" {
-		if name, err := writeDNSSnapshot(opts.SnapshotDir, string(rc)); err != nil {
-			fmt.Fprintf(&b, "снимок «до» не записан: %v\n\n", err)
-		} else {
-			fmt.Fprintf(&b, "снимок «до»: %s\n\n", name)
-		}
-	}
 	if len(kept) > 0 {
 		fmt.Fprintf(&b, "оставлено как есть (%d):\n", len(kept))
 		for _, l := range kept {
@@ -180,22 +225,7 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 	if len(skipped) > 0 {
 		writeDNSSkipped(&b, skipped)
 	}
-	failures := applyDNSProxyUpstreams(ctx, exec, &b,
-		"remove existing dns-proxy upstreams", remove,
-		"apply reference upstreams", reference)
-
-	// AGENT-03: сначала подтверждение по факту, потом сохранение -- и только
-	// если эталон встал. Иначе сохранилось бы «старые сняты, новые не
-	// встали», и роутер остался бы без DNS и после перезагрузки. Без
-	// сохранения перезагрузка вернёт прежние настройки.
-	missing := confirmDNSReferenceApplied(ctx, exec, &b, reference)
-	failures += missing
-	b.WriteString("\nsave:\n")
-	if missing > 0 {
-		b.WriteString("  ✗ конфиг не сохранён: эталон не подтвердился. Изменения живут до перезагрузки — после неё вернутся прежние DNS-настройки.\n")
-	} else if !ndmcStep(ctx, exec, &b, "system configuration save") {
-		failures++
-	}
+	status, res.Rollback = applyDNSResetTransaction(ctx, exec, opts, &b, rc, existing, kept, remove, reference)
 
 	if len(plain) > 0 {
 		fmt.Fprintf(&b, "\nNOTE: %d per-interface name-server entr(y/ies) left untouched "+
@@ -205,20 +235,19 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 		}
 	}
 
-	if failures > 0 {
-		fmt.Fprintf(&b, "\n%d command(s) failed — review above before relying on DNS.\n", failures)
-		return "partial", b.String(), res
-	}
-	return "ok", b.String(), res
+	return status, b.String(), res
 }
 
-// dnsReferenceWithin -- эталон (за вычетом мёртвых серверов), урезанный под лимит KeenOS с учётом
-// оставленных строк: они занимают место в том же списке из восьми. Режется
-// хвост -- последними идут наименее нужные русские зоны. Одна функция на
-// предпросмотр и сброс: предпросмотр обязан обещать ровно то, что выполнится.
+// dnsReferenceWithin assigns the remaining DoT slots to the live reference
+// servers. Unscoped resolvers come first in the profile.
 func dnsReferenceWithin(full, kept []string) (reference, skipped []string) {
 	reference = full
-	room := dnsref.KeeneticDoTLimit - len(kept)
+	room := dnsref.KeeneticDoTLimit
+	for _, line := range kept {
+		if strings.HasPrefix(line, "tls upstream ") {
+			room--
+		}
+	}
 	if room < 0 {
 		room = 0
 	}
@@ -226,6 +255,30 @@ func dnsReferenceWithin(full, kept []string) (reference, skipped []string) {
 		return reference, nil
 	}
 	return reference[:room], reference[room:]
+}
+
+func hasDefaultDNSUpstream(lines []string) bool {
+	for _, line := range lines {
+		if !strings.Contains(" "+strings.Join(strings.Fields(line), " ")+" ", " domain ") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWorkingKeptDefault(ctx context.Context, probe DNSLineProbe, kept []string) bool {
+	if probe == nil {
+		return false
+	}
+	// Bound the total time even when several protected upstreams are down.
+	pctx, cancel := context.WithTimeout(ctx, dnsProbeTimeout)
+	defer cancel()
+	for _, line := range kept {
+		if hasDefaultDNSUpstream([]string{line}) && probeDNSLine(pctx, probe, line, dnsProbeDomain(dnsref.PurposeForeign)) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func writeDNSSkipped(b *strings.Builder, skipped []string) {

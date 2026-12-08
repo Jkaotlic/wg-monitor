@@ -14,23 +14,18 @@
 //      новый, ответ «ждём», а не прежнее «да».
 
 import { agentAtLeast } from './agentConfig.js'
+import { compareVersions } from './agentVersionPick.js'
 import { guardVerdict } from './labels.js'
 
 export const DNS_RESET_MIN_VERSION = 'v0.31.0'
+export const DNS_PLAN_MIN_VERSION = 'v0.66.10-rc4'
+export const DNS_ADD_MODE = 'add_secondary_plan'
+export const DNS_REPLACE_MODE = 'replace_reference_plan'
 
-// Эталон ручного сброса -- зеркало internal/agent/dnsref/dnsref.go
-// (referenceForeignDoT, ruZones, yandexDoTHost). Своей таблицы у экрана быть
-// не должно: старый дашборд держал свою и разошёлся с агентом. Расхождение
-// ловит test/dnsReference.test.js, читая dnsref.go.
-export const DNS_REFERENCE_FOREIGN = ['tls upstream 1.1.1.1 sni cloudflare-dns.com', 'tls upstream 1.0.0.1 sni cloudflare-dns.com']
-export const DNS_REFERENCE_RU_ZONES = ['ru', 'su', 'xn--p1ai', 'xn--80adxhks', 'xn--d1acj3b', 'xn--p1acf']
-export const DNS_REFERENCE_YANDEX = 'common.dot.dns.yandex.net'
-
-// Команды в том виде, в каком их выполняет агент: ndmc -c "dns-proxy <строка>",
-// затем сохранение конфигурации.
-export function dnsReferenceCommands() {
-  const lines = [...DNS_REFERENCE_FOREIGN, ...DNS_REFERENCE_RU_ZONES.map((z) => `tls upstream ${DNS_REFERENCE_YANDEX} domain ${z}`)]
-  return [...lines.map((l) => `ndmc -c "dns-proxy ${l}"`), 'ndmc -c "system configuration save"'].join('\n')
+export function dnsPlansAvailable(settings) {
+  if (!dnsResetAvailable(settings) || !/^v?\d+\.\d+\.\d+(?:-rc\d+)?$/.test(settings.agent_version.trim())) return false
+  const comparison = compareVersions(settings.agent_version, DNS_PLAN_MIN_VERSION)
+  return comparison === 0 || comparison === 1
 }
 
 const TEXTS = {
@@ -51,10 +46,31 @@ const TEXTS = {
   checkAgain: 'Проверить ещё раз',
   manualTitle: 'Команды для ручного прогона',
   manualIntro:
-    'Эталонный набор для терминала роутера — тот же, что ставит кнопка сброса. Команды добавляют серверы, но не снимают прежние: перед прогоном уберите старые строки dns-proxy, иначе будут дубли.',
+    'Команды из текущего предпросмотра. Для автоматической проверки, сохранения и отката применяйте план через приложение.',
   copyButton: 'Скопировать команды',
   copied: 'Команды скопированы.',
   copyFailed: 'Не удалось скопировать — выделите текст вручную.',
+}
+
+const PLAN_ID = /^\d{1,12}-[a-f0-9]{64}$/
+const SKIP_REASON = { unreachable: 'сервер не ответил', dot_limit: 'достигнут лимит DoT', protected: 'действующий DNS-сервер защищён от замены' }
+
+export function parseDNSPlan(result, expectedMode) {
+  if (result?.status !== 'ok') return null
+  const plan = dnsPayload(result)?.plan
+  if (!plan || plan.mode !== expectedMode || typeof plan.id !== 'string' || !PLAN_ID.test(plan.id)) return null
+  if (typeof plan.profile !== 'string' || !plan.profile || !Number.isInteger(plan.valid_for_sec)
+      || plan.valid_for_sec < 1 || plan.valid_for_sec > 240) return null
+
+  const lines = (value) => Array.isArray(value) ? value.filter((line) => typeof line === 'string' && line) : []
+  const skipped = Array.isArray(plan.skipped) ? plan.skipped : []
+  return {
+    id: plan.id, mode: plan.mode, profile: plan.profile, validFor: plan.valid_for_sec,
+    keep: lines(plan.keep), remove: lines(plan.remove), add: lines(plan.add),
+    skipped: skipped.filter((row) => typeof row?.line === 'string' && row.line)
+      .map((row) => ({ line: row.line, reason: SKIP_REASON[row.reason] ?? 'исключено из плана' })),
+    commands: typeof plan.commands === 'string' ? plan.commands : '',
+  }
 }
 
 export function dnsResetScreenTexts() {
@@ -127,8 +143,8 @@ const SNAPSHOT_FAILED = /снимок «до» не записан/
 // dns-before-<unix>.txt ровно перед применением. Нет снимка -- null, и
 // отсечки по времени нет (часы телефона с метками роутера не сравниваем).
 export function snapshotResetAt(snapshotPath) {
-  const m = /dns-before-(\d+)\.txt/.exec(String(snapshotPath ?? ''))
-  return m ? Number(m[1]) * 1000 : null
+  const m = /dns-before-(\d+)(?:\.(\d{9})-\d+)?\.txt$/.exec(String(snapshotPath ?? ''))
+  return m ? Number(m[1]) * 1000 + Number(m[2] ?? 0) / 1_000_000 : null
 }
 
 // Момент сброса для сравнения с метками отчётов. Бэкенд зажимает метку отчёта
@@ -152,20 +168,24 @@ export function serverAwareResetAt(snapshotMs, replyMs, offsetMs) {
 export function parseReset(result) {
   const output = String(result?.output ?? '')
   const m = SNAPSHOT.exec(output)
-  return {
+  const parsed = {
     status: result?.status ?? '',
     snapshot: m ? m[1] : '',
     snapshotFailed: SNAPSHOT_FAILED.test(output),
     unreachable: referenceUnreachable(result),
     probes: parseProbes(result),
   }
+  const rollback = dnsPayload(result)?.rollback
+  if (rollback) parsed.rollback = rollback
+  if (output.startsWith('План DNS истёк')) parsed.detail = output
+  return parsed
 }
 
 // v0.57: агент пробует каждый сервер эталона настоящим DoT-запросом перед
 // применением (и в предпросмотре). Пробы -- в Payload ответа
 // (wire.DNSResetResult); агент старше v0.57 Payload не шлёт -- тогда null, и
 // экран говорит «проверка доступности — с агента v0.57».
-export function parseProbes(result) {
+function dnsPayload(result) {
   let payload = result?.payload
   if (typeof payload === 'string') {
     try {
@@ -174,6 +194,11 @@ export function parseProbes(result) {
       return null
     }
   }
+  return payload
+}
+
+export function parseProbes(result) {
+  const payload = dnsPayload(result)
   const raw = Array.isArray(payload?.probes) ? payload.probes : []
   const probes = raw
     .filter((p) => p && typeof p.server === 'string' && p.server !== '')
@@ -209,11 +234,15 @@ export function referenceUnreachable(result) {
 
 export function doneText(r) {
   if (r.unreachable) return TEXTS.unreachable
+  if (r.detail) return r.detail
   if (r.status === 'err') return 'Роутер не сбросил DNS: не смог прочитать свои настройки. Ничего не изменилось.'
   const saved = r.snapshot
     ? `Прежние настройки DNS сохранены на роутере в файле ${r.snapshot} — по нему их можно вернуть руками.`
     : ''
   if (r.status === 'partial') {
+    if (r.rollback === 'restored') return 'План не применён. Прежние DNS-настройки восстановлены и проверены.'
+    if (r.rollback === 'restored_dns_unverified') return 'Прежние DNS-настройки восстановлены. Проверка ответа DNS не прошла.'
+    if (r.rollback === 'unverified') return `Откат DNS не подтверждён. Проверьте состояние роутера.${saved ? ' ' + saved : ''}`
     return `Сброс прошёл не целиком: часть команд роутер не принял.${saved ? ' ' + saved : ''}`
   }
   if (!saved) return 'Готово, но прежние настройки сохранить не удалось — вернуть их будет не по чему.'

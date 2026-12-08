@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"sync"
 
+	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -125,7 +127,21 @@ func sandboxResult(routerID int64, action string, args map[string]any) (string, 
 	case "space_report":
 		return "ok", mustJSON(sandboxSpace()), nil
 	case "dns_reset":
-		payload, _ := json.Marshal(wire.DNSResetResult{Probes: sandboxDNSProbes})
+		res := wire.DNSResetResult{Probes: sandboxDNSProbes}
+		mode, _ := args["mode"].(string)
+		if dry, _ := args["dry_run"].(bool); dry && (mode == wire.DNSAddSecondaryPlan || mode == wire.DNSReplaceReferencePlan) {
+			res.Plan = &wire.DNSPlan{
+				ID: "1795669250-" + strings.Repeat("a", 64), Mode: mode, Profile: dnsref.ProfileVersion, ValidFor: 240,
+				Add: []string{dnsref.SecondaryDoTLine}, Keep: []string{"tls upstream 198.51.100.53"},
+				Commands: "ndmc -c 'dns-proxy " + dnsref.SecondaryDoTLine + "'",
+			}
+			if mode == wire.DNSReplaceReferencePlan {
+				res.Plan.Remove = []string{"tls upstream 203.0.113.53"}
+				res.Plan.Skipped = []wire.DNSPlanSkipped{{Line: dnsref.ReferenceDoTLines()[0], Reason: "unreachable"}}
+				res.Plan.Commands = "ndmc -c 'dns-proxy no tls upstream 203.0.113.53'\n" + res.Plan.Commands
+			}
+		}
+		payload, _ := json.Marshal(res)
 		return "ok", sandboxDNSReset(args), payload
 	case "entware_clean_run":
 		sandboxCleanFreed()

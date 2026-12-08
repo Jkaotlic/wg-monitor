@@ -335,6 +335,9 @@ func (w *Watcher) ladder(ctx context.Context, list []*due) {
 	start := w.now()
 	defer w.setActive("")
 	for _, d := range list {
+		if w.upgrading() {
+			return
+		}
 		w.setActive(d.t.ID)
 		d.steps = append(d.steps, w.apply(ctx, d.t.ID, d.remedy))
 	}

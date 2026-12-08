@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -72,7 +73,7 @@ func wantReferenceAdds() []string {
 
 func TestDNSResetRemovesExistingThenAppliesReferenceThenSaves(t *testing.T) {
 	f := &fakeDNSExec{runningConfig: sampleRunningConfig, afterConfig: configAfterApplyWithPorts()}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 
 	if status != "ok" {
 		t.Fatalf("status = %q, want ok\n%s", status, out)
@@ -111,7 +112,7 @@ func TestDNSResetRemovesExistingThenAppliesReferenceThenSaves(t *testing.T) {
 
 func TestDNSResetEmptyDNSProxyJustAppliesReference(t *testing.T) {
 	f := &fakeDNSExec{runningConfig: "system\n    hostname Keenetic\n!\n", afterConfig: configAfterApplyWithPorts()}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	if status != "ok" {
 		t.Fatalf("status = %q, want ok\n%s", status, out)
 	}
@@ -136,23 +137,21 @@ func TestDNSResetPartialWhenCommandFails(t *testing.T) {
 		afterConfig: configAfterApplyWithPorts(),
 		failOn:      map[string]bool{"dns-proxy no tls upstream 8.8.8.8": true},
 	}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	if status != "partial" {
 		t.Fatalf("status = %q, want partial\n%s", status, out)
 	}
 	if !strings.Contains(out, "✗ dns-proxy no tls upstream 8.8.8.8") {
 		t.Errorf("expected failure marker in transcript, got:\n%s", out)
 	}
-	// A failed removal must not abort the rest: reference + save still run
-	// once the reference is confirmed in the config.
-	if f.calls[len(f.calls)-1] != "system configuration save" {
-		t.Errorf("save should still run after a failed removal, last call = %q", f.calls[len(f.calls)-1])
+	if slices.Contains(f.calls, "system configuration save") {
+		t.Errorf("reset saved after a failed removal: %v", f.calls)
 	}
 }
 
 func TestDNSResetReadConfigError(t *testing.T) {
 	f := &fakeDNSExec{rcErr: fmt.Errorf("boom")}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	if status != "err" {
 		t.Fatalf("status = %q, want err", status)
 	}
@@ -391,7 +390,7 @@ func TestDNSReset_KeptResolverTrimsReferenceToLimit(t *testing.T) {
 		runningConfig: "dns-proxy\n    " + kept + "\n!\n",
 		afterConfig:   after + "!\n",
 	}
-	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{KeepHosts: []string{"198.51.100.53"}})
+	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir(), KeepHosts: []string{"198.51.100.53"}})
 	applied := 0
 	for _, c := range f.calls {
 		if strings.HasPrefix(c, "dns-proxy tls upstream") || strings.HasPrefix(c, "dns-proxy https upstream") {

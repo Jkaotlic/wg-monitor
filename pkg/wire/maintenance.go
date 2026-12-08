@@ -3,6 +3,8 @@
 // no wire envelope additions are required besides the action names.
 package wire
 
+import "regexp"
+
 // VersionAudit is the agent's compact reply to a version_audit command.
 // Backend uses it to render the Maintenance panel and to compute soft-warning
 // updates for the smart-reply.
@@ -57,6 +59,7 @@ type FirmwareStatus struct {
 // fresh command result instead of persisting stale install state in backend DB.
 type OpkgCronStatus struct {
 	Installed   bool   `json:"installed"`
+	Mode        string `json:"mode,omitempty"`
 	Schedule    string `json:"schedule,omitempty"`
 	ScriptPath  string `json:"script_path"`
 	CronPath    string `json:"cron_path,omitempty"`
@@ -139,6 +142,45 @@ type HrneoUpdateResult struct {
 	Running bool   `json:"running"`
 }
 
+type MaintenanceVerification struct {
+	Status string   `json:"status"`
+	Failed []string `json:"failed,omitempty"`
+}
+
+var opkgPackageName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$`)
+
+// OpkgPackageSelection validates literal package names before dispatch or exec.
+func OpkgPackageSelection(raw any) ([]string, bool) {
+	var names []string
+	switch entries := raw.(type) {
+	case []string:
+		names = entries
+	case []any:
+		for _, entry := range entries {
+			name, ok := entry.(string)
+			if !ok {
+				return nil, false
+			}
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 || len(names) > 32 {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(names))
+	result := make([]string, 0, len(names))
+	for _, name := range names {
+		if !opkgPackageName.MatchString(name) {
+			return nil, false
+		}
+		if !seen[name] {
+			result = append(result, name)
+			seen[name] = true
+		}
+	}
+	return result, true
+}
+
 // RebootNeeded -- единое правило «нужна перезагрузка роутера»: обе версии
 // модуля ядра известны и расходятся. Им пользуются и агент (awgm_update), и
 // бэкенд (upstream.RebootHint), чтобы правило не разъехалось на две копии.
@@ -207,11 +249,39 @@ type SpaceEntry struct {
 // транскриптом). Probes -- проба каждого сервера эталона настоящим
 // DoT-запросом перед применением; агент старше v0.57 Payload не шлёт.
 type DNSResetResult struct {
-	Probes []DNSProbe `json:"probes,omitempty"`
+	Probes   []DNSProbe `json:"probes,omitempty"`
+	Plan     *DNSPlan   `json:"plan,omitempty"`
+	Rollback string     `json:"rollback,omitempty"`
 }
 
 // IsZero -- нечего прикладывать к ответу.
-func (r DNSResetResult) IsZero() bool { return len(r.Probes) == 0 }
+func (r DNSResetResult) IsZero() bool { return len(r.Probes) == 0 && r.Plan == nil && r.Rollback == "" }
+
+// DNSPlan describes the operations that were checked against the router's DNS configuration.
+type DNSPlan struct {
+	ID       string           `json:"id"`
+	Mode     string           `json:"mode"`
+	Profile  string           `json:"profile"`
+	ValidFor int              `json:"valid_for_sec"`
+	Keep     []string         `json:"keep,omitempty"`
+	Remove   []string         `json:"remove,omitempty"`
+	Add      []string         `json:"add,omitempty"`
+	Skipped  []DNSPlanSkipped `json:"skipped,omitempty"`
+	Commands string           `json:"commands,omitempty"`
+}
+
+type DNSPlanSkipped struct {
+	Line   string `json:"line"`
+	Reason string `json:"reason"`
+}
+
+// DNS plan modes are distinct from legacy DNS reset commands. An agent that
+// knows mode but not plans rejects them instead of applying an unchecked reset.
+const (
+	DNSPlanMinAgentVersion  = "v0.66.10-rc4"
+	DNSAddSecondaryPlan     = "add_secondary_plan"
+	DNSReplaceReferencePlan = "replace_reference_plan"
+)
 
 // DNSProbe -- проба одного сервера эталона. Server -- как в строке
 // dns-proxy (IP или имя), Purpose -- "ru" (Яндекс, русские зоны) или

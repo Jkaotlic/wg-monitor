@@ -18,7 +18,19 @@ vi.mock('../src/clipboard.js', () => ({
 }))
 
 const { DNSResetScreen } = await import('../src/screens/DNSResetScreen.jsx')
-const { dnsReferenceCommands } = await import('../src/dnsReset.js')
+const COMMANDS = "ndmc -c 'dns-proxy tls upstream 198.51.100.53'"
+const PREVIEW = {
+  status: 'ok',
+  payload: { plan: {
+    id: '1795669250-' + 'a'.repeat(64),
+    mode: 'add_secondary_plan', profile: 'test-profile', valid_for_sec: 240,
+    add: ['tls upstream 198.51.100.53'], commands: COMMANDS,
+  } },
+}
+
+vi.mock('../src/useCommand.js', () => ({
+  useCommand: () => ({ run: () => Promise.resolve(PREVIEW) }),
+}))
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 async function mount() {
@@ -37,29 +49,34 @@ beforeEach(() => {
 })
 
 describe('«Скопировать команды» на экране сброса DNS', () => {
-  it('админ видит эталонные команды и копирует их целиком', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.31.0' }
+  it('админ получает команды из проверенного плана и копирует их целиком', async () => {
+    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
     const root = await mount()
-    expect(root.querySelector('pre.dns-commands').textContent).toBe(dnsReferenceCommands())
+    expect(button(root, 'Скопировать команды')).toBeUndefined()
+    await act(async () => button(root, 'Посмотреть, что изменится').click())
+    await flush()
+    expect(root.querySelector('pre.dns-commands').textContent).toBe(COMMANDS)
     await act(async () => button(root, 'Скопировать команды').click())
     await flush()
-    expect(mocks.copied).toEqual([dnsReferenceCommands()])
+    expect(mocks.copied).toEqual([COMMANDS])
     expect(root.textContent).toContain('Команды скопированы.')
     cleanup(root)
   })
 
-  it('старому агенту кнопки сброса нет, а ручные команды -- есть', async () => {
+  it('старый агент не выдаёт проверенных команд', async () => {
     mocks.settings = { role: 'admin', agent_version: 'v0.30.1' }
     const root = await mount()
     expect(button(root, 'Сбросить DNS')).toBeUndefined()
-    expect(button(root, 'Скопировать команды')).toBeTruthy()
+    expect(button(root, 'Скопировать команды')).toBeUndefined()
     cleanup(root)
   })
 
   it('не удалось скопировать -- сказано, что делать', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.31.0' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
     mocks.copyReply = false
     const root = await mount()
+    await act(async () => button(root, 'Посмотреть, что изменится').click())
+    await flush()
     await act(async () => button(root, 'Скопировать команды').click())
     await flush()
     expect(root.textContent).toContain('Не удалось скопировать — выделите текст вручную.')

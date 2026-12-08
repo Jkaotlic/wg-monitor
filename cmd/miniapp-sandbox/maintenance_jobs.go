@@ -26,13 +26,14 @@ func sandboxOpkgCron(action string, args map[string]any) wire.OpkgCronStatus {
 	sandboxScheduleMu.Lock()
 	defer sandboxScheduleMu.Unlock()
 	switch action {
-	case "opkg_cron_install":
+	case "opkg_cron_install", "opkg_inventory_install":
 		sandboxOpkg = sandboxSchedule{installed: true, schedule: argString(args, "schedule", "04:30")}
 	case "opkg_cron_remove":
 		sandboxOpkg = sandboxSchedule{}
 	}
 	st := wire.OpkgCronStatus{
 		Installed:  sandboxOpkg.installed,
+		Mode:       "check_only",
 		ScriptPath: "/opt/etc/wg-monitor/opkg-auto-upgrade.sh",
 		LogPath:    "/opt/var/log/wg-monitor/opkg-auto-upgrade.log",
 		FreeKB:     sandboxSpace().FreeKB,
@@ -41,7 +42,7 @@ func sandboxOpkgCron(action string, args map[string]any) wire.OpkgCronStatus {
 	}
 	if sandboxOpkg.installed {
 		st.Schedule, st.CronPath, st.CronService = sandboxOpkg.schedule, "root crontab", "running"
-		st.LastRun, st.LastStatus = "2026-09-16 04:30:02", "ok"
+		st.LastRun, st.LastStatus = "2026-09-16 04:30:02", "checked"
 	}
 	if action == "opkg_cron_logs" || (action == "opkg_cron_status" && sandboxOpkg.installed) {
 		st.LogTail = "2026-09-16 04:30:02 opkg update: ok\n2026-09-16 04:31:40 opkg upgrade: обновлено 3 пакета"

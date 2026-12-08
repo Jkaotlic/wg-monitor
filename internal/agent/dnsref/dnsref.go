@@ -41,6 +41,14 @@ type ReferenceUpstream struct {
 // yandexDoTHost -- единственный хост, которому доверены русские зоны.
 const yandexDoTHost = "common.dot.dns.yandex.net"
 
+// ProfileVersion identifies the DNS policy used by a preview for both reset modes.
+const ProfileVersion = "keenetic-split-dns-v1"
+
+const (
+	foreignDoTPrimary = "tls upstream 1.1.1.1 sni cloudflare-dns.com"
+	SecondaryDoTLine  = "tls upstream 1.0.0.1 sni cloudflare-dns.com"
+)
+
 // Таблица. Ни один срез наружу не отдаётся как есть — только копией: иначе
 // вызывающий, дописавший элемент, испортит источник правды для всех.
 var (
@@ -59,8 +67,8 @@ var (
 	foreignCandidates = []string{
 		"https upstream https://freedns.controld.com/p0",
 		"https upstream https://cloudflare-dns.com/dns-query",
-		"tls upstream 1.1.1.1 sni cloudflare-dns.com",
-		"tls upstream 1.0.0.1 sni cloudflare-dns.com",
+		foreignDoTPrimary,
+		SecondaryDoTLine,
 	}
 
 	pinnedZones = []string{"themoviedb.org", "tmdb.org", "b-cdn.net", "phncdn.com", "pornhub.com", "rncdn7.com"}
@@ -71,8 +79,8 @@ var (
 	// Quad9 заменён вторым адресом Cloudflare 09.10.2026: из России Quad9 не
 	// отвечает; два адреса -- запас, если один зарежут по IP.
 	referenceForeignDoT = []string{
-		"tls upstream 1.1.1.1 sni cloudflare-dns.com",
-		"tls upstream 1.0.0.1 sni cloudflare-dns.com",
+		foreignDoTPrimary,
+		SecondaryDoTLine,
 	}
 )
 

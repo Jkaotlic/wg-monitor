@@ -88,12 +88,12 @@ func TestMiniappCommandAllowlistContents(t *testing.T) {
 		// hrneo_update за полом версии v0.32.0; service_restart -- только
 		// hrneo/awgmgr/router; перезагрузка и прошивка -- с набором имени,
 		// который сверяет бэкенд; opkg_feed_disable -- один http(s)-адрес.
-		"awgm_update", "hrneo_update", "opkg_busybox_hold", "opkg_upgrade", "opkg_feed_disable", "service_restart",
+		"awgm_update", "hrneo_update", "opkg_busybox_hold", "opkg_upgrade", "opkg_upgrade_selected", "opkg_feed_disable", "service_restart",
 		// Пакеты по расписанию (спека цикла 2, п. 9): переехали из старого
 		// дашборда. Радиус router-global -- только админ (miniappAdminOnlyActions),
 		// аргументы -- явные ветки sanitizeWizardCommandArgs (расписание HH:MM,
 		// число строк журнала 1..300).
-		"opkg_cron_status", "opkg_cron_install", "opkg_cron_logs", "opkg_cron_remove",
+		"opkg_cron_status", "opkg_cron_install", "opkg_inventory_install", "opkg_cron_logs", "opkg_cron_remove",
 		"entware_clean_status", "entware_clean_install", "entware_clean_run", "entware_clean_logs", "entware_clean_remove",
 		// v0.47: адрес выхода одного VPN-туннеля (читающее, все роли, резолвер
 		// tunnel_id) и журнал awg-manager (читающее, владелец и админ).

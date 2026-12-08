@@ -57,7 +57,7 @@ func TestDNSResetProbesEachReferenceServerOnce(t *testing.T) {
 	p := &fakeDNSProbe{}
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
 
-	status, out, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{Probe: p.probe})
+	status, out, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{Probe: p.probe, SnapshotDir: t.TempDir()})
 
 	if status != "ok" {
 		t.Fatalf("status=%q\n%s", status, out)
@@ -88,9 +88,9 @@ func TestDNSResetProbesEachReferenceServerOnce(t *testing.T) {
 // заграничные, это работает. Заграничные ставятся, конфиг сохраняется.
 func TestDNSResetSkipsDeadYandexLines(t *testing.T) {
 	p := &fakeDNSProbe{dead: map[string]bool{yandexHost: true}}
-	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
+	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts(yandexHost)}}
 
-	status, out, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{Probe: p.probe})
+	status, out, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{Probe: p.probe, SnapshotDir: t.TempDir()})
 
 	if status != "ok" {
 		t.Fatalf("status=%q\n%s", status, out)
@@ -120,9 +120,9 @@ func TestDNSResetSkipsDeadYandexLines(t *testing.T) {
 // Один заграничный мёртв -- ставится второй.
 func TestDNSResetSkipsOneDeadForeign(t *testing.T) {
 	p := &fakeDNSProbe{dead: map[string]bool{"1.1.1.1": true}}
-	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
+	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts("1.1.1.1")}}
 
-	status, out, _ := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{Probe: p.probe})
+	status, out, _ := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{Probe: p.probe, SnapshotDir: t.TempDir()})
 
 	if status != "ok" {
 		t.Fatalf("status=%q\n%s", status, out)
@@ -195,7 +195,7 @@ func TestDNSResetProbesAreParallelAndBounded(t *testing.T) {
 // весь эталон.
 func TestDNSResetWithoutProbeKeepsOldBehaviour(t *testing.T) {
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
-	status, _, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{})
+	status, _, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
 	if status != "ok" || len(res.Probes) != 0 || countPrefix(f.calls, "dns-proxy tls upstream") != len(dnsref.ReferenceDoTLines()) {
 		t.Fatalf("status=%q probes=%v calls=%v", status, res.Probes, f.calls)
 	}

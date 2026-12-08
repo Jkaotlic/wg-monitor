@@ -902,6 +902,22 @@ func TestTick_UpgradeStartsDuringLadderAbortsBeforeService(t *testing.T) {
 	assertAbortedSilently(t, h)
 }
 
+func TestTick_MaintenanceStartsBetweenTunnelActions(t *testing.T) {
+	h := newHarness(tun("a", "broken", true), tun("b", "broken", true))
+	upgrading := false
+	h.w.Deps().UpgradeInProgress = func() bool { return upgrading }
+	h.awg.onAction = func(_, _ string, _ *awgmgr.Tunnel) { upgrading = true }
+	h.w.Tick(ctx)
+	h.clk.advance(61 * time.Second)
+	h.w.Tick(ctx)
+	if got := h.awg.callList(); !slices.Equal(got, []string{"restart:a"}) {
+		t.Fatalf("watcher kept acting after maintenance started: %v", got)
+	}
+	if h.services != 0 {
+		t.Fatal("watcher restarted the service during maintenance")
+	}
+}
+
 func TestTick_ServiceRestartRecordedForRetryTunnelToo(t *testing.T) {
 	h := newHarness(tun("a", "broken", true), tun("b", "broken", true))
 	h.w.Tick(ctx)

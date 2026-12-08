@@ -24,6 +24,7 @@ import (
 	cmdpkg "github.com/Jkaotlic/wg-monitor/internal/backend/cmd"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/releaseorigin"
+	"github.com/Jkaotlic/wg-monitor/internal/releasesig"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -36,6 +37,7 @@ const dashboardAnalyzeMaxConfBytes = 16 << 10
 var (
 	enrollmentNicknameRe         = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,15}$`)
 	trafficPeriodRe              = regexp.MustCompile(`^[A-Za-z0-9]{1,8}$`)
+	dnsPlanIDRe                  = regexp.MustCompile(`^[0-9]{1,12}-[0-9a-f]{64}$`)
 	errEnrollmentInvalidNickname = errors.New("invalid enrollment nickname")
 	errEnrollmentInvalidKind     = errors.New("invalid enrollment kind")
 )
@@ -592,10 +594,11 @@ var wizardCommandAllowlist = map[string]bool{
 	"route_status":          true,
 	"tunnels_status":        true,
 	"route_rebind":          true,
-	"opkg_cron_status":      true,
-	"opkg_cron_install":     true,
-	"opkg_cron_logs":        true,
-	"opkg_cron_remove":      true,
+	"opkg_cron_status":       true,
+	"opkg_cron_install":      true,
+	"opkg_inventory_install": true,
+	"opkg_cron_logs":         true,
+	"opkg_cron_remove":       true,
 	"entware_clean_status":  true,
 	"entware_clean_install": true,
 	"entware_clean_run":     true,
@@ -624,10 +627,11 @@ var dashboardCommandAllowlist = map[string]bool{
 	"force_recheck":         true,
 	"route_status":          true,
 	"tunnels_status":        true,
-	"opkg_cron_status":      true,
-	"opkg_cron_install":     true,
-	"opkg_cron_logs":        true,
-	"opkg_cron_remove":      true,
+	"opkg_cron_status":       true,
+	"opkg_cron_install":      true,
+	"opkg_inventory_install": true,
+	"opkg_cron_logs":         true,
+	"opkg_cron_remove":       true,
 	"entware_clean_status":  true,
 	"entware_clean_install": true,
 	"entware_clean_run":     true,
@@ -945,13 +949,14 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 		return map[string]any{}, true
 	case "dns_reset":
 		// Never discard a supplied mode: old agents interpret that as a full
-		// reset. Only the fixed additive mode is accepted; no mode retains the
-		// legacy reference-reset behavior.
+		// reset. No mode retains the legacy reference-reset behavior.
 		out := map[string]any{"dry_run": false}
+		var bound bool
 		if raw, present := args["mode"]; present {
 			mode, ok := raw.(string)
-			if !ok || mode != "add_secondary" {
-				writeJSONError(w, http.StatusBadRequest, "invalid_mode", "mode must be add_secondary when supplied")
+			bound = mode == wire.DNSAddSecondaryPlan || mode == wire.DNSReplaceReferencePlan
+			if !ok || (mode != "add_secondary" && !bound) {
+				writeJSONError(w, http.StatusBadRequest, "invalid_mode", "unsupported DNS reset mode")
 				return nil, false
 			}
 			out["mode"] = mode
@@ -963,6 +968,17 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 				return nil, false
 			}
 			out["dry_run"] = dryRun
+		}
+		if bound && out["dry_run"] == false {
+			planID, ok := args["plan_id"].(string)
+			if !ok || !dnsPlanIDRe.MatchString(planID) {
+				writeJSONError(w, http.StatusBadRequest, "invalid_dns_plan", "DNS apply requires a valid preview plan")
+				return nil, false
+			}
+			out["plan_id"] = planID
+		} else if _, present := args["plan_id"]; present {
+			writeJSONError(w, http.StatusBadRequest, "invalid_dns_plan", "plan_id requires a plan-based DNS apply")
+			return nil, false
 		}
 		return out, true
 
@@ -980,7 +996,7 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 			return nil, false
 		}
 		return map[string]any{"domain": domain}, true
-	case "opkg_cron_install", "entware_clean_install":
+	case "opkg_cron_install", "opkg_inventory_install", "entware_clean_install":
 		schedule, _ := args["schedule"].(string)
 		schedule = strings.TrimSpace(schedule)
 		if schedule == "" {
@@ -1022,6 +1038,13 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 		// Что ставить, решает сам роутер (awg-manager и opkg). Всё, что
 		// прислал клиент, -- лишнее.
 		return map[string]any{}, true
+	case "opkg_upgrade_selected":
+		packages, ok := wire.OpkgPackageSelection(args["packages"])
+		if !ok {
+			writeJSONError(w, http.StatusBadRequest, "invalid_packages", "provide between 1 and 32 package names")
+			return nil, false
+		}
+		return map[string]any{"packages": packages}, true
 	case "service_restart":
 		name := strings.TrimSpace(argString(args, "name"))
 		if !miniappServiceRestartNames[name] {
@@ -1609,16 +1632,24 @@ func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, a
 	if action == "dns_reset" {
 		if raw, present := args["mode"]; present {
 			mode, ok := raw.(string)
-			if !ok || mode != "add_secondary" {
-				writeJSONError(w, http.StatusBadRequest, "invalid_mode", "mode must be add_secondary when supplied")
+			floor := "v0.66.3-rc1"
+			switch mode {
+			case wire.DNSAddSecondaryPlan, wire.DNSReplaceReferencePlan:
+				floor = wire.DNSPlanMinAgentVersion
+			case "add_secondary":
+			default:
+				ok = false
+			}
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_mode", "unsupported DNS reset mode")
 				return false, ""
 			}
 			version := ""
 			if u.LastDeployedVersion != nil {
 				version = *u.LastDeployedVersion
 			}
-			if !agentAtLeast(version, "v0.66.3-rc1") {
-				writeJSONError(w, http.StatusConflict, "agent_too_old", "add_secondary requires agent v0.66.3-rc1 or newer")
+			if cmp, known := releasesig.CompareReleaseTags(version, floor); !known || cmp < 0 {
+				writeJSONError(w, http.StatusConflict, "agent_too_old", "DNS mode requires agent "+floor+" or newer")
 				return false, ""
 			}
 		}

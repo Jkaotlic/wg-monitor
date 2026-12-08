@@ -42,6 +42,7 @@ type Deps struct {
 	ProbeCandidate func(ctx context.Context, line, domain string) error // default: DoH/DoT probe of the line
 	Now            func() time.Time
 	Logger         *slog.Logger
+	DNSConfigLock  *sync.Mutex
 }
 
 // Snapshot is the watchdog's state after its last tick — what the
@@ -127,6 +128,7 @@ type Watcher struct {
 	probeCandidate func(ctx context.Context, line, domain string) error
 	now            func() time.Time
 	log            *slog.Logger
+	configLock     *sync.Mutex
 	masked         string // Endpoint with its path masked
 	ownID          string // removal identifier of the own-resolver line
 
@@ -154,6 +156,7 @@ func New(cfg Config, d Deps) *Watcher {
 		probeCandidate: d.ProbeCandidate,
 		now:            d.Now,
 		log:            d.Logger,
+		configLock:     d.DNSConfigLock,
 		masked:         maskEndpoint(cfg.Endpoint),
 		st:             State{Mode: ModePrimary},
 	}
@@ -218,6 +221,12 @@ func (w *Watcher) Snapshot() Snapshot {
 // the own resolver, decide with hysteresis and cooldown, carry out a switch —
 // or, when nothing switches, retry the cleanup once.
 func (w *Watcher) Tick(ctx context.Context) {
+	if w.configLock != nil {
+		if !w.configLock.TryLock() {
+			return
+		}
+		defer w.configLock.Unlock()
+	}
 	defer w.publish()
 	defer w.noteForeignLeftover() // runs before publish
 	if ctx.Err() != nil {

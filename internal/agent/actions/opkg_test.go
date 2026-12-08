@@ -24,6 +24,29 @@ func mkOpkgRunner(t *testing.T, exec ExecFunc) *OpkgRunner {
 	}
 }
 
+func TestOpkgSelectedUpdateSkipsUnselectedPackages(t *testing.T) {
+	var upgraded []string
+	o := mkOpkgRunner(t, func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "df" {
+			return []byte("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/test 200000 20000 180000 10% /opt\n"), nil
+		}
+		switch args[0] {
+		case "update", "info":
+			return nil, nil
+		case "list-upgradable":
+			return []byte("busybox - 1 - 2\nexample-utils - 3 - 4\n"), nil
+		case "upgrade":
+			upgraded = append(upgraded, args[1:]...)
+			return []byte("Upgrading example-utils on root from 3 to 4...\n"), nil
+		}
+		return nil, nil
+	})
+	status, output, _ := o.UpgradeSelected(context.Background(), []string{"example-utils", "already-current"})
+	if status != "ok" || strings.Join(upgraded, ",") != "example-utils" {
+		t.Fatalf("upgrade selected: status=%s output=%q packages=%v", status, output, upgraded)
+	}
+}
+
 // Свежий замок: «занято» словами для человека, без пути файла и имён opkg.
 func TestOpkg_SmartUpgradeAndDisableFeed_LockedTextIsRussian(t *testing.T) {
 	o := mkOpkgRunner(t, func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -681,8 +704,8 @@ func TestOpkgCronScript_AbandonedLockTakenOver(t *testing.T) {
 		}
 		lock := lockWithPid(t, cmd.Process.Pid)
 		log, ran := runCronScript(t, lock)
-		if !ran || !strings.Contains(log, "status=ok") || strings.Contains(log, "status=locked") {
-			t.Fatalf("abandoned lock blocked the upgrade: ran=%v log:\n%s", ran, log)
+		if !ran || !strings.Contains(log, "status=checked") || strings.Contains(log, "status=locked") {
+			t.Fatalf("abandoned lock blocked the package check: ran=%v log:\n%s", ran, log)
 		}
 		if _, err := os.Stat(lock); !os.IsNotExist(err) {
 			t.Fatalf("lock not released after the run: %v", err)

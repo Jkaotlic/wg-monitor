@@ -73,10 +73,12 @@ var validCommandActions = map[string]bool{
 	"opkg_upgrade":          true,
 	"opkg_busybox_hold":     true,
 	"opkg_feed_disable":     true,
-	"opkg_cron_status":      true,
-	"opkg_cron_install":     true,
-	"opkg_cron_logs":        true,
-	"opkg_cron_remove":      true,
+	"opkg_cron_status":       true,
+	"opkg_cron_install":      true,
+	"opkg_inventory_install": true,
+	"opkg_upgrade_selected":  true,
+	"opkg_cron_logs":         true,
+	"opkg_cron_remove":       true,
 	"entware_clean_status":  true,
 	"entware_clean_install": true,
 	"entware_clean_run":     true,
@@ -153,11 +155,12 @@ func IsValidCommandAction(a string) bool { return validCommandActions[a] }
 // Optional: omitted entirely when the action has no structured response,
 // preserving wire compatibility with old agents/backends.
 type CommandResult struct {
-	ID         string          `json:"id"`
-	Status     string          `json:"status"`
-	Output     string          `json:"output,omitempty"`
-	DurationMs int64           `json:"duration_ms"`
-	Payload    json.RawMessage `json:"payload,omitempty"`
+	ID           string                   `json:"id"`
+	Status       string                   `json:"status"`
+	Output       string                   `json:"output,omitempty"`
+	DurationMs   int64                    `json:"duration_ms"`
+	Payload      json.RawMessage          `json:"payload,omitempty"`
+	Verification *MaintenanceVerification `json:"verification,omitempty"`
 }
 
 var validCommandResultStatuses = map[string]bool{

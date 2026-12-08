@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({ checksCalls: 0, answers: {}, errors: {} }))
 
 vi.mock('../src/api.js', async (importOriginal) => ({
   ...(await importOriginal()),
-  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.57.0' }),
+  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.66.10-rc4' }),
   fetchRouterChecks: () => {
     mocks.checksCalls++
     return Promise.resolve({ checks: [], tunnels: [] })
@@ -49,7 +49,7 @@ async function afterReset() {
   await flush()
   await act(async () => button(root, 'Посмотреть, что изменится').click())
   await flush()
-  await act(async () => button(root, 'Сбросить DNS').click())
+  await act(async () => button(root, 'Добавить резервный DNS').click())
   await act(async () => sheet.onResult({ status: 'ok', output: RESET }))
   await flush()
   return root
@@ -58,7 +58,10 @@ async function afterReset() {
 beforeEach(() => {
   mocks.checksCalls = 0
   mocks.errors = {}
-  mocks.answers = { dns_reset: { status: 'ok', output: PREVIEW } }
+  mocks.answers = { dns_reset: { status: 'ok', output: PREVIEW, payload: { plan: {
+    id: '1795669250-' + 'a'.repeat(64), mode: 'add_secondary_plan', profile: 'test-profile',
+    valid_for_sec: 240, add: ['tls upstream 198.51.100.53'],
+  } } } }
 })
 
 describe('MINI-05: повторная проверка после сброса DNS', () => {

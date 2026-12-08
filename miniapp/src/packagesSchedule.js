@@ -1,4 +1,4 @@
-// «Пакеты по расписанию»: обновление пакетов Entware по cron и очистка
+// «Пакеты по расписанию»: проверка версий Entware по cron и очистка
 // Entware. Экран перенесён из операторского дашборда (спека, п. 9). Здесь
 // только чистые функции -- экран собирает из них карточки.
 //
@@ -15,8 +15,8 @@ export const STATUS_LINES = 40
 export const PACKAGE_JOBS = {
   opkg: {
     prefix: 'opkg_cron',
-    title: 'Обновление пакетов по расписанию',
-    about: 'Роутер сам обновляет списки и пакеты Entware в заданное время, если на накопителе хватает места.',
+    title: 'Проверка пакетов по расписанию',
+    about: 'Роутер обновляет списки Entware и записывает доступные версии в журнал. Установка пакетов запускается отдельно.',
     defaultTime: '04:30',
     canRun: false,
   },
@@ -34,6 +34,7 @@ const VERBS = new Set(['status', 'install', 'logs', 'remove'])
 export function packagesAction(kind, verb) {
   const job = PACKAGE_JOBS[kind]
   if (!job) return ''
+  if (kind === 'opkg' && verb === 'install') return 'opkg_inventory_install'
   if (VERBS.has(verb) || (verb === 'run' && job.canRun)) return `${job.prefix}_${verb}`
   return ''
 }
@@ -85,6 +86,7 @@ export function parsePackagesStatus(result) {
   const schedule = typeof v.schedule === 'string' ? v.schedule : ''
   return {
     installed: v.installed,
+    mode: typeof v.mode === 'string' ? v.mode : '',
     schedule,
     time: cronToHHMM(schedule),
     freeKB: numOr0(v.free_kb),
@@ -97,7 +99,7 @@ export function parsePackagesStatus(result) {
   }
 }
 
-const LAST_WORD = { ok: 'прошёл', skipped: 'пропущен', err: 'с ошибкой' }
+const LAST_WORD = { ok: 'прошёл', checked: 'список проверен', skipped: 'пропущен', err: 'с ошибкой' }
 const LAST_TONE = { skipped: 'warn', err: 'danger' }
 
 function withTone(row, tone) {
@@ -113,6 +115,9 @@ export function packagesStatusRows(status, kind, opts = {}) {
       : `своё расписание: ${status.schedule}`
     : 'выключено'
   rows.push(withTone({ key: 'state', title: 'Состояние', value: state }, status.installed ? '' : 'warn'))
+  if (kind === 'opkg' && status.installed && status.mode !== 'check_only') {
+    rows.push({ key: 'legacy', title: 'Режим', value: 'Старое расписание устанавливает пакеты', tone: 'warn' })
+  }
 
   const when = stampText(status.lastRun, opts)
   rows.push(
