@@ -8,24 +8,20 @@
 // тревог живут месяцами.
 import { STRIP_MAX, landingRouterID } from './routerPick.js'
 
-export const TABS = ['router', 'tunnels', 'diag', 'manage']
+export const TABS = ['tunnels', 'routes', 'dns', 'manage']
 
-// «Парк» (v0.48) -- вкладка админа, первая в панели: весь парк, от
-// выбранного роутера не зависит и открывается без него. Раньше он жил хвостом
-// под «Моими роутерами», и список роутеров становился экраном инструментов.
-// Кому она видна, решает оболочка по is_admin -- тот же признак, по которому
-// Парк показывался под списком; редьюсер вкладку не прячет.
 export const PARK_TAB = 'park'
 
-// barTabs -- что в нижней панели. Админу с роутером -- Парк и вкладки
-// роутера; без роутера -- только Парк (выбор роутера -- имя в шапке).
-// Нижней «Роутеры» больше нет: у выбора роутера один вход (v0.52).
+// barTabs -- нижняя панель телефона (4 понятные вкладки роутера: Туннели,
+// Маршруты, DNS, Настройки). Для админа вход в «Парк» вынесен в шапку на
+// телефоне и в верхнюю секцию сайдбара на широком экране; без выбранного
+// роутера админу доступна только вкладка «Парк».
 export function barTabs({ isAdmin = false, routerID = null } = {}) {
-  if (!isAdmin) return TABS
-  return routerID != null ? [PARK_TAB, ...TABS] : [PARK_TAB]
+  if (routerID != null) return TABS
+  return isAdmin ? [PARK_TAB] : TABS
 }
 
-const TAB_ALIASES = { routes: 'tunnels', events: 'diag' }
+const TAB_ALIASES = { router: 'tunnels', diag: 'manage', events: 'manage' }
 
 export function normalizeTab(tab) {
   return TAB_ALIASES[tab] ?? tab
@@ -45,15 +41,11 @@ function withDiagView(state, view) {
   return rest
 }
 
-// Слои, ставшие вкладкой. Настройки (?open=settings) и «Обслуживание и
-// доступы» (?open=admin) переехали во вкладку «Управление»; ссылки на них
-// живут в уже отправленных уведомлениях месяцами и обязаны вести туда же.
-// 'manage' -- возврат слоя («Ход работы» перенаправления) во вкладку.
-export const OVERLAY_TABS = { settings: 'manage', admin: 'manage', manage: 'manage' }
+// Слои, ставшие вкладками: старые ссылки из уведомлений продолжают работать.
+export const OVERLAY_TABS = { settings: 'manage', admin: 'manage', manage: 'manage', routes: 'routes', dnsreset: 'dns' }
 
-// Раздел «Настроек», который раскрыть по старой ссылке или при возврате из
-// слоя (v0.52: Обслуживание · Люди и уведомления · Роутер и агент · Опасное).
-export const MANAGE_FOCUS = { settings: 'agent', admin: 'service', packages: 'service', dnsreset: 'service', porthop: 'service', space: 'service', agentcfg: 'agent', agentconn: 'agent' }
+// Раздел «Настроек», к которому прокрутить по старой ссылке или при возврате.
+export const MANAGE_FOCUS = { settings: 'agent', admin: 'service', packages: 'service', porthop: 'service', space: 'service', agentcfg: 'agent', agentconn: 'agent' }
 
 // Фокус -- как параметры слоя: ключ есть только когда он задан, чтобы
 // прежние снимки навигации не меняли форму.
@@ -79,7 +71,7 @@ export function normalizeReturn(returnTo) {
 // роутером; список роутеров («fleet») сюда не входит: это выбор, а не место.
 // Прежде ссылка открывала только настройки (кнопка «Панель роутера» в
 // тревоге); веб-управлению нужны обновление страницы и закладки на любой слой.
-export const OPEN_OVERLAYS = ['routes', 'agentcfg', 'dnsreset', 'agentconn', 'packages', 'cabinet', 'porthop', 'space']
+export const OPEN_OVERLAYS = ['diag', 'agentcfg', 'agentconn', 'packages', 'cabinet', 'porthop', 'space']
 
 // Слои всего парка, а не роутера: мастер «Добавить роутер», «Ход работы»,
 // ожидание раскатки бэкенда. Открываются и без выбранного роутера и в адрес
@@ -108,10 +100,10 @@ export const URL_FLEET_OVERLAYS = ['selfhosted']
 //
 // Слой вкладки: рисует сама вкладка -- ему нужен её снимок; открытие ставит
 // вкладку, уход с вкладки слой закрывает.
-export const TAB_LAYERS = { tunnel: 'tunnels', replace: 'tunnels', confimport: 'tunnels' }
-// Слой в слое: рисует слой-родитель (снимок «Маршрутов», данные кабинета);
+export const TAB_LAYERS = { tunnel: 'tunnels', replace: 'tunnels', confimport: 'tunnels', routeadd: 'routes', routepick: 'routes' }
+// Слой в слое: рисует слой-родитель (данные кабинета);
 // «назад» возвращает в родителя с его параметрами.
-export const CHILD_LAYERS = { routeadd: 'routes', routepick: 'routes', cabinetissue: 'cabinet' }
+export const CHILD_LAYERS = { cabinetissue: 'cabinet' }
 // Слой роутера без адреса: починка идёт заданием, экран лишь смотрит.
 export const ROUTER_LAYERS = ['repair']
 export const LOCAL_LAYERS = [...Object.keys(TAB_LAYERS), ...Object.keys(CHILD_LAYERS), ...ROUTER_LAYERS]
@@ -188,9 +180,9 @@ function withoutSheetBusy(state) {
 // Подписи отделены от ключей намеренно: ключ -- адрес deep-link из тревог,
 // подпись -- слова для человека (v0.52: по задаче, а не по инструменту).
 const TAB_LABELS = {
-  router: 'Роутер',
-  tunnels: 'VPN-туннели',
-  diag: 'Проверки',
+  tunnels: 'Туннели',
+  routes: 'Маршруты',
+  dns: 'DNS',
   manage: 'Настройки',
   park: 'Парк',
 }
@@ -206,7 +198,7 @@ export function barLabel(tab) {
 }
 
 export function initialNav({ routerIDs = [], deepLinkID = null, isAdmin = false, routers = null, lastID = null } = {}) {
-  const state = { routerID: null, tab: 'router', overlay: null, sheet: null }
+  const state = { routerID: null, tab: 'tunnels', overlay: null, sheet: null }
   // Deep-link с тревоги ведёт на конкретный роутер, но не обходит доступ:
   // сервер отдаст 404, а клиент не должен делать вид, что чужой роутер открыт.
   if (deepLinkID != null && routerIDs.includes(deepLinkID)) {
@@ -255,25 +247,35 @@ export function navReducer(state, action) {
     case 'tab': {
       const tab = normalizeTab(action.tab)
       if (!(TABS.includes(tab) || tab === PARK_TAB) || navPinned(state)) return state
+      const legacyDiag = action.tab === 'diag' || action.tab === 'events'
       const view = diagViewFor(action.tab)
+      const base = withoutParams(state)
+      if (legacyDiag && state.routerID != null) {
+        return withDiagView(withoutFocus({ ...base, tab: 'manage', overlay: 'diag', sheet: null }), view)
+      }
       // Вкладки широкой раскладки видны и над открытым оверлеем: нажатие на
       // вкладку -- это уход со слоя, а не смена вкладки под ним.
-      if (action.closeOverlay) return withDiagView(withoutFocus({ ...withoutParams(state), tab, overlay: null, sheet: null }), view)
+      if (action.closeOverlay) return withDiagView(withoutFocus({ ...base, tab, overlay: null, sheet: null }), view)
       // Слой вкладки принадлежит ей: уход на другую вкладку его закрывает.
       const layerTab = TAB_LAYERS[state.overlay]
-      if (layerTab && layerTab !== tab) return withDiagView(withoutFocus({ ...withoutParams(state), tab, overlay: null, sheet: null }), view)
+      if (layerTab && layerTab !== tab) return withDiagView(withoutFocus({ ...base, tab, overlay: null, sheet: null }), view)
+      if (state.overlay === 'diag' && tab !== 'manage') return withDiagView(withoutFocus({ ...base, tab, overlay: null, sheet: null }), null)
       return withDiagView(withoutFocus({ ...state, tab }), view)
     }
     case 'router': {
       if (navPinned(state)) return state
-      // keepTab -- смена роутера из шапки (v0.50): вкладка роутера остаётся.
-      // tab -- переход сразу на вкладку («Открыть VPN-туннели «ник»»).
+      // keepTab -- смена роутера из шапки: вкладка роутера остаётся.
+      // tab -- переход сразу на вкладку.
+      const legacyDiag = action.tab === 'diag' || action.tab === 'events'
       const wanted = action.tab ? normalizeTab(action.tab) : null
       const kept = action.keepTab && TABS.includes(state.tab) ? state.tab : null
-      const tab = wanted && TABS.includes(wanted) ? wanted : kept ?? 'router'
-      // Смена роутера из шапки держит и вкладку, и её вид («Что было»).
-      const view = tab !== 'diag' ? null : wanted ? diagViewFor(action.tab) : state.diagView ?? null
-      return withDiagView(withoutFocus({ ...withoutParams(state), routerID: action.id, tab, overlay: null, sheet: null }), view)
+      const tab = wanted && TABS.includes(wanted) ? wanted : kept ?? 'tunnels'
+      if (legacyDiag) {
+        return withDiagView(withoutFocus({ ...withoutParams(state), routerID: action.id, tab: 'manage', overlay: 'diag', sheet: null }), diagViewFor(action.tab))
+      }
+      const keepDiag = action.keepTab && state.overlay === 'diag' && tab === 'manage'
+      const view = keepDiag ? state.diagView ?? null : null
+      return withDiagView(withoutFocus({ ...withoutParams(state), routerID: action.id, tab, overlay: keepDiag ? 'diag' : null, sheet: null }), view)
     }
     case 'overlay': {
       if (navPinned(state) && !action.unpin) return state
@@ -281,10 +283,10 @@ export function navReducer(state, action) {
       // Возврат слоя парка во вкладку Парк: она есть и без роутера.
       if (overlay === PARK_TAB) return { ...withoutParams(state), tab: PARK_TAB, overlay: null, sheet: null }
       if (OVERLAY_TABS[overlay] && state.routerID != null) {
-        return withFocus(
-          { ...withoutParams(withoutFocus(state)), tab: OVERLAY_TABS[overlay], overlay: null, sheet: null },
-          MANAGE_FOCUS[overlay] ?? MANAGE_FOCUS[state.overlay] ?? null,
-        )
+        const targetTab = OVERLAY_TABS[overlay]
+        const next = withDiagView({ ...withoutParams(withoutFocus(state)), tab: targetTab, overlay: null, sheet: null }, null)
+        if (targetTab === 'manage') return withFocus(next, MANAGE_FOCUS[overlay] ?? MANAGE_FOCUS[state.overlay] ?? null)
+        return action.params ? { ...next, overlayParams: action.params } : next
       }
       if (TAB_LAYERS[overlay] || ROUTER_LAYERS.includes(overlay)) {
         if (state.routerID == null) return state
@@ -301,9 +303,9 @@ export function navReducer(state, action) {
       if (!overlay && state.routerID != null && state.tab === 'manage') return withFocus(next, MANAGE_FOCUS[state.overlay] ?? null)
       return overlay && action.params ? { ...next, overlayParams: action.params } : next
     }
-    // Сегмент «Сейчас | Что было» на «Проверках».
+    // Сегмент «Сейчас | Что было» внутри слоя «Проверки».
     case 'diagView':
-      return state.tab === 'diag' ? withDiagView(state, action.view) : state
+      return state.overlay === 'diag' || state.tab === 'manage' ? withDiagView(state, action.view) : state
     // Переход в раздел «Настроек» (плашка «Есть обновления» на «Роутере»).
     case 'manage':
       if (state.routerID == null || navPinned(state)) return state
@@ -346,7 +348,9 @@ export function navReducer(state, action) {
         const back = { ...withoutParams(state), tab: TAB_LAYERS[target], overlay: target }
         return params?.returnParams ? { ...back, overlayParams: params.returnParams } : back
       }
-      if (target === 'router') return { ...withoutParams(state), tab: 'router', overlay: null }
+      if (target === 'router' || target === 'tunnels') return { ...withoutParams(state), tab: 'tunnels', overlay: null }
+      if (target === 'routes') return { ...withoutParams(state), tab: 'routes', overlay: null }
+      if (target === 'dns') return { ...withoutParams(state), tab: 'dns', overlay: null }
       if (target === PARK_TAB) return { ...withoutParams(state), tab: PARK_TAB, overlay: null }
       // Возврат во вкладку («Ход работы» из «Управления»): слоя 'manage' нет,
       // есть вкладка -- иначе «назад» оставил бы пустую основную область.

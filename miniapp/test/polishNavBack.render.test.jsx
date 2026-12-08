@@ -33,7 +33,7 @@ const browserForward = () => go(() => window.history.forward())
 const d = (action) => act(async () => api.dispatch(action))
 const address = () => window.location.pathname + window.location.search
 
-const START = '/dashboard/?router=7&tab=tunnels'
+const START = '/dashboard/?router=7'
 beforeEach(async () => {
   if (root) render(null, root)
   // Своя запись на каждый тест: «назад» с неё ведёт на чистый адрес того же места.
@@ -94,105 +94,75 @@ describe('«назад» браузера закрывает слой вклад
 
   it('слой в слое с адресом («Маршруты» → «Добавить сайт») -- два «назад»', async () => {
     await mount()
-    await d({ type: 'overlay', overlay: 'routes' })
-    expect(window.location.search).toBe('?router=7&tab=tunnels&open=routes')
+    await d({ type: 'tab', tab: 'routes' })
+    expect(window.location.search).toBe('?router=7&tab=routes')
     await d({ type: 'overlay', overlay: 'routeadd', params: { kind: 'domain' } })
-    expect(window.location.search).toBe('?router=7&tab=tunnels&open=routes')
+    expect(window.location.search).toBe('?router=7&tab=routes')
     expect(window.history.state).toEqual({ wgmLayer: 1 })
     await browserBack()
-    expect(api.nav.overlay).toBe('routes')
-    expect(window.location.search).toBe('?router=7&tab=tunnels&open=routes')
+    expect(api.nav.overlay).toBe(null)
+    expect(api.nav.tab).toBe('routes')
+    expect(window.location.search).toBe('?router=7&tab=routes')
     await browserBack()
     expect(api.nav.overlay).toBe(null)
+    expect(api.nav.tab).toBe('tunnels')
     expect(address()).toBe(START)
   })
 
-  // v0.52.1: «Маршруты», открытые с экрана VPN-туннеля. Кнопка приложения
-  // возвращала на экран VPN-туннеля, а «назад» браузера -- в список: метка под
-  // записью «Маршрутов» отматывалась как «метка без слоя».
+  // «Перенести правила» с экрана VPN-туннеля переходит на вкладку «Маршруты»;
+  // «назад» браузера возвращает в «Туннели».
   const FROM_TUNNEL = { rebindFrom: 'awg10', returnTo: 'tunnel', returnParams: { tunnelID: 'awg10' } }
 
-  it('«Маршруты» с экрана VPN-туннеля: «назад» возвращает на экран того же VPN-туннеля, второй -- в список', async () => {
+  it('«Перенести правила» с экрана VPN-туннеля открывает «Маршруты» без падений', async () => {
     await mount()
     await d({ type: 'overlay', overlay: 'tunnel', params: { tunnelID: 'awg10' } })
     await d({ type: 'overlay', overlay: 'routes', params: FROM_TUNNEL })
-    expect(api.nav.overlay).toBe('routes')
-    expect(window.location.search).toBe('?router=7&tab=tunnels&open=routes')
-    expect(window.history.state).toBe(null)
-    const len = window.history.length
-    await browserBack()
-    await settle()
-    expect(api.nav.overlay).toBe('tunnel')
-    expect(api.nav.overlayParams).toEqual({ tunnelID: 'awg10' })
-    expect(api.nav.tab).toBe('tunnels')
-    expect(address()).toBe('/dashboard/' + urlFromNav(api.nav))
-    expect(address()).toBe(START)
-    expect(window.history.state).toEqual({ wgmLayer: 1 })
-    expect(window.history.length).toBe(len)
-    await browserBack()
-    await settle()
+    expect(api.nav.tab).toBe('routes')
     expect(api.nav.overlay).toBe(null)
-    expect(api.nav.tab).toBe('tunnels')
-    expect(address()).toBe(START)
-    expect(window.history.state).toBe(null)
-  })
-
-  it('«Маршруты» с вкладки (не с экрана VPN-туннеля): «назад» -- в список, как прежде', async () => {
-    await mount()
-    await d({ type: 'overlay', overlay: 'routes' })
-    await browserBack()
-    await settle()
-    expect(api.nav.overlay).toBe(null)
-    expect(api.nav.tab).toBe('tunnels')
-    expect(address()).toBe(START)
-    expect(window.history.state).toBe(null)
-  })
-
-  it('экран VPN-туннеля → «Маршруты» → «Добавить сайт»: два «назад» -- «Маршруты», затем экран VPN-туннеля', async () => {
-    await mount()
-    await d({ type: 'overlay', overlay: 'tunnel', params: { tunnelID: 'awg10' } })
-    await d({ type: 'overlay', overlay: 'routes', params: FROM_TUNNEL })
+    expect(window.location.search).toBe('?router=7&tab=routes')
     await d({ type: 'overlay', overlay: 'routeadd', params: { kind: 'domain' } })
     expect(window.history.state).toEqual({ wgmLayer: 1 })
     await browserBack()
     await settle()
-    expect(api.nav.overlay).toBe('routes')
-    expect(api.nav.overlayParams).toEqual(FROM_TUNNEL)
-    expect(address()).toBe('/dashboard/' + urlFromNav(api.nav))
-    await browserBack()
-    await settle()
-    expect(api.nav.overlay).toBe('tunnel')
-    expect(api.nav.overlayParams).toEqual({ tunnelID: 'awg10' })
-    expect(address()).toBe('/dashboard/' + urlFromNav(api.nav))
-    expect(window.history.state).toEqual({ wgmLayer: 1 })
-    await browserBack()
-    await settle()
     expect(api.nav.overlay).toBe(null)
-    expect(address()).toBe(START)
+    expect(api.nav.tab).toBe('routes')
   })
 
-  it('обновление страницы на «Маршрутах»: родителя-экрана уже нет, «назад» уходит с места без петли', async () => {
-    window.history.pushState({ wgmLayer: 1 }, '', START)
-    window.history.pushState(null, '', START + '&open=routes')
+  it('«Маршруты» с вкладки (не с экрана VPN-туннеля): «назад» -- в Туннели', async () => {
     await mount()
-    await settle()
-    expect(api.nav.overlay).toBe('routes')
-    expect(api.nav.tab).toBe('tunnels')
+    await d({ type: 'overlay', overlay: 'routes' })
+    expect(api.nav.tab).toBe('routes')
     await browserBack()
     await settle()
     expect(api.nav.overlay).toBe(null)
+    expect(api.nav.tab).toBe('tunnels')
     expect(address()).toBe(START)
     expect(window.history.state).toBe(null)
   })
 
-  it('«Починить» на «Роутере»: «назад» закрывает ход починки, вкладка остаётся', async () => {
+  it('обновление страницы на «Маршрутах»: «назад» уходит с места без петли', async () => {
+    window.history.pushState({ wgmLayer: 1 }, '', START)
+    window.history.pushState(null, '', '/dashboard/?router=7&tab=routes')
     await mount()
-    await d({ type: 'tab', tab: 'router' })
+    await settle()
+    expect(api.nav.overlay).toBe(null)
+    expect(api.nav.tab).toBe('routes')
+    await browserBack()
+    await settle()
+    expect(api.nav.overlay).toBe(null)
+    expect(api.nav.tab).toBe('tunnels')
+    expect(address()).toBe(START)
+    expect(window.history.state).toBe(null)
+  })
+
+  it('«Починить» на «Туннелях»: «назад» закрывает ход починки, вкладка остаётся', async () => {
+    await mount()
+    await d({ type: 'tab', tab: 'tunnels' })
     await d({ type: 'overlay', overlay: 'repair' })
     expect(address()).toBe('/dashboard/?router=7')
     await browserBack()
     expect(api.nav.overlay).toBe(null)
-    expect(api.nav.tab).toBe('router')
+    expect(api.nav.tab).toBe('tunnels')
     expect(address()).toBe('/dashboard/?router=7')
   })
 
@@ -207,7 +177,7 @@ describe('«назад» браузера закрывает слой вклад
     expect(api.nav).toBe(pinned)
     expect(window.history.state).toEqual({ wgmLayer: 1 })
     expect(window.history.length).toBe(len)
-    expect(window.location.search).toBe('?router=7&tab=tunnels&open=cabinet')
+    expect(window.location.search).toBe('?router=7&open=cabinet')
     // Открепили -- тот же «назад» закрывает слой в родителя.
     await d({ type: 'pin', pinned: false })
     await browserBack()
@@ -228,7 +198,7 @@ describe('«назад» браузера закрывает слой вклад
     await settle()
     expect(api.nav.overlay).toBe('cabinet')
     expect(address()).toBe('/dashboard/' + urlFromNav(api.nav))
-    expect(window.location.search).toBe('?router=7&tab=tunnels&open=cabinet')
+    expect(window.location.search).toBe('?router=7&open=cabinet')
   })
 
   it('лист поверх слоя: «назад» закрывает лист, слой и его запись остаются', async () => {
@@ -288,37 +258,37 @@ describe('«назад» браузера закрывает слой вклад
   })
 })
 
-// A1.4 (v0.55): лист подтверждения поверх «Маршрутов» (слой с адресом) --
+// A1.4 (v0.55): лист подтверждения поверх слоя («Кабинет») --
 // тоже слой для «назад» браузера; «вперёд» на метку не теряет цель возврата.
-describe('лист поверх слоя с адресом («Маршруты»)', () => {
-  const ROUTES = '?router=7&tab=tunnels&open=routes'
+describe('лист поверх слоя с адресом («Кабинет»)', () => {
+  const CABINET = '?router=7&open=cabinet'
 
-  it('«назад» закрывает лист, «Маршруты» остаются на месте', async () => {
+  it('«назад» закрывает лист, «Кабинет» остаётся на месте', async () => {
     await mount()
-    await d({ type: 'overlay', overlay: 'routes' })
-    await d({ type: 'sheet', sheet: { title: 'Перенести?' } })
+    await d({ type: 'overlay', overlay: 'cabinet' })
+    await d({ type: 'sheet', sheet: { title: 'Перевыпустить?' } })
     await browserBack()
     expect(api.nav.sheet).toBe(null)
-    expect(api.nav.overlay).toBe('routes')
-    expect(window.location.search).toBe(ROUTES)
+    expect(api.nav.overlay).toBe('cabinet')
+    expect(window.location.search).toBe(CABINET)
     await browserBack()
     expect(api.nav.overlay).toBe(null)
     expect(address()).toBe(START)
   })
 
-  it('лист закрыт кнопкой, «вперёд» на метку: цель возврата «Маршрутов» не теряется', async () => {
+  it('лист закрыт кнопкой, «вперёд» на метку: цель возврата не теряется', async () => {
     await mount()
-    await d({ type: 'overlay', overlay: 'tunnel', params: { tunnelID: 'awg10' } })
-    await d({ type: 'overlay', overlay: 'routes', params: { returnTo: 'tunnel', returnParams: { tunnelID: 'awg10' } } })
-    await d({ type: 'sheet', sheet: { title: 'Перенести?' } })
+    await d({ type: 'overlay', overlay: 'replace', params: { tunnelID: 'awg10' } })
+    await d({ type: 'overlay', overlay: 'cabinet', params: { returnTo: 'replace', returnParams: { tunnelID: 'awg10' } } })
+    await d({ type: 'sheet', sheet: { title: 'Выпустить?' } })
     await d({ type: 'sheet', sheet: null })
     await settle()
     await browserForward()
     await settle()
-    expect(api.nav.overlay).toBe('routes')
-    expect(api.nav.overlayParams).toEqual({ returnTo: 'tunnel', returnParams: { tunnelID: 'awg10' } })
+    expect(api.nav.overlay).toBe('cabinet')
+    expect(api.nav.overlayParams).toEqual({ returnTo: 'replace', returnParams: { tunnelID: 'awg10' } })
     await d({ type: 'back' })
-    expect(api.nav.overlay).toBe('tunnel')
+    expect(api.nav.overlay).toBe('replace')
   })
 })
 

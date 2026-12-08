@@ -9,7 +9,7 @@ import { AdminRepairSections, AdminSettingsSections, AdminAccessSection, AdminDa
 // разделы. Не-админу слоты не передаются вовсе (null), а не пустыми
 // компонентами: раздел по ним решает, есть ли что показывать, и пустой
 // заголовок не рисует. Парка здесь нет: он про весь флот.
-export function ManageTab({ routerID, routerName = '', isAdmin = false, focusGroup = null, focusNonce = 0, asleep, openSheet, openLayer, onOpenAgentConfig, onOpenAgentConnection, onOpenDNSReset, onOpenPackages, onOpenPorthop, onOpenSpace }) {
+export function ManageTab({ routerID, routerName = '', isAdmin = false, focusGroup = null, focusNonce = 0, asleep, openSheet, openLayer, onOpenDiag, onOpenAgentConfig, onOpenAgentConnection, onOpenDNSReset, onOpenPackages, onOpenPorthop, onOpenSpace }) {
   const { wide } = useContext(AppContext)
   const serviceSlot = isAdmin ? <AdminRepairSections isAdmin onOpenDNSReset={onOpenDNSReset} onOpenPackages={onOpenPackages} onOpenPorthop={onOpenPorthop} onOpenSpace={onOpenSpace} /> : null
   const peopleSlot = isAdmin ? <AdminAccessSection routerID={routerID} openSheet={openSheet} /> : null
@@ -21,15 +21,15 @@ export function ManageTab({ routerID, routerName = '', isAdmin = false, focusGro
   ) : null
   return (
     <div class="screen manage-tab">
-      {/* На широком экране имя роутера уже стоит в шапке основной области. */}
-      {!wide && <h1 class="screen-title">{routerName || 'Роутер'}</h1>}
-      <p class="router-lastseen">Обслуживание, люди и уведомления, панель и агент этого роутера.</p>
+      {!wide && <h1 class="screen-title">Настройки</h1>}
+      <p class="router-lastseen">{routerName ? `${routerName} · диагностика, доступ и обслуживание` : 'Диагностика, доступ и обслуживание роутера.'}</p>
       <SettingsSections
         routerID={routerID}
         routerName={routerName}
         asleep={asleep}
         openSheet={openSheet}
         openLayer={openLayer}
+        onOpenDiag={onOpenDiag}
         isAdmin={isAdmin}
         focusGroup={focusGroup}
         focusNonce={focusNonce}

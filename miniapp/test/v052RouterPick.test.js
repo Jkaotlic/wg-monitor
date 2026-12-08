@@ -71,16 +71,16 @@ describe('главный экран', () => {
   })
   it('initialNav: 1 -- он; 2–5 -- выбор без списка; 6+ -- список', () => {
     expect(initialNav({ routerIDs: [4], routers: [R(4, 'x')] })).toMatchObject({ routerID: 4, overlay: null })
-    expect(initialNav({ routerIDs: [1, 2, 3], routers, lastID: null })).toMatchObject({ routerID: 2, tab: 'router', overlay: null })
+    expect(initialNav({ routerIDs: [1, 2, 3], routers, lastID: null })).toMatchObject({ routerID: 2, tab: 'tunnels', overlay: null })
     expect(initialNav({ routerIDs: [1, 2, 3, 4, 5, 6] })).toMatchObject({ routerID: null, overlay: 'fleet' })
   })
   it('чужая ссылка -- список, а не подмена другим роутером', () => {
     expect(initialNav({ routerIDs: [1, 2, 3], routers, deepLinkID: 99 })).toMatchObject({ routerID: null, overlay: 'fleet' })
   })
   it('админ: один роутер -- он; несколько -- Парк без роутера', () => {
-    expect(initialNav({ routerIDs: [4], isAdmin: true })).toMatchObject({ routerID: 4, tab: 'router' })
+    expect(initialNav({ routerIDs: [4], isAdmin: true })).toMatchObject({ routerID: 4, tab: 'tunnels' })
     expect(initialNav({ routerIDs: [1, 2, 3], routers, isAdmin: true })).toEqual({ routerID: null, tab: 'park', overlay: null, sheet: null })
-    expect(initialNav({ routerIDs: [1, 2, 3], isAdmin: true, deepLinkID: 3 })).toMatchObject({ routerID: 3, tab: 'router' })
+    expect(initialNav({ routerIDs: [1, 2, 3], isAdmin: true, deepLinkID: 3 })).toMatchObject({ routerID: 3, tab: 'tunnels' })
   })
 })
 

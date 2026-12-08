@@ -103,10 +103,10 @@ describe('переключатель роутера (спека п. 2.6)', () =>
   })
 
   it('смена роутера сохраняет вкладку роутера', () => {
-    const s = { routerID: 1, tab: 'diag', overlay: null, sheet: { title: 'x' } }
-    expect(navReducer(s, { type: 'router', id: 2, keepTab: true })).toMatchObject({ routerID: 2, tab: 'diag', sheet: null })
-    expect(navReducer(s, { type: 'router', id: 2 })).toMatchObject({ routerID: 2, tab: 'router' })
-    expect(navReducer({ ...s, tab: 'park' }, { type: 'router', id: 2, keepTab: true }).tab).toBe('router')
+    const s = { routerID: 1, tab: 'routes', overlay: null, sheet: { title: 'x' } }
+    expect(navReducer(s, { type: 'router', id: 2, keepTab: true })).toMatchObject({ routerID: 2, tab: 'routes', sheet: null })
+    expect(navReducer(s, { type: 'router', id: 2 })).toMatchObject({ routerID: 2, tab: 'tunnels' })
+    expect(navReducer({ ...s, tab: 'park' }, { type: 'router', id: 2, keepTab: true }).tab).toBe('tunnels')
   })
 
   it('переход «router → tunnels» одним действием', () => {

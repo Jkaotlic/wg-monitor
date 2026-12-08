@@ -7,22 +7,24 @@ import { navFromURL, urlFromNav } from '../src/navUrl.js'
 import { returnLabel } from '../src/screens/OverlayHost.jsx'
 
 describe('barTabs', () => {
-  it('админу с роутером -- Парк первым, потом вкладки роутера', () => {
-    expect(barTabs({ isAdmin: true, routerID: 1 })).toEqual([PARK_TAB, ...TABS])
+  it('с роутером -- всегда 4 вкладки роутера (Парк вынесен в шапку/колонку)', () => {
+    expect(barTabs({ isAdmin: true, routerID: 1 })).toEqual(TABS)
   })
   it('админу без роутера -- только Парк', () => {
     expect(barTabs({ isAdmin: true, routerID: null })).toEqual([PARK_TAB])
   })
-  it('не-админу -- прежние пять', () => {
+  it('не-админу -- 4 вкладки роутера', () => {
     expect(barTabs({ isAdmin: false, routerID: 1 })).toEqual(TABS)
     expect(barTabs({ isAdmin: false, routerID: null })).toEqual(TABS)
   })
 })
 
 describe('подписи', () => {
-  it('в панели, в заголовке и шапке -- «VPN-туннели»', () => {
-    expect(barLabel('tunnels')).toBe('VPN-туннели')
-    expect(tabLabel('tunnels')).toBe('VPN-туннели')
+  it('в панели и шапке -- «Туннели», «Маршруты», «DNS», «Настройки», «Парк»', () => {
+    expect(barLabel('tunnels')).toBe('Туннели')
+    expect(tabLabel('tunnels')).toBe('Туннели')
+    expect(tabLabel('routes')).toBe('Маршруты')
+    expect(tabLabel('dns')).toBe('DNS')
     expect(tabLabel(PARK_TAB)).toBe('Парк')
     expect(barLabel(PARK_TAB)).toBe('Парк')
   })
@@ -49,8 +51,8 @@ describe('адрес Парка', () => {
     expect(navFromURL('?router=2&tab=park', [1, 2], { isAdmin: true })).toMatchObject({ routerID: 2, tab: 'park', overlay: null })
   })
   it('не-админу ?tab=park не значит ничего', () => {
-    expect(navFromURL('?tab=park', [1, 2, 3, 4, 5, 6], { isAdmin: false })).toMatchObject({ tab: 'router', overlay: 'fleet' })
-    expect(navFromURL('?router=2&tab=park', [1, 2], { isAdmin: false })).toMatchObject({ routerID: 2, tab: 'router' })
+    expect(navFromURL('?tab=park', [1, 2, 3, 4, 5, 6], { isAdmin: false })).toMatchObject({ tab: 'tunnels', overlay: 'fleet' })
+    expect(navFromURL('?router=2&tab=park', [1, 2], { isAdmin: false })).toMatchObject({ routerID: 2, tab: 'tunnels' })
   })
   it('обратно в адрес', () => {
     expect(urlFromNav({ routerID: null, tab: 'park', overlay: null })).toBe('?tab=park')

@@ -11,7 +11,9 @@ vi.mock('../src/api.js', async (importOriginal) => ({
   fetchRouters: () => Promise.resolve(mocks.routers),
 }))
 vi.mock('../src/screens/RouterDetail.jsx', () => ({ RouterDetail: ({ id }) => <div class="stub">router {id}</div> }))
-vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: () => <div class="stub">VPN-туннели</div> }))
+vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: ({ routerID }) => <div class="stub">Туннели {routerID}</div> }))
+vi.mock('../src/screens/RoutesTab.jsx', () => ({ RoutesTab: () => <div class="stub">Маршруты</div> }))
+vi.mock('../src/screens/DNSTab.jsx', () => ({ DNSTab: () => <div class="stub">DNS</div> }))
 vi.mock('../src/screens/DiagTab.jsx', () => ({ DiagTab: () => <div class="stub">Проверки</div> }))
 vi.mock('../src/screens/EventsTab.jsx', () => ({ EventsTab: () => <div class="stub">Что было</div> }))
 vi.mock('../src/screens/ManageTab.jsx', () => ({ ManageTab: () => <div class="stub">Настройки</div> }))
@@ -64,7 +66,7 @@ describe('v0.52: оболочка телефона', () => {
   it('не-админ: 4 вкладки, подписи полностью, ни «Все роутеры», ни «Роутеры»', async () => {
     mocks.routers = { routers: [R(2, 'Дача')] }
     const root = await mountAt('/miniapp/')
-    expect(barLabels(root)).toEqual(['Роутер', 'VPN-туннели', 'Проверки', 'Настройки'])
+    expect(barLabels(root)).toEqual(['Туннели', 'Маршруты', 'DNS', 'Настройки'])
     expect(root.textContent).not.toContain('Все роутеры')
     expect(root.querySelector('.router-strip')).toBe(null)
     expect(root.querySelector('.router-switch')).toBe(null)
@@ -74,14 +76,14 @@ describe('v0.52: оболочка телефона', () => {
 
   it('2–5 роутеров: полоса чипов, тревога первой, нажатие держит вкладку', async () => {
     mocks.routers = { routers: [R(2, 'Дача'), R(3, 'router4car4new', { status: 'alert' }), R(4, 'дача-северная')] }
-    const root = await mountAt('/miniapp/?router=2&tab=diag')
+    const root = await mountAt('/miniapp/?router=2&tab=routes')
     const chips = [...root.querySelectorAll('.router-strip .strip-chip')]
     expect(chips.map((c) => c.textContent.trim())).toEqual(['router4car4new', 'Дача', 'дача-северная'])
     expect(chips[0].querySelector('.strip-dot-danger')).toBeTruthy()
     expect(chips[1].getAttribute('aria-current')).toBe('page')
     await act(async () => chips[0].click())
     await flush()
-    expect(root.querySelector('.tabbar-item-active').textContent.trim()).toBe('Проверки')
+    expect(root.querySelector('.tabbar-item-active').textContent.trim()).toBe('Маршруты')
     expect(root.querySelector('.app-header-title').textContent).toBe('router4car4new')
     cleanup(root)
   })
@@ -89,7 +91,7 @@ describe('v0.52: оболочка телефона', () => {
   it('2–5 без ссылки: открывается роутер в тревоге', async () => {
     mocks.routers = { routers: [R(2, 'Дача'), R(3, 'Офис', { status: 'alert' })] }
     const root = await mountAt('/miniapp/')
-    expect(root.querySelector('.stub').textContent).toBe('router 3')
+    expect(root.querySelector('.stub').textContent).toBe('Туннели 3')
     cleanup(root)
   })
 
@@ -104,18 +106,20 @@ describe('v0.52: оболочка телефона', () => {
     cleanup(root)
   })
 
-  it('админ: Парк сразу, «Выбрать роутер» в шапке, полосы нет; 5 вкладок с роутером', async () => {
+  it('админ: Парк сразу, «Выбрать роутер» в шапке, полосы нет; кнопка «Парк» в шапке и 4 вкладки с роутером', async () => {
     mocks.session = { ok: true, is_admin: true, via: 'telegram' }
     mocks.routers = { routers: [R(2, 'Дача'), R(3, 'Офис')] }
     const root = await mountAt('/miniapp/')
     expect(root.querySelector('.stub-park')).toBeTruthy()
     expect(root.querySelector('.router-strip')).toBe(null)
     expect(root.querySelector('.tabbar')).toBe(null)
+    expect(root.querySelector('.app-header-park').textContent.trim()).toBe('Парк')
     await act(async () => root.querySelector('.router-switch').click())
     await flush()
     await act(async () => [...root.querySelectorAll('.overlay .fleet-row')][0].click())
     await flush()
-    expect(barLabels(root)).toEqual(['Парк', 'Роутер', 'VPN-туннели', 'Проверки', 'Настройки'])
+    expect(barLabels(root)).toEqual(['Туннели', 'Маршруты', 'DNS', 'Настройки'])
+    expect(root.querySelector('.app-header-park')).toBeTruthy()
     cleanup(root)
   })
   it('N2: молчащий роутер -- красная точка, но не окраска тревоги и не первый', async () => {

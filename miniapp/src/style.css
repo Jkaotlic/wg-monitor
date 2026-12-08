@@ -19,21 +19,21 @@
    исключений из семантических токенов больше нет.
    ============================================================ */
 :root {
-  /* Дизайн-система проекта Claude Design (screens/ui.css). Тема одна --
-     тёмная, и это решение: приложение открывают ночью и в дороге. Зеркало
-     PALETTE из theme.js; сверяется тестом theme.css.test.js. */
-  --bg: #0c1013;
-  --surf: #141a1f;
-  --surf2: #1b2229;
-  --ink: #eef3f5;
-  --dim: #8f9ea8;
-  --line: rgba(255,255,255,0.09);
-  --line2: rgba(255,255,255,0.05);
-  --sig: #c8f24a;
-  --ok: #5fd08a;
-  --warn: #ffbf3d;
-  --bad: #ff6a58;
-  --on-sig: #0d1204;
+  /* Успокоенная палитра: графит + небесно-голубой акцент для действий и
+     семантическое разделение цветов статуса (ok/warn/bad). Зеркало PALETTE
+     из theme.js; сверяется тестом theme.css.test.js. */
+  --bg: #0f1419;
+  --surf: #161d24;
+  --surf2: #1e2730;
+  --ink: #f1f5f8;
+  --dim: #94a3b8;
+  --line: rgba(255,255,255,0.08);
+  --line2: rgba(255,255,255,0.04);
+  --sig: #38bdf8;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --on-sig: #06131c;
 
   /* Псевдонимы прежних имён. Экраны переезжают на новые токены по одному, и
      до конца переезда обе системы имён обязаны показывать один цвет -- иначе
@@ -6067,4 +6067,158 @@ body {
 
 .router-actions .nav-card {
   min-height: 46px;
+}
+
+/* ============================================================
+   Unified Tunnels / DNS / Open Settings (v0.69 redesign)
+   ============================================================ */
+.status-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.status-strip-bad {
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+
+.status-strip-warn {
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--border));
+}
+
+.status-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.status-strip-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2) var(--sp-4);
+}
+
+.status-strip-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.status-strip-nums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.status-strip-sub {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: var(--lh-normal);
+}
+
+.tunnel-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+.tunnel-quick-actions > .btn {
+  flex: 1 1 160px;
+}
+
+.dns-split-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.dns-zone-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.dns-zone-row:last-child {
+  border-bottom: 0;
+}
+
+.dns-zone-label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.dns-zone-target {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text);
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.settings-panel {
+  margin-top: var(--sp-5);
+}
+
+.settings-panel-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.settings-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.app-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: none;
+}
+
+.app-header-park {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-header-park-active {
+  border-color: var(--accent);
+  color: var(--accent);
 }

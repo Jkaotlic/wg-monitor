@@ -38,7 +38,9 @@ vi.mock('../src/api.js', async (importOriginal) => {
 
 // Экраны вкладок и оверлеев -- заглушки: здесь проверяется оболочка, а не они.
 vi.mock('../src/screens/RouterDetail.jsx', () => ({ RouterDetail: ({ id }) => <div class="stub">Сейчас {id}</div> }))
-vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: () => <div class="stub">VPN-туннели</div> }))
+vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: ({ routerID }) => <div class="stub">Туннели {routerID}</div> }))
+vi.mock('../src/screens/RoutesTab.jsx', () => ({ RoutesTab: () => <div class="stub">Маршруты</div> }))
+vi.mock('../src/screens/DNSTab.jsx', () => ({ DNSTab: () => <div class="stub">DNS</div> }))
 vi.mock('../src/screens/DiagTab.jsx', () => ({ DiagTab: () => <div class="stub">Проверки</div> }))
 vi.mock('../src/screens/EventsTab.jsx', () => ({ EventsTab: () => <div class="stub">Что было</div> }))
 // С v0.47 админские куски -- слоты SettingsSections: заглушка их рисует.
@@ -186,13 +188,13 @@ describe('оболочка: веб-управление', () => {
 
   it('«назад» браузера возвращает прежнюю вкладку', async () => {
     const root = await mountAt('/dashboard/?router=2')
-    await act(async () => button(root, 'Проверки').click())
+    await act(async () => button(root, 'Маршруты').click())
     await flush()
-    expect(window.location.search).toBe('?router=2&tab=diag')
+    expect(window.location.search).toBe('?router=2&tab=routes')
     window.history.replaceState(null, '', '/dashboard/?router=2')
     await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
     await flush()
-    expect(root.textContent).toContain('Сейчас 2')
+    expect(root.textContent).toContain('Туннели 2')
     cleanup(root)
   })
 })
@@ -237,7 +239,7 @@ describe('личная ссылка и кука', () => {
     await flush()
     await flush()
     expect(mocks.redeems).toEqual(['raw-1'])
-    expect(root.textContent).toContain('Сейчас 2')
+    expect(root.textContent).toContain('Туннели 2')
     cleanup(root)
   })
 
@@ -282,7 +284,7 @@ describe('оболочка: Telegram', () => {
   it('нет «Выйти», адрес не меняется', async () => {
     const root = await mountAt('/miniapp/?router=2')
     expect(button(root, 'Выйти')).toBeUndefined()
-    await act(async () => button(root, 'Проверки').click())
+    await act(async () => button(root, 'Маршруты').click())
     await flush()
     expect(window.location.pathname + window.location.search).toBe('/miniapp/?router=2')
     cleanup(root)
@@ -295,13 +297,13 @@ describe('оболочка: Telegram', () => {
     await flush()
     expect(root.textContent).not.toContain('Токен доступа')
     expect(root.textContent).not.toContain('Сессия закончилась')
-    expect(root.textContent).toContain('Сейчас 2')
+    expect(root.textContent).toContain('Туннели 2')
     cleanup(root)
   })
 
   it('ссылка из тревоги: tab=routes открывается и в Telegram', async () => {
     const root = await mountAt('/miniapp/?router=2&tab=routes')
-    expect(root.querySelector('.app-body .stub').textContent).toBe('VPN-туннели')
+    expect(root.querySelector('.app-body .stub').textContent).toBe('Маршруты')
     cleanup(root)
   })
 

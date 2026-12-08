@@ -10,7 +10,9 @@ import { TrafficPath, pathLabel } from '../src/components/TrafficPath.jsx'
 // Доводка v0.52: схема пути трафика говорит состояние и скринридеру; пустого
 // экрана вместо вкладки не бывает; уровни заголовков не вложены h2 в h2.
 vi.mock('../src/screens/RouterDetail.jsx', () => ({ RouterDetail: ({ id }) => <div class="stub-router">router {id}</div> }))
-vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: () => <div class="stub-tunnels" /> }))
+vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: ({ routerID }) => <div class="stub-tunnels">tunnels {routerID}</div> }))
+vi.mock('../src/screens/RoutesTab.jsx', () => ({ RoutesTab: () => <div class="stub-routes" /> }))
+vi.mock('../src/screens/DNSTab.jsx', () => ({ DNSTab: () => <div class="stub-dns" /> }))
 vi.mock('../src/screens/ChecksTab.jsx', () => ({ ChecksTab: () => <div class="stub-checks" /> }))
 vi.mock('../src/screens/ManageTab.jsx', () => ({ ManageTab: () => <div class="stub-manage" /> }))
 vi.mock('../src/screens/ParkTab.jsx', () => ({ ParkTab: () => <div class="stub-park" /> }))
@@ -54,14 +56,14 @@ describe('TrafficPath: состояние -- в подписи и в текст�
   })
 })
 
-describe('TabBody: неизвестная вкладка -- «Роутер», а не пустой экран', () => {
+describe('TabBody: неизвестная вкладка -- «Туннели», а не пустой экран', () => {
   const routers = [{ id: 7, nickname: 'home', status: 'online' }]
   it.each(['nope', undefined, null, 'park'])('tab=%s', async (tab) => {
     const root = await mount(<TabBody nav={{ routerID: 7, tab, overlay: null, sheet: null }} dispatch={() => {}} routers={routers} isAdmin={false} />)
-    expect(root.querySelector('.stub-router')?.textContent).toBe('router 7')
+    expect(root.querySelector('.stub-tunnels')?.textContent).toBe('tunnels 7')
   })
   it('известные вкладки -- свои экраны', async () => {
-    for (const [tab, cls] of [['tunnels', '.stub-tunnels'], ['diag', '.stub-checks'], ['manage', '.stub-manage']]) {
+    for (const [tab, cls] of [['tunnels', '.stub-tunnels'], ['routes', '.stub-routes'], ['dns', '.stub-dns'], ['manage', '.stub-manage']]) {
       const root = await mount(<TabBody nav={{ routerID: 7, tab, overlay: null, sheet: null }} dispatch={() => {}} routers={routers} isAdmin={false} />)
       expect(root.querySelector(cls)).toBeTruthy()
     }

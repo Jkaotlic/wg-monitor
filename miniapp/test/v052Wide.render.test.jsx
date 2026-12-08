@@ -50,7 +50,7 @@ describe('v0.52: широкая раскладка', () => {
     mocks.session = { ok: true, is_admin: true, via: 'telegram' }
     mocks.routers = { routers: [R(2, 'Дача'), R(3, 'Офис')] }
     const root = await mountAt('/miniapp/?router=2')
-    expect(sideTabs(root)).toEqual(['Парк', 'Роутер', 'VPN-туннели', 'Проверки', 'Настройки'])
+    expect(sideTabs(root)).toEqual(['Парк', 'Туннели', 'Маршруты', 'DNS', 'Настройки'])
     expect(root.querySelector('.main-tabs')).toBe(null)
     expect(root.querySelector('.side-foot')?.textContent ?? '').not.toContain('Парк')
     expect(root.querySelector('.side-head').textContent).toContain('Роутеры парка')
@@ -68,9 +68,9 @@ describe('v0.52: широкая раскладка', () => {
   it('не-админ: заголовок списка «Мои роутеры», вкладка закрывает оверлей', async () => {
     mocks.session = { ok: true, is_admin: false, via: 'telegram' }
     mocks.routers = { routers: [R(2, 'Дача'), R(3, 'Офис')] }
-    const root = await mountAt('/miniapp/?router=2&open=routes')
+    const root = await mountAt('/miniapp/?router=2&open=agentcfg')
     expect(root.querySelector('.side-head').textContent).toContain('Мои роутеры')
-    await act(async () => [...root.querySelectorAll('.side-tabs .side-link')].find((b) => b.textContent.trim() === 'Проверки').click())
+    await act(async () => [...root.querySelectorAll('.side-tabs .side-link')].find((b) => b.textContent.trim() === 'DNS').click())
     await flush()
     expect(root.querySelector('.main .overlay')).toBe(null)
     cleanup(root)

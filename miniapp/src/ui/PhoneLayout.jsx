@@ -16,17 +16,19 @@ export function PhoneLayout({ nav, dispatch, routers, isAdmin, onLogout, refresh
   const mode = routerPickMode({ count: routers.length, isAdmin: Boolean(isAdmin) })
   const current = routers.find((r) => r.id === nav.routerID) ?? null
   const tabs = barTabs({ isAdmin: Boolean(isAdmin), routerID: nav.routerID })
+  const parkActive = Boolean(isAdmin) && nav.tab === PARK_TAB
   const title = current?.nickname ?? (isAdmin && mode === 'list' ? 'Выбрать роутер' : 'wg-monitor')
   const onPick = mode === 'list' && !home ? () => dispatch({ type: 'overlay', overlay: 'fleet' }) : null
-  const strip = mode === 'strip' && current && nav.tab !== PARK_TAB && !home
+  const strip = mode === 'strip' && current && !parkActive && !home
+  const onPark = isAdmin ? () => dispatch({ type: 'tab', tab: parkActive && current ? 'tunnels' : PARK_TAB }) : null
   return (
     <>
-      <Header title={title} onPick={onPick} onLogout={onLogout} />
+      <Header title={title} onPick={onPick} onLogout={onLogout} onPark={onPark} parkActive={parkActive} />
       {strip && <RouterStrip chips={stripChips(routers, current.id)} onPick={(id) => dispatch({ type: 'router', id, keepTab: true })} />}
       <div class="app-body">
         <TabBody nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} />
       </div>
-      {tabs.length > 1 && !home && <TabBar tabs={tabs} tab={nav.tab} onTab={(tab) => dispatch({ type: 'tab', tab })} />}
+      {tabs.length > 1 && !home && !parkActive && <TabBar tabs={tabs} tab={nav.tab} onTab={(tab) => dispatch({ type: 'tab', tab })} />}
       {nav.overlay && <OverlayHost nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} refreshRouters={refreshRouters} />}
       <SheetHost nav={nav} dispatch={dispatch} />
     </>

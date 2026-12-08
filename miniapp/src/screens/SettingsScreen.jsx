@@ -32,9 +32,10 @@ import {
 import { Section } from '../ui/Section.jsx'
 import { ManageGroup } from '../ui/ManageGroup.jsx'
 import { DataRow } from '../ui/DataRow.jsx'
+import { ListRow } from '../ui/ListRow.jsx'
 import { HooksRow } from './SignalSections.jsx'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
-import { manageAnchors, manageSection, manageSummaries, manageTones, versionsKnown } from '../manage.js'
+import { manageSection, manageSummaries, manageTones, versionsKnown } from '../manage.js'
 
 // Настройки роутера и обслуживание -- то, за чем оператор раньше шёл в бота.
 //
@@ -50,7 +51,7 @@ import { manageAnchors, manageSection, manageSummaries, manageTones, versionsKno
 // Обслуживание · Люди и уведомления · Роутер и агент · Опасное. Админские
 // куски вкладка вставляет слотами (serviceSlot, peopleSlot, agentSlot,
 // dangerSlot) -- так они стоят рядом с родственными, а не хвостом после справки.
-export function SettingsSections({ routerID, routerName = '', asleep, openSheet, openLayer, isAdmin = false, focusGroup = null, focusNonce = 0, serviceSlot = null, peopleSlot = null, agentSlot = null, dangerSlot = null }) {
+export function SettingsSections({ routerID, routerName = '', asleep, openSheet, openLayer, onOpenDiag, isAdmin = false, focusGroup = null, focusNonce = 0, serviceSlot = null, peopleSlot = null, agentSlot = null, dangerSlot = null }) {
   const deadline = { deadlineMs: asleep ? 6 * 60_000 : 90_000 }
   const [settings, setSettings] = useState(null)
   const [error, setError] = useState(null)
@@ -195,18 +196,6 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
     )
   }
 
-  // Какие разделы раскрыты (v0.52): по умолчанию свёрнуто всё; раздел по
-  // старой ссылке или возврату из слоя -- раскрыт, раздел с заботой -- сам.
-  const [openGroups, setOpenGroups] = useState(() => new Set([focusGroup].filter(Boolean)))
-  const setGroup = (group, on) =>
-    setOpenGroups((prev) => {
-      if (prev.has(group) === on) return prev
-      const next = new Set(prev)
-      if (on) next.add(group)
-      else next.delete(group)
-      return next
-    })
-  // Прокрутка -- после перерисовки: раскрытая группа должна успеть вырасти.
   const scrollTimer = useRef(null)
   useEffect(() => () => { if (scrollTimer.current) clearTimeout(scrollTimer.current) }, [])
   const scrollToAnchor = (id) => {
@@ -215,30 +204,13 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
   }
   useEffect(() => {
     if (!focusGroup) return
-    setGroup(focusGroup, true)
     scrollToAnchor(`mg-${focusGroup}`)
   }, [focusGroup, focusNonce])
 
-
   const known = versionsKnown(versions)
-  // «Роутер и агент» без настроек и без админского слота пуст (раздел не
-  // рисуется) -- чип к нему тоже не нужен.
-  const agentEmpty = !settings && !agentSlot
-  const anchors = manageAnchors({ isAdmin }).filter((a) => !(a.group === 'agent' && agentEmpty))
   const notes = manageSummaries({ settings, versions, showReboot, agentReady: settings ? agentReady : true, isAdmin })
   const tones = manageTones({ versions, showReboot, agentReady: settings ? agentReady : true })
-  const group = (id) => ({ id: `mg-${id}`, title: manageSection(id).title, note: notes[id], noteTone: tones[id], open: openGroups.has(id), onToggle: (o) => setGroup(id, o) })
-  // Группа с заботой раскрывается сама -- один раз, когда забота появилась;
-  // закрытую человеком обратно не открываем.
-  const autoOpened = useRef(new Set())
-  useEffect(() => {
-    for (const [group, tone] of Object.entries(tones)) {
-      if (tone && !autoOpened.current.has(group)) {
-        autoOpened.current.add(group)
-        setGroup(group, true)
-      }
-    }
-  }, [tones.service])
+  const group = (id) => ({ id: `mg-${id}`, title: manageSection(id).title, note: notes[id], noteTone: tones[id] })
   const runAudit = () => audit.run('version_audit', {}, deadline).then((res) => { if (res?.status === 'ok') loadVersions() })
   const auditBlock = (
     <>
@@ -275,22 +247,77 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
 
   return (
     <>
-      <nav class="manage-anchors" aria-label="Разделы «Настроек»">
-        {anchors.map((a) => (
-          <button
-            key={a.id}
-            type="button"
-            class="manage-anchor"
-            onClick={() => {
-              setGroup(a.group, true)
-              scrollToAnchor(a.id)
-            }}
-          >
-            {a.label}
-          </button>
-        ))}
-      </nav>
       <ErrorLine text={error} onRetry={load} />
+
+      <ManageGroup {...group('people')}>
+        <Section title="Уведомления">
+          <div class="card card-rows settings-card">
+            <div class="settings-toggle-row">
+              <DataRow
+                title="Уведомления о роутере"
+                value={settings?.notify_muted ? 'выключено' : 'включено'}
+                valueTone={settings?.notify_muted ? 'warn' : 'ok'}
+              />
+              <button
+                type="button"
+                class={settings?.notify_muted ? 'btn btn-ghost btn-row' : 'btn btn-danger btn-row'}
+                disabled={notifyBusy}
+                onClick={toggleNotify}
+              >
+                {notifyBusy ? 'Сохраняем…' : settings?.notify_muted ? 'Включить' : 'Выключить'}
+              </button>
+            </div>
+          </div>
+          {notifyError && <p class="state state-error">{notifyError}</p>}
+        </Section>
+        {peopleSlot}
+      </ManageGroup>
+
+      {onOpenDiag && (
+        <ManageGroup id="mg-diag" title="Диагностика и история" note="проверки, замеры IP и логи">
+          <ul class="card list-reset">
+            <ListRow title="Проверки и замеры IP" sub="Сверить туннели, WAN и логи" onClick={() => onOpenDiag('now')} />
+            <ListRow title="История событий" sub="Происшествия и ответы за неделю" onClick={() => onOpenDiag('history')} />
+          </ul>
+        </ManageGroup>
+      )}
+
+      <ManageGroup {...group('agent')}>
+        {settings && (settings.role === 'owner' || settings.role === 'admin') && (() => {
+          const panel = panelRow(settings)
+          return (
+            <Section title="Панель роутера">
+              <div class="card settings-card">
+                {panel.known ? (
+                  <button type="button" class="panel-open" onClick={() => openExternal(panel.url)}>
+                    <span class="panel-open-host">{panel.host}</span>
+                    <span class="panel-open-go">открыть ↗</span>
+                  </button>
+                ) : (
+                  <DataRow title="Панель роутера" value="адрес не сохранён" valueTone="muted" />
+                )}
+              </div>
+              {panel.hint && <p class="hint">{panel.hint}</p>}
+            </Section>
+          )
+        })()}
+        {agentSlot}
+        {settings && (
+          <Section title="Опрос и тревоги">
+            <div class="card card-rows">
+              {thresholdRows(settings).map((r) => (
+                <DataRow key={r.key} title={r.title} code={r.code} value={r.value} />
+              ))}
+              <HooksRow routerID={routerID} />
+              <p class="card-foot">
+                {isAdmin
+                  ? 'Пороги задаются в конфигурации сервера.'
+                  : 'Эти числа меняет администратор.'}
+              </p>
+            </div>
+          </Section>
+        )}
+      </ManageGroup>
 
       <ManageGroup {...group('service')}>
         {known || newsRows.length > 0 ? (
@@ -489,98 +516,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
         {serviceSlot}
       </ManageGroup>
 
-      <ManageGroup {...group('people')}>
-        <Section title="Уведомления">
-          <div class="card card-rows settings-card">
-            <DataRow
-              title="Писать мне об этом роутере"
-              value={settings?.notify_muted ? 'выключено' : 'включено'}
-              valueTone={settings?.notify_muted ? 'warn' : 'ok'}
-            />
-            <p class="card-foot">
-              {settings?.notify_muted
-                ? 'Бот молчит об этом роутере. О поломке вы узнаете, только сами открыв приложение.'
-                : 'Бот напишет вам в личку, когда с роутером что-то случится.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            class={settings?.notify_muted ? 'btn btn-ghost btn-wide' : 'btn btn-danger btn-wide'}
-            disabled={notifyBusy}
-            onClick={toggleNotify}
-          >
-            {notifyBusy ? 'Сохраняем…' : settings?.notify_muted ? 'Снова уведомлять' : 'Выключить уведомления'}
-          </button>
-          {notifyError && <p class="state state-error">{notifyError}</p>}
-        </Section>
-        {peopleSlot}
-      </ManageGroup>
-
-      <ManageGroup {...group('agent')}>
-        {settings && (settings.role === 'owner' || settings.role === 'admin') && (() => {
-          const panel = panelRow(settings)
-          return (
-            <Section title="Панель роутера">
-              <div class="card settings-card">
-                {panel.known ? (
-                  <button type="button" class="panel-open" onClick={() => openExternal(panel.url)}>
-                    <span class="panel-open-host">{panel.host}</span>
-                    <span class="panel-open-go">открыть ↗</span>
-                  </button>
-                ) : (
-                  <DataRow title="Панель роутера" value="адрес не сохранён" valueTone="muted" />
-                )}
-              </div>
-              {panel.known ? (
-                <p class="hint">
-                  {panel.hint ? `Адрес частный: ${panel.hint}. ` : ''}Панель спросит свой логин и пароль — мы их не знаем и не храним.
-                </p>
-              ) : (
-                <p class="hint">{panel.hint}</p>
-              )}
-            </Section>
-          )
-        })()}
-
-        {settings && (
-          <Section title="Опрос и тревоги">
-            <div class="card card-rows">
-              {thresholdRows(settings).map((r) => (
-                <DataRow key={r.key} title={r.title} code={r.code} value={r.value} />
-              ))}
-              <HooksRow routerID={routerID} />
-              <p class="card-foot">
-                {isAdmin
-                  ? 'Эти числа живут в настройках сервера и меняются там, в приложении их не поменять. Здесь они показаны, чтобы было видно, через сколько придёт тревога.'
-                  : 'Эти числа меняет администратор. Здесь они показаны, чтобы было видно, через сколько придёт тревога.'}
-              </p>
-            </div>
-          </Section>
-        )}
-        {agentSlot}
-      </ManageGroup>
-
       {dangerSlot && <ManageGroup {...group('danger')}>{dangerSlot}</ManageGroup>}
-
-      <Section title="Что умеет приложение">
-        <div class="card card-rows">
-          <p class="card-foot">
-            <b>Роутер</b> — работает ли обход прямо сейчас и что с ним не так; при тревоге здесь же «Починить».{' '}
-            <b>VPN-туннели</b> — какой VPN-туннель несёт трафик, кто подхватит, «Новый VPN-туннель» и маршруты.{' '}
-            <b>Проверки</b> — спросить роутер заново, адрес выхода, проверка связи, осмотр изнутри; «Что было» — происшествия за неделю.{' '}
-            <b>Настройки</b> — обслуживание и перезагрузка, уведомления и доступ, панель роутера и агент.
-            {isAdmin && (
-              <>
-                {' '}<b>Парк</b> — все роутеры сразу: обновления агентов, новый роутер, свои серверы и бэкенд.
-              </>
-            )}
-          </p>
-          <p class="card-foot">
-            Уведомления остаются у бота: приложение не может разбудить того, кто его не открыл.
-            Тревога придёт в чат, а из неё кнопка ведёт сюда.
-          </p>
-        </div>
-      </Section>
     </>
   )
 }

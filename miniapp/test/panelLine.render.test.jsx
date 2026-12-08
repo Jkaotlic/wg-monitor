@@ -98,11 +98,10 @@ describe('адрес панели под именем роутера', () => {
 })
 
 describe('пятая вкладка', () => {
-  it('нижняя панель: «Настройки» последней', async () => {
+  it('нижняя панель: 4 вкладки, «Настройки» последней', async () => {
     const root = await mount(<TabBar tabs={TABS} tab="manage" onTab={() => {}} />)
     const items = [...root.querySelectorAll('.tabbar-item')].map((b) => b.textContent)
-    // v0.52: четыре вкладки по задаче, подписи полностью.
-    expect(items).toEqual(['Роутер', 'VPN-туннели', 'Проверки', 'Настройки'])
+    expect(items).toEqual(['Туннели', 'Маршруты', 'DNS', 'Настройки'])
     expect(root.querySelector('.tabbar-item-active').textContent).toBe('Настройки')
     cleanup(root)
   })

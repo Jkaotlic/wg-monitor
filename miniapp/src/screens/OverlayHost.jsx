@@ -1,6 +1,6 @@
 import { FleetOverlay } from './FleetOverlay.jsx'
-import { RoutesTab } from './RoutesTab.jsx'
 import { RepairScreen } from './RepairScreen.jsx'
+import { ChecksTab } from './ChecksTab.jsx'
 import { lazy } from 'preact/compat'
 import { LazyScreen } from '../ui/LazyScreen.jsx'
 import { SELFHOSTED_TEXTS } from '../selfhostedForm.js'
@@ -215,31 +215,22 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
           pinned={navPinned(nav)}
         />
       )
-    case 'routes':
-    case 'routeadd':
-    case 'routepick': {
-      const routesParams = nav.overlay === 'routes' ? params : params.returnParams ?? {}
-      const fromTunnel = routesParams.returnTo === 'tunnel'
+    case 'repair':
+      return <RepairScreen key={nav.routerID} routerID={nav.routerID} checkName={params.checkName ?? ''} lineName={params.lineName ?? ''} onClose={close} />
+    case 'diag':
       return (
-        <Overlay key={nav.routerID} title="Маршруты" backLabel={fromTunnel ? 'VPN-туннель' : routesParams.returnTo === 'router' ? 'Роутер' : 'VPN-туннели'} onBack={nav.overlay === 'routes' ? () => dispatch({ type: 'back' }) : toParent}>
-          {/* rebindFrom -- VPN-туннель, с экрана которого пришли переносить
-              правила: «Маршруты» сами откроют выбор цели. */}
-          <RoutesTab
-            key={nav.routerID}
+        <Overlay key={nav.routerID} title="Проверки и события" backLabel="Настройки" onBack={toManage}>
+          <ChecksTab
             routerID={nav.routerID}
+            routerName={current?.nickname}
             asleep={asleep}
+            isAdmin={isAdmin}
             openSheet={openSheet}
-            rebindFrom={routesParams.rebindFrom ?? ''}
-            layer={nav.overlay}
-            layerParams={params}
-            openLayer={(overlay, p) => dispatch({ type: 'overlay', overlay, params: p })}
-            closeLayer={toParent}
+            view={nav.diagView ?? 'now'}
+            onView={(view) => dispatch({ type: 'diagView', view })}
           />
         </Overlay>
       )
-    }
-    case 'repair':
-      return <RepairScreen key={nav.routerID} routerID={nav.routerID} checkName={params.checkName ?? ''} lineName={params.lineName ?? ''} onClose={close} />
     // Настройки агента, подключение агента, сброс DNS и пакеты лежат слоем
     // глубже «Управления»: закрытие возвращает во вкладку, а не на «Сейчас».
     case 'agentcfg':
@@ -279,7 +270,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
         )
       }
       const Screen = nav.overlay === 'porthop' ? PorthopScreen : SpaceScreen
-      return <Screen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={params.returnTo === 'router' ? close : toManage} />
+      return <Screen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={params.returnTo === 'tunnels' || params.returnTo === 'router' ? close : toManage} />
     }
     default:
       return null

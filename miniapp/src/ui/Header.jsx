@@ -2,7 +2,7 @@
 // (6+ роутеров, админ) имя -- кнопка «▾»; без выбора (один роутер, 2–5 --
 // там выбирает полоса под шапкой) -- просто имя. «Все роутеры» больше нет.
 // «Выйти» -- только в веб-управлении.
-export function Header({ title, onPick, onLogout }) {
+export function Header({ title, onPick, onLogout, onPark, parkActive = false }) {
   return (
     <div class="app-header">
       {onPick ? (
@@ -15,11 +15,23 @@ export function Header({ title, onPick, onLogout }) {
       ) : (
         <span class="app-header-title" title={title}>{title}</span>
       )}
-      {onLogout && (
-        <button type="button" class="app-header-fleet app-header-logout" onClick={onLogout}>
-          Выйти
-        </button>
-      )}
+      <div class="app-header-actions">
+        {onPark && (
+          <button
+            type="button"
+            class={`app-header-park${parkActive ? ' app-header-park-active' : ''}`}
+            aria-pressed={parkActive ? 'true' : 'false'}
+            onClick={onPark}
+          >
+            Парк
+          </button>
+        )}
+        {onLogout && (
+          <button type="button" class="app-header-fleet app-header-logout" onClick={onLogout}>
+            Выйти
+          </button>
+        )}
+      </div>
     </div>
   )
 }

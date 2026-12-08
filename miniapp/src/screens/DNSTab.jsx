@@ -1,0 +1,200 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { fetchRouter, fetchRouterChecks } from '../api.js'
+import { dnsSplitView } from '../dnsSplit.js'
+import { isStale } from '../staleness.js'
+import { agoText } from '../when.js'
+import { recentRouteSnapshot } from '../routes.js'
+import { Section } from '../ui/Section.jsx'
+import { DataRow } from '../ui/DataRow.jsx'
+import { StateTag } from '../ui/StateTag.jsx'
+import { ErrorLine } from '../ui/ErrorLine.jsx'
+import { Quoted } from '../ui/Q.jsx'
+import { NativeDNSSection } from './SignalSections.jsx'
+import { DNSResetBody } from './DNSResetScreen.jsx'
+
+const RKN_LABEL = {
+  clean: 'чист',
+  suspect: 'подмена DNS',
+  'n/a': 'не проверено',
+}
+
+function dnsOverallState({ silent, dnsCheck, ruCheck, split }) {
+  if (silent) return { tone: 'warn', label: 'Роутер молчит — данные устарели' }
+  if (dnsCheck?.status === 'fail' || ruCheck?.status === 'fail' || split.resolves?.tone === 'warn') {
+    return { tone: 'danger', label: 'Есть проблемы с DNS' }
+  }
+  const hasSplitWarn = split.rows?.some((r) => r.tone === 'warn') || split.route?.tone === 'warn'
+  if (hasSplitWarn || dnsCheck?.details?.unverified || ruCheck?.details?.unverified) {
+    return { tone: 'warn', label: 'Раздельный DNS требует внимания' }
+  }
+  if (!dnsCheck && split.missing) {
+    return { tone: 'warn', label: 'Данных по DNS ещё нет' }
+  }
+  return { tone: 'ok', label: 'Раздельный DNS работает' }
+}
+
+function endpointRow(ep, idx) {
+  const proto = String(ep.type ?? '').toUpperCase()
+  const title = ep.target || ep.host || 'DNS-сервер'
+  if (ep.skipped) {
+    return {
+      key: `${title}:${idx}`,
+      dot: undefined,
+      title,
+      code: proto,
+      value: 'пропущен',
+      sub: ep.skip_reason || 'интерфейс не активен',
+      tone: undefined,
+    }
+  }
+  if (!ep.reachable) {
+    return {
+      key: `${title}:${idx}`,
+      dot: 'danger',
+      title,
+      code: proto,
+      value: 'не отвечает',
+      sub: ep.err || undefined,
+      tone: 'danger',
+    }
+  }
+  const rkn = ep.rkn_status || 'n/a'
+  const tone = rkn === 'suspect' ? 'danger' : rkn === 'clean' ? undefined : 'warn'
+  return {
+    key: `${title}:${idx}`,
+    dot: rkn === 'suspect' ? 'danger' : rkn === 'clean' ? 'ok' : 'warn',
+    title,
+    code: proto,
+    value: RKN_LABEL[rkn] ?? 'отвечает',
+    tone,
+  }
+}
+
+export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = false, openSheet, onOpenSites }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const aliveRef = useRef(true)
+  const seqRef = useRef(0)
+
+  useLayoutEffect(
+    () => () => {
+      aliveRef.current = false
+      seqRef.current++
+    },
+    [],
+  )
+
+  function load() {
+    const seq = ++seqRef.current
+    setBusy(true)
+    return Promise.all([fetchRouter(routerID), fetchRouterChecks(routerID)])
+      .then(([r, c]) => {
+        if (!aliveRef.current || seq !== seqRef.current) return
+        setData({ router: r?.router ?? null, checks: c?.checks ?? [] })
+        setError(null)
+      })
+      .catch(() => {
+        if (aliveRef.current && seq === seqRef.current) setError('Не удалось прочитать состояние DNS.')
+      })
+      .finally(() => {
+        if (aliveRef.current && seq === seqRef.current) setBusy(false)
+      })
+  }
+
+  useEffect(() => {
+    setData(null)
+    setError(null)
+    load()
+    return () => {
+      seqRef.current++
+    }
+  }, [routerID])
+
+  if (data == null) {
+    return error ? <div class="screen"><ErrorLine text={error} onRetry={load} /></div> : <p class="state">Загрузка…</p>
+  }
+
+  const checks = data.checks
+  const silent = isStale(data.router)
+  const age = data.router?.last_seen_age_sec
+  const dnsCheck = checks.find((c) => c.check_name === 'dns')
+  const ruCheck = checks.find((c) => c.check_name === 'dns_ru')
+  const guardCheck = checks.find((c) => c.check_name === 'resolver_guard')
+  const split = dnsSplitView(checks, { silent, agentVersion: data.router?.agent_version })
+  const overall = dnsOverallState({ silent, dnsCheck, ruCheck, split })
+  const endpoints = Array.isArray(dnsCheck?.details?.endpoints_detail) ? dnsCheck.details.endpoints_detail : []
+  const snapshot = recentRouteSnapshot(routerID)
+
+  return (
+    <div class="screen dns-tab">
+      <div class="router-header">
+        <h1 class="screen-title">DNS</h1>
+        <button type="button" class="btn btn-ghost" disabled={busy} onClick={load}>
+          {busy ? 'Обновляем…' : 'Обновить'}
+        </button>
+      </div>
+      <ErrorLine text={error ? 'Не удалось обновить DNS — показано то, что было.' : ''} onRetry={load} />
+
+      <div class={`status-strip${overall.tone === 'danger' ? ' status-strip-bad' : overall.tone === 'warn' ? ' status-strip-warn' : ''}`}>
+        <div class="status-strip-head">
+          <StateTag tone={overall.tone === 'ok' ? 'ok' : overall.tone}>{overall.label}</StateTag>
+          {age != null && <span class="status-strip-nums">{agoText(age)} назад</span>}
+        </div>
+        {guardCheck && (
+          <p class="status-strip-sub">
+            Сторож DNS: {guardCheck.status === 'ok' ? 'следит' : guardCheck.details?.error || guardCheck.status}
+          </p>
+        )}
+      </div>
+
+      <Section title="Раздельный DNS по доменным зонам">
+        <div class="card dns-split-card">
+          {split.missing && <p class="card-foot">{split.note}</p>}
+          {split.rows.map((r) => (
+            <div key={r.key} class="dns-zone-row">
+              <div class="dns-zone-label">
+                {r.tone !== 'muted' && <span class={`dot dot-${r.tone === 'warn' ? 'warn' : 'ok'}`} aria-hidden="true" />}
+                <span>{r.lead}</span>
+              </div>
+              <span class="dns-zone-target">{r.zones}</span>
+            </div>
+          ))}
+          {split.route && (
+            <p class={`card-foot${split.route.tone === 'warn' ? ' card-foot-bad' : ''}`}>
+              <Quoted text={split.route.text} />
+            </p>
+          )}
+          {ruCheck?.details?.error && (
+            <p class="card-foot card-foot-bad">Русские DNS-апстримы: {ruCheck.details.error}</p>
+          )}
+          {split.resolves && <p class="card-foot card-foot-bad">{split.resolves.text}</p>}
+        </div>
+        {onOpenSites && (
+          <button type="button" class="btn btn-ghost btn-wide" style="margin-top:8px" onClick={onOpenSites}>
+            Проверить конкретный сайт в Маршрутах
+          </button>
+        )}
+      </Section>
+
+      {endpoints.length > 0 && (
+        <Section title="Серверы DNS на роутере">
+          <div class="card card-rows">
+            {endpoints.map(endpointRow).map((r) => (
+              <DataRow key={r.key} dot={r.dot} title={r.title} code={r.code} value={r.value} valueSub={r.sub} valueTone={r.tone} />
+            ))}
+            {dnsCheck?.details?.error && <p class="card-foot card-foot-bad">{dnsCheck.details.error}</p>}
+          </div>
+        </Section>
+      )}
+
+      <NativeDNSSection routerID={routerID} tunnels={snapshot?.tunnels ?? []} />
+
+      {isAdmin && (
+        <Section title="Эталонный и резервный DNS">
+          <DNSResetBody routerID={routerID} routerName={routerName} asleep={asleep} openSheet={openSheet} showTitle={false} onApplied={load} />
+        </Section>
+      )}
+    </div>
+  )
+}

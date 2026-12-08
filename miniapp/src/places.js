@@ -7,15 +7,15 @@ import { DIAG_SECTIONS } from './diag.js'
 // экранов. Тест сверяет, что каждое место существует.
 export const PLACES = {
   access: { tab: 'manage', section: 'people', item: 'Доступ', owner: 'screens/AccessSection.jsx' },
-  notifyMe: { tab: 'manage', section: 'people', item: 'Писать мне об этом роутере', owner: 'screens/SettingsScreen.jsx' },
+  notifyMe: { tab: 'manage', section: 'people', item: 'Уведомления о роутере', owner: 'screens/SettingsScreen.jsx' },
   service: { tab: 'manage', section: 'service' },
   agentConn: { tab: 'manage', section: 'agent', item: 'Подключение агента', owner: 'screens/RouterAdminSections.jsx' },
-  inspect: { tab: 'diag', section: 'inspect', item: 'Осмотреть роутер', owner: 'screens/CheckToolsSections.jsx' },
+  inspect: { tab: 'manage', sectionTitle: 'Диагностика и история', item: 'Проверки и замеры IP', owner: 'screens/SettingsScreen.jsx' },
   browser: { tab: 'park', sectionTitle: 'Серверы', item: 'Открыть в браузере', owner: 'screens/ParkSection.jsx' },
   vps: { tab: 'park', sectionTitle: 'Серверы', item: 'Свои VPS', owner: 'screens/ParkSection.jsx' },
   newTunnel: { tab: 'tunnels', item: 'Новый VPN-туннель', owner: 'screens/TunnelsTab.jsx', item2: 'Откуда взять конфиг', owner2: 'configSources.js' },
-  routes: { tab: 'tunnels', item: 'Маршруты: куда идёт трафик', owner: 'screens/TunnelsTab.jsx' },
-  dnsSplit: { tab: 'diag', sectionTitle: 'Раздельный DNS', owner: 'screens/DiagTab.jsx' },
+  routes: { tab: 'routes', owner: 'screens/RoutesTab.jsx' },
+  dnsSplit: { tab: 'dns', owner: 'screens/DNSTab.jsx' },
   forgetPassword: { tab: 'park', item: 'Забыть пароль', owner: 'screens/ParkSection.jsx' },
 }
 

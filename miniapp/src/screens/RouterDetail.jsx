@@ -141,7 +141,7 @@ function CommandButton({ routerID, action, args = {}, label, busyLabel, mutating
 // Повторять её объяснение слово в слово двумя блоками ниже -- это не
 // «подчеркнуть», а заставить прочитать одно и то же дважды и потерять время
 // в тот момент, когда его меньше всего.
-function IncidentCard({ routerID, incident, onUpdate, asleep, onDone, openSheet, whySuppressed = false, tunnels = [], primary = false, onRepair }) {
+export function IncidentCard({ routerID, incident, onUpdate, asleep, onDone, openSheet, whySuppressed = false, tunnels = [], primary = false, onRepair }) {
   const [expanded, setExpanded] = useState(false)
   const [history, setHistory] = useState(null)
   const [historyTruncated, setHistoryTruncated] = useState(false)

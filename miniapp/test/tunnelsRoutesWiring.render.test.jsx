@@ -35,28 +35,27 @@ async function draw(vnode) {
   return root
 }
 
-describe('VPN-туннели → перенос в «Маршрутах»', () => {
-  it('вкладка открывает «Маршруты» с VPN-туннелем для переноса; id в адрес не пишется', async () => {
+describe('VPN-туннели → перенос во вкладке «Маршруты»', () => {
+  it('кнопка открывает вкладку «Маршруты» с VPN-туннелем для переноса; id в адрес не пишется', async () => {
     const sent = []
     const root = await draw(<TabBody nav={base} dispatch={(a) => sent.push(a)} routers={ROUTERS} isAdmin={false} />)
     expect(mocks.props.tunnels.routesOpen).toBe(false)
     mocks.props.tunnels.onOpenRebind('nwg1')
-    // v0.52: «Маршруты» вернут на экран VPN-туннеля, откуда пришли.
     const params = { rebindFrom: 'nwg1', returnTo: 'tunnel', returnParams: { tunnelID: 'nwg1' } }
     expect(sent).toEqual([{ type: 'overlay', overlay: 'routes', params }])
     const next = navReducer(base, sent[0])
-    expect(next).toEqual({ ...base, overlay: 'routes', overlayParams: params })
-    expect(urlFromNav(next)).toBe('?router=7&tab=tunnels&open=routes')
+    expect(next).toEqual({ routerID: 7, tab: 'routes', overlay: null, sheet: null, overlayParams: params })
+    expect(urlFromNav(next)).toBe('?router=7&tab=routes')
     await act(async () => render(<TabBody nav={next} dispatch={() => {}} routers={ROUTERS} isAdmin={false} />, root))
-    expect(mocks.props.tunnels.routesOpen).toBe(true)
+    expect(mocks.props.routes.rebindFrom).toBe('nwg1')
     render(null, root)
   })
 
-  it('слой «Маршруты» передаёт VPN-туннель; без параметров -- пусто', async () => {
-    let root = await draw(<OverlayHost nav={{ ...base, overlay: 'routes', overlayParams: { rebindFrom: 'nwg1' } }} dispatch={() => {}} routers={ROUTERS} isAdmin={false} />)
+  it('TabBody на вкладке routes передаёт VPN-туннель; без параметров -- пусто', async () => {
+    let root = await draw(<TabBody nav={{ ...base, tab: 'routes', overlayParams: { rebindFrom: 'nwg1' } }} dispatch={() => {}} routers={ROUTERS} isAdmin={false} />)
     expect(mocks.props.routes.rebindFrom).toBe('nwg1')
     render(null, root)
-    root = await draw(<OverlayHost nav={{ ...base, overlay: 'routes' }} dispatch={() => {}} routers={ROUTERS} isAdmin={false} />)
+    root = await draw(<TabBody nav={{ ...base, tab: 'routes' }} dispatch={() => {}} routers={ROUTERS} isAdmin={false} />)
     expect(mocks.props.routes.rebindFrom).toBe('')
     render(null, root)
   })

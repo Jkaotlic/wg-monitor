@@ -38,20 +38,21 @@ export function navFromURL(search, routerIDs = [], { isAdmin = false, routers = 
   if (state.routerID == null) return state
   if (TABS.includes(tab)) {
     state.tab = tab
-    if (diagViewFor(rawTab)) state.diagView = 'history'
+    if (rawTab === 'diag' || rawTab === 'events') {
+      state.overlay = 'diag'
+      if (diagViewFor(rawTab)) state.diagView = 'history'
+    }
   }
-  // Настройки и «Обслуживание» стали вкладкой «Управление»: старая ссылка из
-  // уведомления открывает её, а не пустой экран.
+  // Старые ссылки из уведомлений (?open=routes, ?open=dnsreset, ?open=settings, ?open=admin)
+  // открывают соответствующую новую вкладку, а не потерянный слой.
   if (OVERLAY_TABS[open]) {
     state.tab = OVERLAY_TABS[open]
-    if (MANAGE_FOCUS[open]) state.manageFocus = MANAGE_FOCUS[open]
+    state.overlay = null
+    if ('diagView' in state) delete state.diagView
+    if (state.tab === 'manage' && MANAGE_FOCUS[open]) state.manageFocus = MANAGE_FOCUS[open]
     return state
   }
-  state.overlay = deepLinkOverlay(search ?? '', state)
-  // «Маршруты» -- слой вкладки «VPN-туннели» (подпись «назад» -- она): ссылка
-  // без вкладки, а равно и со «Роутером», встаёт на неё, иначе «назад» вёл бы
-  // на другую вкладку, чем обещает подпись.
-  if (state.overlay === 'routes') state.tab = 'tunnels'
+  if (!state.overlay) state.overlay = deepLinkOverlay(search ?? '', state)
   return state
 }
 
@@ -76,7 +77,11 @@ export function urlFromNav(nav) {
   }
   const params = new URLSearchParams()
   params.set('router', String(nav.routerID))
-  if (nav.tab && nav.tab !== 'router') params.set('tab', nav.tab === 'diag' && nav.diagView === 'history' ? 'events' : nav.tab)
-  if (open) params.set('open', open)
+  if (nav.overlay === 'diag') {
+    params.set('tab', nav.diagView === 'history' ? 'events' : 'diag')
+  } else {
+    if (nav.tab && nav.tab !== 'tunnels') params.set('tab', nav.tab)
+    if (open) params.set('open', open)
+  }
   return '?' + params.toString()
 }

@@ -14,7 +14,9 @@ vi.mock('../src/api.js', async (importOriginal) => ({
 }))
 
 vi.mock('../src/screens/RouterDetail.jsx', () => ({ RouterDetail: ({ id }) => <div class="stub">Сейчас {id}</div> }))
-vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: () => <div class="stub">туннели</div> }))
+vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: ({ routerID }) => <div class="stub">Туннели {routerID}</div> }))
+vi.mock('../src/screens/RoutesTab.jsx', () => ({ RoutesTab: () => <div class="stub">маршруты</div> }))
+vi.mock('../src/screens/DNSTab.jsx', () => ({ DNSTab: () => <div class="stub">dns</div> }))
 vi.mock('../src/screens/DiagTab.jsx', () => ({ DiagTab: () => <div class="stub">проверки</div> }))
 vi.mock('../src/screens/EventsTab.jsx', () => ({ EventsTab: () => <div class="stub">события</div> }))
 // С v0.47 админские куски -- слоты SettingsSections: заглушка их рисует.
@@ -112,11 +114,11 @@ describe('широкая раскладка в браузере', () => {
     await flush()
     expect(root.querySelector('.main-head-name').textContent).toBe('Дача')
     expect(root.querySelector('.main-tabs')).toBe(null)
-    // Админу первой -- «Парк»; подписи по задаче, «VPN-туннели» полностью.
-    expect(sideTabs(root)).toEqual(['Парк', 'Роутер', 'VPN-туннели', 'Проверки', 'Настройки'])
-    expect(root.querySelector('.side-tabs .side-link-active').textContent.trim()).toBe('Роутер')
+    // Админу первой -- «Парк»; затем 4 вкладки роутера.
+    expect(sideTabs(root)).toEqual(['Парк', 'Туннели', 'Маршруты', 'DNS', 'Настройки'])
+    expect(root.querySelector('.side-tabs .side-link-active').textContent.trim()).toBe('Туннели')
     expect(row.getAttribute('aria-current')).toBe('page')
-    expect(root.textContent).toContain('Сейчас 2')
+    expect(root.textContent).toContain('Туннели 2')
     expect(window.location.search).toBe('?router=2')
     cleanup(root)
   })
@@ -126,10 +128,10 @@ describe('широкая раскладка в браузере', () => {
     const root = await mountAt('/dashboard/?router=2&open=agentcfg')
     expect(root.querySelector('main .stub-agentcfg')).toBeTruthy()
     expect(root.querySelector('aside.side')).toBeTruthy()
-    await act(async () => button(root.querySelector('.side-tabs'), 'Проверки').click())
+    await act(async () => button(root.querySelector('.side-tabs'), 'Маршруты').click())
     await flush()
     expect(root.querySelector('.stub-agentcfg')).toBe(null)
-    expect(window.location.search).toBe('?router=2&tab=diag')
+    expect(window.location.search).toBe('?router=2&tab=routes')
     cleanup(root)
   })
 

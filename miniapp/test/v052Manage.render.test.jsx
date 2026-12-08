@@ -45,15 +45,16 @@ beforeEach(() => {
   mocks.settingsFn = null
 })
 
-const groups = (root) => [...root.querySelectorAll('details.manage-group')].map((d) => d.id)
-const titles = (root) => [...root.querySelectorAll('details.manage-group .manage-group-title')].map((t) => t.textContent)
+const groups = (root) => [...root.querySelectorAll('.settings-panel.manage-group')].map((d) => d.id)
+const titles = (root) => [...root.querySelectorAll('.settings-panel.manage-group .manage-group-title')].map((t) => t.textContent)
 
-describe('v0.52: «Настройки» -- четыре раздела', () => {
-  it('админ: четыре раздела, всё свёрнуто без заботы, лаймов нет', async () => {
+describe('открытый каталог «Настроек»', () => {
+  it('админ: все группы открыты сразу без чипов-якорей и без справки «Что умеет»', async () => {
     const root = await manage(true)
-    expect(groups(root)).toEqual(['mg-service', 'mg-people', 'mg-agent', 'mg-danger'])
-    expect(titles(root)).toEqual(['Обслуживание', 'Люди и уведомления', 'Роутер и агент', 'Опасное'])
-    expect([...root.querySelectorAll('details.manage-group')].every((d) => !d.open)).toBe(true)
+    expect(groups(root)).toEqual(['mg-people', 'mg-agent', 'mg-service', 'mg-danger'])
+    expect(titles(root)).toEqual(['Люди и уведомления', 'Роутер и агент', 'Обслуживание', 'Опасное'])
+    expect(root.querySelector('details.manage-group')).toBe(null)
+    expect(root.querySelector('.manage-anchors')).toBe(null)
     expect(root.querySelectorAll('.btn-primary')).toHaveLength(0)
     expect(root.querySelector('details.danger-zone')).toBe(null)
     cleanup(root)
@@ -65,7 +66,7 @@ describe('v0.52: «Настройки» -- четыре раздела', () => {
       expect(button(service, t), t).toBeTruthy()
     }
     expect(button(service, 'Перезапустить HydraRoute')).toBeUndefined()
-    expect(root.querySelector('#mg-people').textContent).toContain('Писать мне об этом роутере')
+    expect(root.querySelector('#mg-people').textContent).toContain('Уведомления о роутере')
     expect(root.querySelector('#mg-people #mg-access')).toBeTruthy()
     const agent = root.querySelector('#mg-agent')
     expect(agent.textContent).toContain('Панель роутера')
@@ -92,31 +93,17 @@ describe('v0.52: «Настройки» -- четыре раздела', () => {
     expect(root.textContent).toContain('Эти числа меняет администратор')
     cleanup(root)
   })
-  it('справка -- под новую схему, Парк админу', async () => {
+  it('справка «Что умеет приложение» удалена для краткости', async () => {
     const admin = await manage(true)
-    const help = [...admin.querySelectorAll('.section')].find((s) => s.textContent.startsWith('Что умеет приложение'))
-    for (const w of ['Роутер', 'VPN-туннели', 'Проверки', 'Настройки', 'Парк']) expect(help.textContent).toContain(w)
-    expect(help.textContent).not.toContain('Управление')
+    expect(admin.textContent).not.toContain('Что умеет приложение')
     cleanup(admin)
     const owner = await manage(false)
     expect(owner.textContent).not.toContain('Парк —')
     cleanup(owner)
   })
-  // Перенесено из v050Manage.render.test.jsx (механика прежняя, разделы новые).
-  it('чип раскрывает свой раздел', async () => {
-    const root = await manage(true)
-    const chips = [...root.querySelectorAll('.manage-anchors .manage-anchor')].map((b) => b.textContent)
-    expect(chips).toEqual(['Обслуживание', 'Люди', 'Роутер и агент', 'Опасное'])
-    await act(async () => button(root.querySelector('.manage-anchors'), 'Люди').click())
-    await flush()
-    expect(root.querySelector('#mg-people').open).toBe(true)
-    cleanup(root)
-  })
-  it('забота раскрывает «Обслуживание» и красит итог: прошивка -- danger, перезагрузка -- warn', async () => {
+  it('усталость/прошивка красит итог «Обслуживания»: прошивка -- danger, перезагрузка -- warn', async () => {
     mocks.versions = { installed: { awgmgr: '2.19.9' }, rows: [{ component: 'firmware', available: '5.03', installed: '5.02' }], reboot_hint: true }
     const root = await manage(true)
-    expect(root.querySelector('#mg-service').open).toBe(true)
-    expect(root.querySelector('#mg-people').open).toBe(false)
     expect(root.querySelector('#mg-service .fold-note').className).toContain('fold-note-danger')
     cleanup(root)
     mocks.versions = { installed: { awgmgr: '2.19.9' }, rows: [], reboot_hint: true }
@@ -124,12 +111,6 @@ describe('v0.52: «Настройки» -- четыре раздела', () => {
     expect(warn.querySelector('#mg-service .fold-note').className).toContain('fold-note-warn')
     expect(warn.querySelector('#mg-service').textContent).toContain('Перезагрузить роутер')
     cleanup(warn)
-  })
-  it('фокус по старой ссылке раскрывает раздел', async () => {
-    const root = await manage(true, 'agent')
-    expect(root.querySelector('#mg-agent').open).toBe(true)
-    expect(root.querySelector('#mg-service').open).toBe(false)
-    cleanup(root)
   })
   it('без права обслуживания: ни «Перезагрузить роутер», ни админских пунктов', async () => {
     mocks.settings = { role: 'viewer' }
@@ -170,10 +151,9 @@ describe('v0.52: «Настройки» -- четыре раздела', () => {
     expect(admin.textContent).not.toContain('агент старый')
     expect(admin.querySelector('#mg-service')).toBeTruthy()
     cleanup(admin)
-    // Оператору без настроек в «Роутер и агент» показывать нечего: раздела и чипа нет.
+    // Оператору без настроек в «Роутер и агент» показывать нечего: раздела нет.
     const operator = await manage(false)
     expect(operator.querySelector('#mg-agent')).toBe(null)
-    expect([...operator.querySelectorAll('.manage-anchors .manage-anchor')].map((b) => b.textContent)).not.toContain('Роутер и агент')
     cleanup(operator)
   })
   it('без имени роутера нет пустого блока «Перезагрузка роутера»', async () => {

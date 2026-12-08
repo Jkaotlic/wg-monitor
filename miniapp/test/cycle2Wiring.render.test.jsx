@@ -53,7 +53,9 @@ vi.mock('../src/screens/SettingsScreen.jsx', () => ({
   ),
 }))
 vi.mock('../src/screens/RouterDetail.jsx', () => ({ RouterDetail: ({ id }) => <div class="stub stub-router">Сейчас {id}</div> }))
-vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: () => <div class="stub">туннели</div> }))
+vi.mock('../src/screens/TunnelsTab.jsx', () => ({ TunnelsTab: ({ routerID }) => <div class="stub stub-tunnels">Туннели {routerID}</div> }))
+vi.mock('../src/screens/RoutesTab.jsx', () => ({ RoutesTab: () => <div class="stub">маршруты</div> }))
+vi.mock('../src/screens/DNSTab.jsx', () => ({ DNSTab: () => <div class="stub">dns</div> }))
 vi.mock('../src/screens/DiagTab.jsx', () => ({ DiagTab: () => <div class="stub">проверки</div> }))
 vi.mock('../src/screens/EventsTab.jsx', () => ({ EventsTab: () => <div class="stub">события</div> }))
 
@@ -339,7 +341,7 @@ describe('раскладки', () => {
     await act(async () => mocks.props.job.onOpenRouter(9))
     await flush()
     expect(mocks.routerCalls).toBeGreaterThan(before)
-    expect(root.querySelector('.stub-router').textContent).toBe('Сейчас 9')
+    expect(root.querySelector('.stub-tunnels')).toBeTruthy()
     cleanup(root)
   })
 })

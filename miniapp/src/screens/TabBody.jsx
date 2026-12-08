@@ -1,9 +1,9 @@
-import { RouterDetail } from './RouterDetail.jsx'
 import { TunnelsTab } from './TunnelsTab.jsx'
-import { ChecksTab } from './ChecksTab.jsx'
+import { RoutesTab } from './RoutesTab.jsx'
+import { DNSTab } from './DNSTab.jsx'
 import { lazy } from 'preact/compat'
 import { LazyScreen } from '../ui/LazyScreen.jsx'
-import { PARK_TAB, tabOwnsLayer, layerFamily } from '../nav.js'
+import { PARK_TAB, TAB_LAYERS, layerFamily } from '../nav.js'
 import { routerContext } from './OverlayHost.jsx'
 import { routerPickMode, otherAlertRouter } from '../routerPick.js'
 
@@ -11,9 +11,7 @@ const ManageTab = lazy(() => import('./ManageTab.jsx').then((m) => ({ default: m
 const ParkTab = lazy(() => import('./ParkTab.jsx').then((m) => ({ default: m.ParkTab })))
 
 export function TabBody({ nav, dispatch, routers, isAdmin }) {
-  // «Парк» (v0.48) от роутера не зависит: открывается и без него. Слои парка
-  // возвращаются сюда же (returnTo 'park'). Вкладка -- только админу; сервер
-  // остальным всё равно ответит 404.
+  // «Парк» от роутера не зависит: открывается и без него (админу).
   if (nav.tab === PARK_TAB && isAdmin) {
     return <LazyScreen key={PARK_TAB}>
       <ParkTab
@@ -31,75 +29,66 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
   if (nav.routerID == null) return <p class="state">Выберите роутер в списке.</p>
   const { current, asleep } = routerContext(routers, nav.routerID)
   const openSheet = (sheet) => dispatch({ type: 'sheet', sheet })
-  // Переход к переносу с экрана VPN-туннеля: «Маршруты» сами откроют выбор
-  // цели и вернут на экран VPN-туннеля. Id живёт в параметрах слоя, в адрес
-  // пишется только open=routes.
   const openRebind = (tunnelID) =>
     dispatch({ type: 'overlay', overlay: 'routes', params: { rebindFrom: tunnelID, returnTo: 'tunnel', returnParams: { tunnelID } } })
-  // key -- номер роутера: переход A→B пересоздаёт вкладку, и ни состояние,
-  // ни поздний ответ по A не переезжают на экран B (MINI-04).
+  // key -- номер роутера: переход A→B пересоздаёт вкладку.
   const key = nav.routerID
-  // Неизвестная вкладка (старый снимок навигации, опечатка в ссылке) и Парк
-  // не-админа -- «Роутер», а не пустой экран.
+  const ownedLayer = TAB_LAYERS[nav.overlay] === nav.tab ? nav.overlay : null
+  const strip = routerPickMode({ count: routers.length, isAdmin: Boolean(isAdmin) }) === 'strip'
+
   switch (nav.tab) {
-    case 'router':
-    default: {
-      const strip = routerPickMode({ count: routers.length, isAdmin: Boolean(isAdmin) }) === 'strip'
-      return (
-        <RouterDetail
-          key={key}
-          id={nav.routerID}
-          panelURL={current?.panel_url}
-          reserveOnlyAlert={current?.reserve_only_alert}
-          openSheet={openSheet}
-          onTab={(tab) => dispatch({ type: 'tab', tab })}
-          openLayer={(overlay, params) => dispatch({ type: 'overlay', overlay, params })}
-          onOpenRoutes={() => dispatch({ type: 'overlay', overlay: 'routes', params: { returnTo: 'router' } })}
-          onOpenReplace={() => dispatch({ type: 'overlay', overlay: 'replace', params: { returnTo: 'router' } })}
-          repairOpen={nav.overlay === 'repair'}
-          otherAlert={strip ? otherAlertRouter(routers, nav.routerID) : null}
-          onOpenRouter={(id) => dispatch({ type: 'router', id })}
-          onOpenService={() => dispatch({ type: 'manage', section: 'service' })}
-          isAdmin={Boolean(isAdmin)}
-          onOpenDNSReset={() => dispatch({ type: 'overlay', overlay: 'dnsreset', params: { returnTo: 'router' } })}
-          onOpenSpace={() => dispatch({ type: 'overlay', overlay: 'space', params: { returnTo: 'router' } })}
-        />
-      )
-    }
     case 'tunnels':
+    default:
       return (
         <TunnelsTab
           key={key}
           routerID={nav.routerID}
+          panelURL={current?.panel_url}
+          reserveOnlyAlert={current?.reserve_only_alert}
+          otherAlert={strip ? otherAlertRouter(routers, nav.routerID) : null}
+          onOpenRouter={(id) => dispatch({ type: 'router', id })}
           asleep={asleep}
-          isAdmin={isAdmin}
-          layer={tabOwnsLayer(nav) ? nav.overlay : null}
+          isAdmin={Boolean(isAdmin)}
+          layer={ownedLayer}
           layerParams={nav.overlayParams ?? {}}
           openLayer={(overlay, params) => dispatch({ type: 'overlay', overlay, params })}
           closeLayer={() => dispatch({ type: 'back' })}
-          onOpenRoutes={() => dispatch({ type: 'overlay', overlay: 'routes' })}
+          onOpenRoutes={() => dispatch({ type: 'tab', tab: 'routes' })}
+          onOpenDNS={() => dispatch({ type: 'tab', tab: 'dns' })}
+          onOpenService={() => dispatch({ type: 'manage', section: 'service' })}
+          onOpenSpace={() => dispatch({ type: 'overlay', overlay: 'space', params: { returnTo: 'tunnels' } })}
           onOpenRebind={openRebind}
           cabinetOpen={layerFamily(nav.overlay) === 'cabinet'}
-          routesOpen={layerFamily(nav.overlay) === 'routes'}
+          routesOpen={nav.tab === 'routes'}
           openSheet={openSheet}
         />
       )
-    case 'diag':
+    case 'routes':
       return (
-        <ChecksTab
+        <RoutesTab
+          key={key}
+          routerID={nav.routerID}
+          asleep={asleep}
+          openSheet={openSheet}
+          rebindFrom={nav.overlayParams?.rebindFrom ?? ''}
+          layer={ownedLayer ?? 'routes'}
+          layerParams={nav.overlayParams ?? {}}
+          openLayer={(overlay, p) => dispatch({ type: 'overlay', overlay, params: p })}
+          closeLayer={() => dispatch({ type: 'back' })}
+        />
+      )
+    case 'dns':
+      return (
+        <DNSTab
           key={key}
           routerID={nav.routerID}
           routerName={current?.nickname}
           asleep={asleep}
-          isAdmin={isAdmin}
+          isAdmin={Boolean(isAdmin)}
           openSheet={openSheet}
-          view={nav.diagView ?? 'now'}
-          onView={(view) => dispatch({ type: 'diagView', view })}
+          onOpenSites={() => dispatch({ type: 'tab', tab: 'routes' })}
         />
       )
-    // Экраны глубже «Управления» (настройки и подключение агента, сброс DNS,
-    // пакеты) -- слои с адресом; закрываются обратно во вкладку. «Ход
-    // работы» перенаправления возвращает сюда же (returnTo 'manage').
     case 'manage':
       return <LazyScreen key={`manage:${key}`}>
         <ManageTab
@@ -112,9 +101,10 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
           asleep={asleep}
           openSheet={openSheet}
           openLayer={(overlay, extra = {}) => dispatch({ type: 'overlay', overlay, params: { ...extra, returnTo: 'manage' } })}
+          onOpenDiag={(view = 'now') => dispatch({ type: 'tab', tab: view === 'history' ? 'events' : 'diag' })}
           onOpenAgentConfig={() => dispatch({ type: 'overlay', overlay: 'agentcfg' })}
           onOpenAgentConnection={() => dispatch({ type: 'overlay', overlay: 'agentconn' })}
-          onOpenDNSReset={() => dispatch({ type: 'overlay', overlay: 'dnsreset' })}
+          onOpenDNSReset={() => dispatch({ type: 'tab', tab: 'dns' })}
           onOpenPackages={() => dispatch({ type: 'overlay', overlay: 'packages' })}
           onOpenPorthop={() => dispatch({ type: 'overlay', overlay: 'porthop' })}
           onOpenSpace={() => dispatch({ type: 'overlay', overlay: 'space' })}

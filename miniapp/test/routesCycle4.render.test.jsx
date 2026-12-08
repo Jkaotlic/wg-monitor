@@ -31,7 +31,7 @@ vi.mock('../src/api.js', async (importOriginal) => ({
 }))
 
 const { RoutesTab } = await import('../src/screens/RoutesTab.jsx')
-const { OverlayHost } = await import('../src/screens/OverlayHost.jsx')
+const { TabBody } = await import('../src/screens/TabBody.jsx')
 const { navReducer } = await import('../src/nav.js')
 const { useReducer } = await import('preact/hooks')
 const { HRNEO_TEXTS } = await import('../src/hrneoBlock.js')
@@ -154,39 +154,35 @@ describe('честный текст переноса', () => {
     render(null, root)
   })
 
-  it('«Назад» из переноса возвращает к тем же маршрутам, затем к исходному туннелю', async () => {
+  it('«Назад» из переноса и добавления сайта возвращает в тот же снимок маршрутов без переспроса', async () => {
     let nav
-    function OverlayProbe() {
+    function RoutesProbe() {
       const [state, dispatch] = useReducer(navReducer, {
-        routerID: 7, tab: 'tunnels', overlay: 'routes', sheet: null,
+        routerID: 7, tab: 'routes', overlay: null, sheet: null,
         overlayParams: { rebindFrom: 'nwg1', returnTo: 'tunnel', returnParams: { tunnelID: 'nwg1' } },
       })
       nav = state
-      return <OverlayHost nav={state} dispatch={dispatch} routers={[{ id: 7, nickname: 'test-router', status: 'online' }]} />
+      return <TabBody nav={state} dispatch={dispatch} routers={[{ id: 7, nickname: 'test-router', status: 'online' }]} isAdmin={false} />
     }
     const root = document.createElement('div')
     try {
-      await act(async () => render(<OverlayProbe />, root))
+      await act(async () => render(<RoutesProbe />, root))
       await flush()
       expect(nav.overlay).toBe('routepick')
-      const routes = root.querySelector('.overlay')
       const picker = [...root.querySelectorAll('.overlay')].find((o) => o.querySelector('.overlay-title')?.textContent === 'Куда перенести')
       await act(async () => picker.querySelector('.overlay-back').click())
       await flush()
-      expect(nav.overlay).toBe('routes')
-      expect(root.querySelector('.overlay')).toBe(routes)
+      expect(nav.overlay).toBe(null)
+      expect(nav.tab).toBe('routes')
       expect(root.textContent).not.toContain('Куда перенести')
 
-      await act(async () => byText(routes, 'Добавить сайт или адрес').click())
+      await act(async () => byText(root, 'Добавить сайт или адрес').click())
       expect(nav.overlay).toBe('routeadd')
       const add = [...root.querySelectorAll('.overlay')].find((o) => o.querySelector('.overlay-title')?.textContent === 'Добавить сайт или адрес')
       await act(async () => add.querySelector('.overlay-back').click())
-      expect(nav.overlay).toBe('routes')
-      expect(root.querySelector('.overlay')).toBe(routes)
+      expect(nav.overlay).toBe(null)
+      expect(nav.tab).toBe('routes')
       expect(mocks.calls.filter(({ action }) => action === 'route_status')).toHaveLength(1)
-
-      await act(async () => routes.querySelector('.overlay-back').click())
-      expect(nav).toMatchObject({ overlay: 'tunnel', overlayParams: { tunnelID: 'nwg1' } })
     } finally {
       render(null, root)
     }
@@ -288,7 +284,7 @@ describe('приёмка: «Маршруты»', () => {
     const { root, seen } = await mount()
     const details = root.querySelector('details.routes-details')
     const hr = [...root.querySelectorAll('.section')].find((s) => s.querySelector('.section-title')?.textContent === HRNEO_TEXTS.title)
-    expect(details.open).toBe(false)
+    expect(details.open).toBe(true)
     expect(details.querySelector('summary h2')).toBeTruthy()
     expect(details.contains(hr)).toBe(true)
     expect(hr.querySelector('.section-title').tagName).toBe('H3')

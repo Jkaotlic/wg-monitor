@@ -95,7 +95,7 @@ describe('v0.48: «Парк» на широком экране', () => {
     setWide(true)
     mocks.session = { ok: true, is_admin: true, via: 'web' }
     const root = await mountAt('/dashboard/?router=2')
-    expect([...root.querySelectorAll('.side-tabs .side-link')].map((b) => b.textContent.trim())).toEqual(['Парк', 'Роутер', 'VPN-туннели', 'Проверки', 'Настройки'])
+    expect([...root.querySelectorAll('.side-tabs .side-link')].map((b) => b.textContent.trim())).toEqual(['Парк', 'Туннели', 'Маршруты', 'DNS', 'Настройки'])
     await act(async () => button(root.querySelector('.side-tabs'), 'Парк').click())
     await flush()
     await vi.waitFor(() => expect(root.querySelector('main .park-tab .stub-park')).toBeTruthy())

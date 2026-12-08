@@ -38,7 +38,6 @@ import { normalizeSiteInput, looksLikeSite, lookupAnswer, lookupRefusal, openAns
 import { Quoted } from '../ui/Q.jsx'
 import { RouteAddScreen } from './RouteAddScreen.jsx'
 import { HrneoBlock } from './HrneoBlock.jsx'
-import { NativeDNSSection } from './SignalSections.jsx'
 import './RoutesTab.css'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
 
@@ -494,8 +493,7 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
       )}
 
       {/* Вопрос «а этот сайт куда?». Только чтение, поэтому виден и без
-          права менять; кнопка вторичная -- сигнальный цвет остаётся у
-          добавления. */}
+          права менять. */}
       <Section title="Куда пойдёт сайт">
         <form class="card site-lookup" onSubmit={checkSite}>
           <div class="field">
@@ -519,8 +517,6 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
             <button type="submit" class="btn btn-ghost" disabled={siteBusy || !normalizeSiteInput(siteInput)}>
               {site.busy ? 'Проверяю…' : 'Проверить'}
             </button>
-            {/* Откроется ли -- тоже только чтение: роутер узнаёт адрес своим
-                DNS и пробует соединиться, ничего не меняя. */}
             <button type="button" class="btn btn-ghost" disabled={siteBusy || !normalizeSiteInput(siteInput)} onClick={openSite}>
               {opener.busy ? 'Пробую…' : 'Откроется ли'}
             </button>
@@ -530,9 +526,6 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
           {siteCurrent && site.result && site.result.status !== 'ok' && (
             <p class="state state-error">{lookupRefusal(site.result.output)}</p>
           )}
-          {/* Имена сайта, VPN-туннеля и правила в ответе -- через <Quoted>:
-              короткое не рвётся по дефису, длинное переносится внутри себя,
-              а скопированное совпадает с тем, что на роутере. */}
           {openCurrent && opener.error && <p class="state state-error">{lookupRefusal(opener.error, opener.errorCode)}</p>}
           {openResult && (
             <div class={openResult.tone === 'ok' ? 'site-answer' : 'site-answer traffic-note'}>
@@ -561,71 +554,6 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
         </form>
       </Section>
 
-      {snapshot && (
-        <Section title="VPN-туннели и что через них идёт">
-          {rebindNone && (
-            <p class="state routes-rebind-none" role="status">
-              <Quoted text={rebindNone} />
-            </p>
-          )}
-          {tunnels.length || other ? (
-            <ul class="card list-reset">
-              {tunnels.map((t) => {
-                const badge = defaultRouteBadge(t)
-                const canRebind = canMutate && transferIDs.has(t.id)
-                const canPromote = canMutate && promoteTargets(snapshot, t.id).length > 0
-                return (
-                  <li key={t.id} class="row tunnel-row">
-                    <span class="tunnel-name">
-                      <span class="row-title">{t.name}</span>
-                      {t.name !== t.id && <span class="tunnel-id">{t.id}</span>}
-                    </span>
-                    {badge && <Chip tone={badge.tone}>{badge.text}</Chip>}
-                    <span class="tunnel-sub">{tunnelRuleSummary(t)}</span>
-                    {(canRebind || canPromote) && (
-                      <span class="row-actions action-row">
-                        {canRebind && (
-                          <button type="button" class="btn btn-ghost btn-row" onClick={() => askRebind(t)}>
-                            Перенести всё
-                          </button>
-                        )}
-                        {canPromote && (
-                          <button type="button" class="btn btn-ghost btn-row" onClick={() => askPromote(t)}>
-                            Сделать главным
-                          </button>
-                        )}
-                      </span>
-                    )}
-                  </li>
-                )
-              })}
-              {/* Правила без VPN-туннеля: переносятся тем же листом, источник
-                  __other__ -- как у бота. */}
-              {other && (
-                <li key={OTHER_SOURCE_ID} class="row tunnel-row routes-other">
-                  <span class="tunnel-name">
-                    <span class="row-title">{other.name}</span>
-                  </span>
-                  <span class="tunnel-sub">{otherSourceSummary(other)}</span>
-                  {canMutate && transferIDs.has(OTHER_SOURCE_ID) && (
-                    <span class="row-actions action-row">
-                      <button type="button" class="btn btn-ghost btn-row" onClick={() => askRebind(other)}>
-                        Перенести всё
-                      </button>
-                    </span>
-                  )}
-                </li>
-              )}
-            </ul>
-          ) : (
-            <div class="card">
-              <p class="traffic-detail">Роутер не сообщил ни одного VPN-туннеля.</p>
-            </div>
-          )}
-        </Section>
-      )}
-
-
       {groups.length > 0 && (
         <Section title="Названные сайты и адреса">
           {planProblem && <ErrorLine text={planProblem} busy={plan.busy} onRetry={() => askDelete(planFailed)} />}
@@ -633,7 +561,7 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
             <ErrorLine text={migrateProblem} busy={migrate.busy} onRetry={() => askMigrate(migrateFailed.rule)} />
           )}
           {groups.map((g) => (
-            <details key={g.bind} class="rules-group checks-spoiler">
+            <details key={g.bind} class="rules-group checks-spoiler" open={groups.length <= 3}>
               <summary class="checks-spoiler-summary">{g.label} · {g.rules.length}</summary>
               <ul class="card list-reset">
                 {g.rules.slice(0, 20).map((r) => (
@@ -676,14 +604,72 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
         </Section>
       )}
 
-      <details class="checks-spoiler routes-details">
+      {snapshot && (
+        <Section title="Распределение по туннелям">
+          {rebindNone && (
+            <p class="state routes-rebind-none" role="status">
+              <Quoted text={rebindNone} />
+            </p>
+          )}
+          {tunnels.length || other ? (
+            <ul class="card list-reset">
+              {tunnels.map((t) => {
+                const badge = defaultRouteBadge(t)
+                const canRebind = canMutate && transferIDs.has(t.id)
+                const canPromote = canMutate && promoteTargets(snapshot, t.id).length > 0
+                return (
+                  <li key={t.id} class="row tunnel-row">
+                    <span class="tunnel-name">
+                      <span class="row-title">{t.name}</span>
+                      {t.name !== t.id && <span class="tunnel-id">{t.id}</span>}
+                    </span>
+                    {badge && <Chip tone={badge.tone}>{badge.text}</Chip>}
+                    <span class="tunnel-sub">{tunnelRuleSummary(t)}</span>
+                    {(canRebind || canPromote) && (
+                      <span class="row-actions action-row">
+                        {canRebind && (
+                          <button type="button" class="btn btn-ghost btn-row" onClick={() => askRebind(t)}>
+                            Перенести всё
+                          </button>
+                        )}
+                        {canPromote && (
+                          <button type="button" class="btn btn-ghost btn-row" onClick={() => askPromote(t)}>
+                            Сделать главным
+                          </button>
+                        )}
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+              {other && (
+                <li key={OTHER_SOURCE_ID} class="row tunnel-row routes-other">
+                  <span class="tunnel-name">
+                    <span class="row-title">{other.name}</span>
+                  </span>
+                  <span class="tunnel-sub">{otherSourceSummary(other)}</span>
+                  {canMutate && transferIDs.has(OTHER_SOURCE_ID) && (
+                    <span class="row-actions action-row">
+                      <button type="button" class="btn btn-ghost btn-row" onClick={() => askRebind(other)}>
+                        Перенести всё
+                      </button>
+                    </span>
+                  )}
+                </li>
+              )}
+            </ul>
+          ) : (
+            <div class="card">
+              <p class="traffic-detail">Роутер не сообщил ни одного VPN-туннеля.</p>
+            </div>
+          )}
+        </Section>
+      )}
+
+      <details class="checks-spoiler routes-details" open>
         <summary class="checks-spoiler-summary">
-          <h2 class="section-title">Порядок подхвата, HydraRoute Neo и DNS</h2>
+          <h2 class="section-title">Порядок подхвата и HydraRoute Neo</h2>
         </summary>
-        {/* Цепочки, роли звеньев и счётчики механизмов -- словарь движка
-            маршрутизации. Владельцу роутера он не адресован, но оператору
-            нужен, поэтому не выброшен, а убран на шаг глубже: сверху ответ,
-            инженерия по тапу -- как на главном экране. */}
         {policies.length > 0 && (
           <section>
             <h3 class="rules-bind">Порядок подхвата</h3>
@@ -706,9 +692,6 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
                       ))}
                     </ol>
                   ) : (
-                    // Пустая цепочка -- тоже правда, а не пробел: у политики
-                    // нет ни одного интерфейса, и экран обязан сказать это,
-                    // а не молчать пустым списком.
                     <p class="policy-chain-empty">привязки нет</p>
                   )}
                 </li>
@@ -720,12 +703,8 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
           </section>
         )}
 
-        {/* Блок HydraRoute Neo -- не от снимка маршрутов: он берёт состояние из
-            своей инвентаризации, а «Перезапустить» без снимка -- единственный
-            способ достучаться до Neo, когда route_status не отвечает. */}
         <HeadingGroup>
           <HrneoBlock routerID={routerID} asleep={asleep} snapshot={snapshot} role={role} openSheet={openSheet} onChanged={refresh} />
-          <NativeDNSSection routerID={routerID} tunnels={snapshot?.tunnels ?? []} />
         </HeadingGroup>
       </details>
 

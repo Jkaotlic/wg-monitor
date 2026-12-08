@@ -32,17 +32,17 @@ describe('initialNav', () => {
     expect(s.overlay).toBe(null)
   })
 
-  it('всегда стартует с таба роутера', () => {
-    expect(initialNav({ routerIDs: [1], deepLinkID: null }).tab).toBe('router')
+  it('всегда стартует с таба туннелей', () => {
+    expect(initialNav({ routerIDs: [1], deepLinkID: null }).tab).toBe('tunnels')
   })
 })
 
 describe('navReducer', () => {
   const base = initialNav({ routerIDs: [1], deepLinkID: null })
 
-  it('смена роутера возвращает на таб роутера и закрывает оверлей', () => {
-    const s = navReducer({ ...base, tab: 'diag', overlay: 'fleet' }, { type: 'router', id: 5 })
-    expect(s).toMatchObject({ routerID: 5, tab: 'router', overlay: null })
+  it('смена роутера возвращает на таб туннелей и закрывает оверлей', () => {
+    const s = navReducer({ ...base, tab: 'routes', overlay: 'fleet' }, { type: 'router', id: 5 })
+    expect(s).toMatchObject({ routerID: 5, tab: 'tunnels', overlay: null })
   })
 
   it('back закрывает шит раньше оверлея', () => {
@@ -58,12 +58,12 @@ describe('navReducer', () => {
   })
 
   it('неизвестный таб игнорируется', () => {
-    expect(navReducer(base, { type: 'tab', tab: 'нечто' }).tab).toBe('router')
+    expect(navReducer(base, { type: 'tab', tab: 'нечто' }).tab).toBe('tunnels')
   })
 
   it('смена таба не трогает выбранный роутер', () => {
     const s = navReducer({ ...base, routerID: 3 }, { type: 'tab', tab: 'events' })
-    expect(s).toMatchObject({ routerID: 3, tab: 'diag', diagView: 'history' })
+    expect(s).toMatchObject({ routerID: 3, tab: 'manage', overlay: 'diag', diagView: 'history' })
   })
 
   it('шит обновляется на месте -- ход выполнения виден в том же слое', () => {
@@ -83,7 +83,7 @@ describe('navReducer: init', () => {
       type: 'init',
       state: initialNav({ routerIDs: [4], deepLinkID: 4 }),
     })
-    expect(s).toMatchObject({ routerID: 4, tab: 'router', overlay: null })
+    expect(s).toMatchObject({ routerID: 4, tab: 'tunnels', overlay: null })
   })
 
   it('init без состояния ничего не ломает', () => {
@@ -108,40 +108,37 @@ describe('backButtonVisible', () => {
 // Таб "Маршруты" уступил место табу "Туннели": маршруты уехали внутрь
 // туннеля, потому что оператор спрашивает "какая линия поднята", а уже
 // потом -- "что через неё идёт".
-describe('переименование таба маршрутов в туннели', () => {
-  it('в списке табов есть tunnels и нет routes', () => {
-    expect(TABS).toEqual(['router', 'tunnels', 'diag', 'manage'])
+describe('четыре вкладки (Туннели, Маршруты, DNS, Настройки)', () => {
+  it('в списке табов есть routes и dns', () => {
+    expect(TABS).toEqual(['tunnels', 'routes', 'dns', 'manage'])
   })
 
   it('переключение на tunnels работает', () => {
-    const s = navReducer({ tab: 'router' }, { type: 'tab', tab: 'tunnels' })
+    const s = navReducer({ tab: 'routes' }, { type: 'tab', tab: 'tunnels' })
     expect(s.tab).toBe('tunnels')
   })
 
-  // Deep-link из старой тревоги ведёт на routes. Молча игнорировать его
+  // Deep-link из старой тревоги ведёт на router. Молча игнорировать его
   // значило бы открыть не тот экран и не сказать об этом: ссылка живёт в
   // уже отправленных сообщениях Telegram и будет приходить ещё месяцами.
-  it('старый deep-link на routes открывает tunnels', () => {
-    const s = navReducer({ tab: 'router' }, { type: 'tab', tab: 'routes' })
+  it('старый deep-link на router открывает tunnels', () => {
+    const s = navReducer({ tab: 'routes' }, { type: 'tab', tab: 'router' })
     expect(s.tab).toBe('tunnels')
   })
 
   it('незнакомый таб по-прежнему игнорируется', () => {
-    const s = navReducer({ tab: 'router' }, { type: 'tab', tab: 'нечто' })
-    expect(s.tab).toBe('router')
+    const s = navReducer({ tab: 'tunnels' }, { type: 'tab', tab: 'нечто' })
+    expect(s.tab).toBe('tunnels')
   })
 })
 
-// Ключи вкладок НЕ меняются: deep-link из уже отправленных тревог живёт в
-// переписке месяцами, и открыть по нему не тот экран было бы хуже, чем не
-// открыть вовсе. Меняются только подписи -- слова для человека.
 describe('подписи вкладок', () => {
-  it('человеческие, а ключи прежние', () => {
-    expect(TABS).toEqual(['router', 'tunnels', 'diag', 'manage'])
-    expect(tabLabel('router')).toBe('Роутер')
+  it('человеческие подписи и ключи', () => {
+    expect(TABS).toEqual(['tunnels', 'routes', 'dns', 'manage'])
+    expect(tabLabel('tunnels')).toBe('Туннели')
+    expect(tabLabel('routes')).toBe('Маршруты')
+    expect(tabLabel('dns')).toBe('DNS')
     expect(tabLabel('manage')).toBe('Настройки')
-    expect(tabLabel('tunnels')).toBe('VPN-туннели')
-    expect(tabLabel('diag')).toBe('Проверки')
   })
 
   it('незнакомый ключ не ломает вёрстку', () => {
@@ -153,13 +150,15 @@ describe('подписи вкладок', () => {
 // главный экран, где настройки пришлось бы искать.
 describe('deepLinkOverlay', () => {
   it('открывает любой оверлей роутера, но только вместе с роутером', () => {
-    for (const o of ['routes', 'agentcfg', 'dnsreset', 'agentconn', 'packages', 'cabinet', 'porthop', 'space']) {
+    for (const o of ['diag', 'agentcfg', 'agentconn', 'packages', 'cabinet', 'porthop', 'space']) {
       expect(deepLinkOverlay(`?router=7&open=${o}`, { routerID: 7 })).toBe(o)
       expect(deepLinkOverlay(`?router=7&open=${o}`, { routerID: null })).toBe(null)
     }
-    expect(OPEN_OVERLAYS).toEqual(['routes', 'agentcfg', 'dnsreset', 'agentconn', 'packages', 'cabinet', 'porthop', 'space'])
-    // Настройки и «Обслуживание» стали вкладкой: слоем их по адресу не открыть.
+    expect(OPEN_OVERLAYS).toEqual(['diag', 'agentcfg', 'agentconn', 'packages', 'cabinet', 'porthop', 'space'])
+    // Настройки, Маршруты и DNS стали вкладками: слоем их по open= не открыть.
     expect(deepLinkOverlay('?router=7&open=settings', { routerID: 7 })).toBe(null)
+    expect(deepLinkOverlay('?router=7&open=routes', { routerID: 7 })).toBe(null)
+    expect(deepLinkOverlay('?router=7&open=dnsreset', { routerID: 7 })).toBe(null)
   })
 
   it('без open и с неизвестным open -- ничего', () => {
@@ -172,23 +171,25 @@ describe('deepLinkOverlay', () => {
 
 describe('вкладка с закрытием оверлея', () => {
   it('closeOverlay закрывает оверлей и лист', () => {
-    const s = { routerID: 1, tab: 'router', overlay: 'settings', sheet: { title: 'x' } }
-    expect(navReducer(s, { type: 'tab', tab: 'diag', closeOverlay: true })).toEqual({ routerID: 1, tab: 'diag', overlay: null, sheet: null })
+    const s = { routerID: 1, tab: 'tunnels', overlay: 'settings', sheet: { title: 'x' } }
+    expect(navReducer(s, { type: 'tab', tab: 'routes', closeOverlay: true })).toEqual({ routerID: 1, tab: 'routes', overlay: null, sheet: null })
   })
 
   it('без closeOverlay поведение прежнее', () => {
-    const s = { routerID: 1, tab: 'router', overlay: 'settings', sheet: null }
-    expect(navReducer(s, { type: 'tab', tab: 'diag' }).overlay).toBe('settings')
+    const s = { routerID: 1, tab: 'tunnels', overlay: 'settings', sheet: null }
+    expect(navReducer(s, { type: 'tab', tab: 'routes' }).overlay).toBe('settings')
   })
 
   it('неизвестная вкладка не закрывает и оверлей', () => {
-    const s = { routerID: 1, tab: 'router', overlay: 'settings', sheet: null }
+    const s = { routerID: 1, tab: 'tunnels', overlay: 'settings', sheet: null }
     expect(navReducer(s, { type: 'tab', tab: 'nope', closeOverlay: true })).toBe(s)
   })
 
-  it('normalizeTab знает псевдоним routes', () => {
-    expect(normalizeTab('routes')).toBe('tunnels')
-    expect(normalizeTab('diag')).toBe('diag')
+  it('normalizeTab знает псевдонимы router, diag, events', () => {
+    expect(normalizeTab('router')).toBe('tunnels')
+    expect(normalizeTab('routes')).toBe('routes')
+    expect(normalizeTab('diag')).toBe('manage')
+    expect(normalizeTab('events')).toBe('manage')
   })
 })
 
@@ -270,7 +271,7 @@ describe('слои парка', () => {
   it('смена роутера и вкладка с закрытием стирают параметры', () => {
     const s = { ...base, routerID: 1, overlay: 'job', overlayParams: { jobId: 'j' } }
     expect('overlayParams' in navReducer(s, { type: 'router', id: 2 })).toBe(false)
-    expect(navReducer(s, { type: 'tab', tab: 'diag', closeOverlay: true })).toEqual({ routerID: 1, tab: 'diag', overlay: null, sheet: null })
+    expect(navReducer(s, { type: 'tab', tab: 'routes', closeOverlay: true })).toEqual({ routerID: 1, tab: 'routes', overlay: null, sheet: null })
   })
 })
 
@@ -405,8 +406,8 @@ describe('вкладка «Управление»', () => {
 
   // v0.50 (F4): «назад» и Esc из слоёв «Управления» -- в его группу, а не в
   // стену свёрнутых; на широкой раскладке то же самое.
-  it('«назад» из пакетов, сброса DNS и настроек агента раскрывает свою группу', () => {
-    const cases = [['packages', 'service'], ['dnsreset', 'service'], ['agentcfg', 'agent'], ['agentconn', 'agent']]
+  it('«назад» из пакетов и настроек агента раскрывает свою группу; сброс DNS открывает вкладку DNS', () => {
+    const cases = [['packages', 'service'], ['agentcfg', 'agent'], ['agentconn', 'agent']]
     for (const [overlay, focus] of cases) {
       const s = { routerID: 3, tab: 'manage', overlay, sheet: null }
       expect(navReducer(s, { type: 'back' })).toEqual({ routerID: 3, tab: 'manage', overlay: null, sheet: null, manageFocus: focus, manageFocusSeq: 1 })
@@ -414,6 +415,7 @@ describe('вкладка «Управление»', () => {
     }
     const viaLayer = { routerID: 3, tab: 'manage', overlay: 'packages', overlayParams: { returnTo: 'manage' }, sheet: null }
     expect(navReducer(viaLayer, { type: 'back' })).toMatchObject({ tab: 'manage', overlay: null, manageFocus: 'service' })
+    expect(navReducer(base, { type: 'overlay', overlay: 'dnsreset' })).toEqual({ ...base, tab: 'dns' })
   })
 })
 
@@ -443,8 +445,8 @@ describe('слои awg3-панелей', () => {
 })
 
 it('возвращает из перевыпуска через кабинет к выбранному роутеру', () => {
-  const home = { routerID: 3, tab: 'router', overlay: null, sheet: null }
-  const replace = navReducer(home, { type: 'overlay', overlay: 'replace', params: { returnTo: 'router' } })
+  const home = { routerID: 3, tab: 'tunnels', overlay: null, sheet: null }
+  const replace = navReducer(home, { type: 'overlay', overlay: 'replace', params: { returnTo: 'tunnels' } })
   const cabinet = navReducer(replace, { type: 'overlay', overlay: 'cabinet', params: { tab: 'hidemy', returnTo: 'replace', returnParams: replace.overlayParams } })
   expect(navReducer(cabinet, { type: 'back' })).toEqual(replace)
   expect(navReducer(replace, { type: 'back' })).toEqual(home)

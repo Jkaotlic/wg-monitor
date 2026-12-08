@@ -89,7 +89,7 @@ function ProbeList({ probes }) {
 //   3. Ответ, который не похож на предпросмотр, -- громкое предупреждение:
 //      на «посмотреть» роутер ответил сбросом, значит что-то уже случилось.
 //   4. После сброса -- путь к снимку «до» и три постусловия по свежему отчёту.
-export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClose }) {
+export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitle = true, onApplied }) {
   const deadline = { deadlineMs: asleep ? 6 * 60_000 : 90_000 }
   const [settings, setSettings] = useState(null)
   const [loadError, setLoadError] = useState(null)
@@ -230,17 +230,19 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
               .catch(() => {})
           }
           setAfter(null)
-          if (res?.status !== 'err') loadAfter()
+          if (res?.status !== 'err') {
+            loadAfter()
+            onApplied?.()
+          }
         },
       }),
     )
   }
 
   return (
-    <Overlay title={T.title} backLabel="Настройки" onBack={onClose}>
-      <div class="screen dns-reset-screen">
-        <h1 class="screen-title">{T.title}</h1>
-        {routerName && <p class="router-lastseen">{routerName}</p>}
+    <div class={showTitle ? 'screen dns-reset-screen' : 'dns-reset-screen'}>
+      {showTitle && <h1 class="screen-title">{T.title}</h1>}
+      {showTitle && routerName && <p class="router-lastseen">{routerName}</p>}
         {loadError && <p class="state state-error">{loadError}</p>}
         {settings && settings.role !== 'admin' && <p class="hint">{T.adminOnly}</p>}
         {settings && settings.role === 'admin' && !available && (
@@ -336,11 +338,18 @@ export function DNSResetScreen({ routerID, routerName, asleep, openSheet, onClos
             <button type="button" class="btn btn-ghost btn-wide dns-copy" onClick={copyCommands}>
               {T.copyButton}
             </button>
-            {copyState === 'ok' && <p class="result-note">{T.copied}</p>}
-            {copyState === 'fail' && <p class="result-note result-note-error">{T.copyFailed}</p>}
-          </Section>
-        )}
-      </div>
+        {copyState === 'ok' && <p class="result-note">{T.copied}</p>}
+        {copyState === 'fail' && <p class="result-note result-note-error">{T.copyFailed}</p>}
+      </Section>
+    )}
+    </div>
+  )
+}
+
+export function DNSResetScreen(props) {
+  return (
+    <Overlay title={T.title} backLabel="Настройки" onBack={props.onClose}>
+      <DNSResetBody {...props} />
     </Overlay>
   )
 }

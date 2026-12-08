@@ -22,22 +22,17 @@ describe('v0.52: семь локальных слоёв -- оверлеи nav.js
 
   it('уход с вкладки закрывает её слой', () => {
     const s = open(base, 'replace', { tunnel: { id: 'awg10', title: 'nl' }, policyName: 'Policy0' })
-    const moved = navReducer(s, { type: 'tab', tab: 'diag' })
-    expect(moved).toEqual({ ...base, tab: 'diag' })
+    const moved = navReducer(s, { type: 'tab', tab: 'dns' })
+    expect(moved).toEqual({ ...base, tab: 'dns' })
     // Та же вкладка -- слой остаётся.
     expect(navReducer(s, { type: 'tab', tab: 'tunnels' }).overlay).toBe('replace')
   })
 
-  it('слой в слое -- только поверх родителя; назад -- в родителя с его параметрами', () => {
-    expect(open(base, 'routeadd')).toBe(base)
-    const routes = open(base, 'routes', { rebindFrom: 'awg10', returnTo: 'tunnel', returnParams: { tunnelID: 'awg10' } })
-    const pick = open(routes, 'routepick', { pick: 'rebind', from: 'awg10' })
+  it('слои Маршрутов принадлежат вкладке routes; назад возвращает на routes', () => {
+    expect(open(base, 'routeadd').tab).toBe('routes')
+    const pick = open({ ...base, tab: 'routes' }, 'routepick', { pick: 'rebind', from: 'awg10' })
     expect(pick.overlay).toBe('routepick')
-    expect(pick.overlayParams).toEqual({ pick: 'rebind', from: 'awg10', returnTo: 'routes', returnParams: routes.overlayParams })
-    const back = navReducer(pick, { type: 'back' })
-    expect(back).toMatchObject({ overlay: 'routes', overlayParams: routes.overlayParams })
-    // Из «Маршрутов», открытых с экрана VPN-туннеля, -- обратно на него.
-    expect(navReducer(back, { type: 'back' })).toMatchObject({ tab: 'tunnels', overlay: 'tunnel', overlayParams: { tunnelID: 'awg10' } })
+    expect(navReducer(pick, { type: 'back' })).toEqual({ ...base, tab: 'routes' })
   })
 
   it('выпуск в кабинете -- слой в слое; выпуск закрепляет слой', () => {
@@ -58,21 +53,22 @@ describe('v0.52: семь локальных слоёв -- оверлеи nav.js
 
   it('починка -- слой роутера: назад на ту же вкладку, в адрес не пишется', () => {
     expect(ROUTER_LAYERS).toEqual(['repair'])
-    const s = open(base, 'repair', { checkName: 'tunnel_awg10', lineName: 'nl' })
-    expect(s).toMatchObject({ tab: 'router', overlay: 'repair' })
+    const home = { routerID: 7, tab: 'tunnels', overlay: null, sheet: null }
+    const s = open(home, 'repair', { checkName: 'tunnel_awg10', lineName: 'nl' })
+    expect(s).toMatchObject({ tab: 'tunnels', overlay: 'repair' })
     expect(urlFromNav(s)).toBe('?router=7')
-    expect(navReducer(s, { type: 'back' })).toEqual(base)
+    expect(navReducer(s, { type: 'back' })).toEqual(home)
   })
 
   it('без роутера слои роутера не открываются', () => {
     const none = { routerID: null, tab: 'park', overlay: null, sheet: null }
     for (const l of [...Object.keys(TAB_LAYERS), 'repair']) expect(open(none, l)).toBe(none)
-    expect(Object.values(CHILD_LAYERS).sort()).toEqual(['cabinet', 'routes', 'routes'])
+    expect(Object.values(CHILD_LAYERS).sort()).toEqual(['cabinet'])
   })
 
-  it('адрес слоя в слое -- адрес родителя', () => {
+  it('адрес слоя вкладки Маршрутов -- адрес родителя ?tab=routes', () => {
     const routes = open({ ...base, tab: 'tunnels' }, 'routes')
-    expect(urlFromNav(open(routes, 'routeadd'))).toBe('?router=7&tab=tunnels&open=routes')
+    expect(urlFromNav(open(routes, 'routeadd'))).toBe('?router=7&tab=routes')
   })
 })
 

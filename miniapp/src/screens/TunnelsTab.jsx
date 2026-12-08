@@ -2,8 +2,13 @@ import { useTunnelFreshness } from '../useTunnelFreshness.js'
 import { agentReplyText } from '../errorText.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { useCommand } from '../useCommand.js'
-import { fetchRouterSettings, fetchRouterChecksWithIncidents, fetchAwg3Issuable, listAutorepair } from '../api.js'
+import { fetchRouter, fetchRouterSettings, fetchRouterChecksWithIncidents, fetchAwg3Issuable, fetchRouterVersions, listAutorepair } from '../api.js'
 import { autorepairBadge } from '../autorepair.js'
+import { routerHeadline } from '../routerHeadline.js'
+import { maintenanceNotice } from '../maintenanceNotice.js'
+import { pathState, backupCopy, reserveLine, deadReserveLine } from '../trafficPath.js'
+import { IncidentCard } from './RouterDetail.jsx'
+import { PanelLine } from '../ui/PanelLine.jsx'
 import { Pill } from '../ui/Pill.jsx'
 import { parseRouteSnapshot, rememberCommandSnapshot, snapshotState, tunnelRuleSummary, withCheckVerdict, withOpenAlarms } from '../routes.js'
 import { confirmSheet, localSheet } from '../sheet.js'
@@ -68,7 +73,27 @@ export async function requestTunnelStatus(run, deadline) {
 // onOpenRebind(tunnelID) -- «Маршруты» с выбором цели переноса для этого
 // VPN-туннеля. routesOpen -- слой «Маршрутов» открыт поверх вкладки: после его
 // закрытия снимок перечитывается, правила могли уехать.
-export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openSheet, isAdmin = false, layer = null, layerParams = {}, openLayer, closeLayer, cabinetOpen = false, routesOpen = false }) {
+export function TunnelsTab({
+  routerID,
+  panelURL,
+  reserveOnlyAlert,
+  otherAlert = null,
+  onOpenRouter,
+  asleep,
+  onOpenRoutes,
+  onOpenDNS,
+  onOpenRebind,
+  onOpenService,
+  onOpenSpace,
+  openSheet,
+  isAdmin = false,
+  layer = null,
+  layerParams = {},
+  openLayer,
+  closeLayer,
+  cabinetOpen = false,
+  routesOpen = false,
+}) {
   // Роль решает, рисовать ли удаление и загрузку конфига; не узнали -- кнопок
   // нет, граница всё равно на сервере.
   // roleStatus: loading | ok | error -- сбой чтения роли не должен молча
@@ -246,12 +271,39 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   // Проверки перечитываются вместе со снимком: оба -- про одно и то же «сейчас».
   // Сбой загрузки не глотается (MINI-06): без вердикта проверок поднятый
   // интерфейс -- «состояние неизвестно», а не «работает».
+  const [routerMeta, setRouterMeta] = useState(null)
+  const [incidents, setIncidents] = useState([])
+  const [versions, setVersions] = useState(null)
+  const loadMeta = () => {
+    const rid = routerID
+    Promise.resolve(fetchRouter(rid))
+      .then((r) => {
+        if (routerRef.current !== rid || !r) return
+        if (r.router) setRouterMeta(r.router)
+        setIncidents(r.incidents ?? [])
+      })
+      .catch(() => {})
+    Promise.resolve(fetchRouterVersions(rid))
+      .then((v) => {
+        if (routerRef.current !== rid || !v) return
+        setVersions(v)
+      })
+      .catch(() => {})
+  }
+  useEffect(() => {
+    setRouterMeta(null)
+    setIncidents([])
+    setVersions(null)
+    loadMeta()
+  }, [routerID])
+
   const [checksFailed, setChecksFailed] = useState(false)
   const [checksRefreshSeq, setChecksRefreshSeq] = useState(0)
   const checksTimerRef = useRef(null)
   useLayoutEffect(() => () => { clearTimeout(checksTimerRef.current) }, [])
   function refreshStatusAndChecks() {
     requestTunnelStatus(run, deadline)
+    loadMeta()
     clearTimeout(checksTimerRef.current)
     setChecksRefreshSeq((n) => n + 1)
     checksTimerRef.current = setTimeout(() => { setChecksRefreshSeq((n) => n + 1) }, 1500)
@@ -306,6 +358,40 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   // Счёт, заголовок и подпись -- одной функцией, с тревогами (I1, M2).
   const summary = tunnelsTabSummary(list, checks, freshnessOptions)
   const phase = snapshotState({ busy, error, result, snapshot })
+  const headline = routerMeta
+    ? routerHeadline({
+        router: routerMeta,
+        traffic: checks?.traffic ?? null,
+        incidents,
+        tunnels: checks?.tunnels ?? [],
+        reserveOnlyAlert: reserveOnlyAlert ?? routerMeta.reserve_only_alert,
+        evidence,
+        freshness: freshnessOptions,
+      })
+    : null
+  const routerPath = pathState({
+    traffic: checks?.traffic ?? null,
+    incidents,
+    tunnels: checks?.tunnels ?? [],
+    stale: headline?.stale ?? false,
+    evidence,
+    freshness: freshnessOptions,
+  })
+  const backupLine = reserveLine({ traffic: checks?.traffic ?? null, tunnels: checks?.tunnels ?? [], incidents, via: routerPath.via, freshness: freshnessOptions })
+  const deadReserve = backupLine ? null : deadReserveLine({
+    traffic: checks?.traffic ?? null,
+    tunnels: checks?.tunnels ?? [],
+    incidents,
+    via: routerPath.via,
+    freshness: freshnessOptions,
+    reserveOnlyAlert: reserveOnlyAlert ?? routerMeta?.reserve_only_alert,
+  })
+  const backupInfo = routerMeta ? backupCopy({ backupLine, carrierDown: routerPath.tunnel === 'down', deadReserve }) : null
+  const primaryIncidentCheck = incidents.find((i) => i.check_name.startsWith('tunnel_'))?.check_name
+  const maint = maintenanceNotice(versions)
+  const spaceCheck = (checks?.checks ?? []).find((c) => c.check_name === 'entware_space')
+  const spaceLow = Boolean(isAdmin && onOpenSpace && spaceCheck && (spaceCheck.status === 'fail' || spaceCheck.details?.low === true))
+  const dnsBad = Boolean(isAdmin && onOpenDNS && (checks?.checks ?? []).some((c) => (c.check_name === 'dns_split' || c.check_name === 'dns_ru') && c.status === 'fail'))
   // Обмен подтягивается сам, как только известен активный VPN-туннель. Раньше он
   // ждал кнопки, и карточка держала «неизвестно» -- то есть экран просил у
   // человека работу, которую мог сделать сам. Ряд роутер ведёт всё равно;
@@ -426,23 +512,88 @@ export function TunnelsTab({ routerID, asleep, onOpenRoutes, onOpenRebind, openS
   return (
     <div class="screen">
       <div class="router-header">
-        <h1 class="screen-title">VPN-туннели</h1>
-        <button type="button" class="btn btn-ghost" disabled={busy} onClick={() => requestTunnelStatus(run, deadline)}>
+        <div>
+          <h1 class="screen-title">Туннели</h1>
+          {panelURL && <PanelLine url={panelURL} />}
+        </div>
+        <button type="button" class="btn btn-ghost" disabled={busy} onClick={refreshStatusAndChecks}>
           {busy ? 'Читаю…' : 'Обновить'}
         </button>
       </div>
 
-      {/* Кнопка не ждёт снимка: «Откуда взять конфиг» от него не зависит. Без
-          снимка экран загрузки .conf не сверяет имя с уже занятыми
-          (tunnelNameProblem пропускает проверку) -- дубль отклонит сервер. */}
+      {otherAlert && (
+        <button type="button" class="card other-alert" style="margin-bottom:12px" onClick={() => onOpenRouter?.(otherAlert.id)}>
+          {`На «${otherAlert.nickname}» тревога — открыть`}
+        </button>
+      )}
+
+      {headline && (
+        <div class={`status-strip${headline.tone === 'danger' ? ' status-strip-bad' : headline.tone === 'warn' ? ' status-strip-warn' : ''}`} style="margin-bottom:12px">
+          <div class="status-strip-head">
+            <StateTag tone={headline.tone}>{headline.tag}</StateTag>
+            {routerPath.latencyMs != null && !headline.stale && (
+              <span class="status-strip-nums">{routerPath.latencyMs} мс</span>
+            )}
+          </div>
+          <p class="status-strip-sub">{headline.verdict}</p>
+          {backupInfo && (
+            <p class="status-strip-sub">
+              {backupInfo.title} · {backupInfo.note}
+            </p>
+          )}
+        </div>
+      )}
+
+      {incidents.length > 0 && (
+        <section class="section" style="margin-top:0;margin-bottom:12px">
+          <h2 class="section-title">Активные тревоги</h2>
+          <ul class="list-reset card-stack">
+            {incidents.map((inc) => (
+              <IncidentCard
+                key={inc.check_name}
+                routerID={routerID}
+                incident={inc}
+                whySuppressed={inc.check_name === headline?.check}
+                onUpdate={(updated) => setIncidents((prev) => prev.map((x) => (x.check_name === updated.check_name ? updated : x)))}
+                asleep={asleep}
+                onDone={refreshStatusAndChecks}
+                onRepair={(p) => openLayer?.('repair', p)}
+                openSheet={openSheet}
+                tunnels={checks?.tunnels ?? []}
+                primary={inc.check_name === primaryIncidentCheck}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {(spaceLow || dnsBad || maint) && (
+        <div class="card card-stack" style="margin-bottom:12px">
+          {spaceLow && (
+            <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenSpace}>
+              Мало места на накопителе Entware — проверить и очистить
+            </button>
+          )}
+          {dnsBad && (
+            <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenDNS}>
+              Проблема с DNS — открыть вкладку DNS
+            </button>
+          )}
+          {maint && onOpenService && (
+            <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenService}>
+              {maint.title} — открыть Настройки
+            </button>
+          )}
+        </div>
+      )}
+
       {openLayer && openSheet && (
         <button type="button" class="btn btn-primary btn-wide new-tunnel" disabled={opening} onClick={openSources}>
           {opening ? 'Читаю…' : 'Новый VPN-туннель'}
         </button>
       )}
 
-      {/* Строка не зависит от несущего VPN-туннеля: без него «Маршруты» --
-          единственный путь к ним и к HydraRoute Neo (финал п. 2). */}
+      {/* Быстрый вход на вкладку маршрутов со счётчиком активных правил. */}
       <ul class="card list-reset tunnels-more" style="margin-top:12px">
         <ListRow title="Маршруты: куда идёт трафик" sub={view.active ? rulesCount(view.active.rules) : undefined} onClick={onOpenRoutes} />
       </ul>

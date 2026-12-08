@@ -26,7 +26,7 @@ describe('places.js: все места существуют', () => {
 
   it('текст указателя', () => {
     expect(placeText('access')).toBe('«Настройки» → «Люди и уведомления» → «Доступ»')
-    expect(placeText('inspect')).toBe('«Проверки» → «Осмотр изнутри» → «Осмотреть роутер»')
+    expect(placeText('inspect')).toBe('«Настройки» → «Диагностика и история» → «Проверки и замеры IP»')
     expect(placeText('service')).toBe('«Настройки» → «Обслуживание»')
     expect(placeText('нет такого')).toBe('')
   })
