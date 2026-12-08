@@ -29,9 +29,10 @@ type Attempts struct {
 }
 
 type attemptLog struct {
-	At        []time.Time `json:"at"`
-	Failed    bool        `json:"failed"`
-	LastStart time.Time   `json:"last_start,omitempty"`
+	At           []time.Time `json:"at"`
+	Failed       bool        `json:"failed"`
+	LastStart    time.Time   `json:"last_start,omitempty"`
+	LastIncident time.Time   `json:"last_incident,omitempty"`
 	// BackupHold records a repeat incident before a move is possible. It survives
 	// failed snapshots, unavailable backups, busy locks and backend restarts.
 	BackupHold   bool      `json:"backup_hold,omitempty"`
@@ -157,11 +158,22 @@ func (a Attempts) Record(nickname, checkName string, ok bool) error {
 // не пишет, и без этого перезапуски давали бы бесконечный цикл «падает --
 // чиним». Итог -- Finish.
 func (a Attempts) Started(nickname, checkName string) error {
+	_, err := a.start(nickname, checkName, time.Time{})
+	return err
+}
+
+func (a Attempts) start(nickname, checkName string, incident time.Time) (bool, error) {
 	attemptUpdates.Lock()
 	defer attemptUpdates.Unlock()
 	log, err := a.load(nickname, checkName)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if !incident.IsZero() {
+		if !incident.After(log.LastIncident) {
+			return false, nil
+		}
+		log.LastIncident = incident
 	}
 	cutoff := a.now().Add(-attemptWindow)
 	kept := log.At[:0]
@@ -172,7 +184,7 @@ func (a Attempts) Started(nickname, checkName string) error {
 	}
 	log.At = append(kept, a.now())
 	log.LastStart = a.now()
-	return a.save(nickname, checkName, log)
+	return true, a.save(nickname, checkName, log)
 }
 
 // Finish -- итог попытки, уже засчитанной Started: ok=false ставит стоп до

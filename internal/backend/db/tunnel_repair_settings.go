@@ -2,9 +2,12 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // TunnelRepairSetting -- настройка автопочинки одного VPN-туннеля.
@@ -22,6 +25,7 @@ type TunnelRepairSetting struct {
 	Provider      string // "" | amnezia | hidemyname | awg3
 	Option        string
 	AllowRelocate bool
+	Policy        *wire.AutoRepairPolicy
 	// RelocateSpent -- страна, которую автопочинка уже выпустила при смене
 	// локации (место в подписке «Amnezia Premium»). Ставится только
 	// SpendRelocation; Put её не меняет -- повторное включение отметку не
@@ -41,10 +45,10 @@ func (d *DB) TunnelRepairSettings() *TunnelRepairSettingsRepo {
 // есть автопочинка выключена; это ответ, а не ошибка.
 func (r *TunnelRepairSettingsRepo) Get(userID int64, tunnelID string) (TunnelRepairSetting, bool, error) {
 	row := r.d.db.QueryRow(
-		`SELECT user_id, tunnel_id, tunnel_name, enabled, provider, option, allow_relocate, relocate_spent, updated_by, updated_at
+		`SELECT user_id, tunnel_id, tunnel_name, enabled, provider, option, allow_relocate, relocate_spent, updated_by, updated_at, policy_json
 		   FROM tunnel_repair_settings WHERE user_id = ? AND tunnel_id = ?`, userID, tunnelID)
-	var s TunnelRepairSetting
-	if err := row.Scan(&s.UserID, &s.TunnelID, &s.TunnelName, &s.Enabled, &s.Provider, &s.Option, &s.AllowRelocate, &s.RelocateSpent, &s.UpdatedBy, &s.UpdatedAt); err != nil {
+	s, err := scanTunnelRepairSetting(row)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TunnelRepairSetting{}, false, nil
 		}
@@ -56,7 +60,7 @@ func (r *TunnelRepairSettingsRepo) Get(userID int64, tunnelID string) (TunnelRep
 // List возвращает только включённые настройки роутера, по tunnel_id.
 func (r *TunnelRepairSettingsRepo) List(userID int64) ([]TunnelRepairSetting, error) {
 	rows, err := r.d.db.Query(
-		`SELECT user_id, tunnel_id, tunnel_name, enabled, provider, option, allow_relocate, relocate_spent, updated_by, updated_at
+		`SELECT user_id, tunnel_id, tunnel_name, enabled, provider, option, allow_relocate, relocate_spent, updated_by, updated_at, policy_json
 		   FROM tunnel_repair_settings WHERE user_id = ? AND enabled = 1 ORDER BY tunnel_id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("tunnel_repair_settings.List: %w", err)
@@ -64,13 +68,23 @@ func (r *TunnelRepairSettingsRepo) List(userID int64) ([]TunnelRepairSetting, er
 	defer rows.Close()
 	var out []TunnelRepairSetting
 	for rows.Next() {
-		var s TunnelRepairSetting
-		if err := rows.Scan(&s.UserID, &s.TunnelID, &s.TunnelName, &s.Enabled, &s.Provider, &s.Option, &s.AllowRelocate, &s.RelocateSpent, &s.UpdatedBy, &s.UpdatedAt); err != nil {
+		s, err := scanTunnelRepairSetting(rows)
+		if err != nil {
 			return nil, fmt.Errorf("tunnel_repair_settings.List scan: %w", err)
 		}
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+func scanTunnelRepairSetting(row interface{ Scan(...any) error }) (TunnelRepairSetting, error) {
+	var s TunnelRepairSetting
+	var policyJSON string
+	err := row.Scan(&s.UserID, &s.TunnelID, &s.TunnelName, &s.Enabled, &s.Provider, &s.Option, &s.AllowRelocate, &s.RelocateSpent, &s.UpdatedBy, &s.UpdatedAt, &policyJSON)
+	if err == nil && policyJSON != "" {
+		err = json.Unmarshal([]byte(policyJSON), &s.Policy)
+	}
+	return s, err
 }
 
 // Put записывает настройку (upsert); UpdatedAt ставится сейчас, в UTC.
@@ -80,18 +94,27 @@ func (r *TunnelRepairSettingsRepo) Put(s TunnelRepairSetting) error {
 	if s.TunnelID == "" {
 		return errors.New("tunnel_repair_settings: tunnel_id is required")
 	}
+	var policyJSON []byte
+	if s.Policy != nil {
+		var err error
+		policyJSON, err = json.Marshal(s.Policy)
+		if err != nil {
+			return err
+		}
+	}
 	_, err := r.d.db.Exec(
-		`INSERT INTO tunnel_repair_settings(user_id, tunnel_id, tunnel_name, enabled, provider, option, allow_relocate, relocate_spent, updated_by, updated_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?)
+		`INSERT INTO tunnel_repair_settings(user_id, tunnel_id, tunnel_name, enabled, provider, option, allow_relocate, relocate_spent, updated_by, updated_at, policy_json)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(user_id, tunnel_id) DO UPDATE SET
 		   tunnel_name    = excluded.tunnel_name,
 		   enabled        = excluded.enabled,
 		   provider       = excluded.provider,
 		   option         = excluded.option,
 		   allow_relocate = excluded.allow_relocate,
+		   policy_json    = CASE WHEN excluded.policy_json='' THEN tunnel_repair_settings.policy_json ELSE excluded.policy_json END,
 		   updated_by     = excluded.updated_by,
 		   updated_at     = excluded.updated_at`,
-		s.UserID, s.TunnelID, s.TunnelName, s.Enabled, s.Provider, s.Option, s.AllowRelocate, s.RelocateSpent, s.UpdatedBy, time.Now().UTC(),
+		s.UserID, s.TunnelID, s.TunnelName, s.Enabled, s.Provider, s.Option, s.AllowRelocate, s.RelocateSpent, s.UpdatedBy, time.Now().UTC(), string(policyJSON),
 	)
 	if err != nil {
 		return fmt.Errorf("tunnel_repair_settings.Put: %w", err)

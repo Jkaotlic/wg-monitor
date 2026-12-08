@@ -138,6 +138,10 @@ func Open(path string) (*DB, error) {
 		d.Close()
 		return nil, fmt.Errorf("migrate router_update_reminders.notified_at: %w", err)
 	}
+	if err := addColumnIfMissing(d, "tunnel_repair_settings", "policy_json", `ALTER TABLE tunnel_repair_settings ADD COLUMN policy_json TEXT NOT NULL DEFAULT ''`); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("migrate tunnel_repair_settings.policy_json: %w", err)
+	}
 	if _, err := d.Exec(`DROP INDEX IF EXISTS idx_events_user_check_ts`); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("drop legacy idx_events_user_check_ts: %w", err)

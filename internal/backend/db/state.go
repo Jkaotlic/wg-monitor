@@ -18,6 +18,9 @@ type IncidentState struct {
 	SilencedUntil    *time.Time
 	AckedUntil       *time.Time
 	Acked            bool
+	// Set by a verified report on the hard transition. Save records it with
+	// the incident, so a process restart cannot lose its only repair trigger.
+	RepairIntent *RepairIntentSource `json:"-"`
 }
 
 type StaleHard struct {
@@ -76,11 +79,31 @@ func (s *StateRepo) Get(userID int64, checkName string) (IncidentState, error) {
 }
 
 func (s *StateRepo) Save(userID int64, checkName string, st IncidentState) error {
+	if st.RepairIntent == nil || st.CurrentStatus != "hard" || st.HardSince == nil {
+		return saveIncidentState(s.d.db, userID, checkName, st)
+	}
+	tx, err := s.d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := saveIncidentState(tx, userID, checkName, st); err != nil {
+		return err
+	}
+	if err := insertRepairIntent(tx, userID, checkName, *st.HardSince, *st.RepairIntent); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveIncidentState(q interface {
+	Exec(string, ...any) (sql.Result, error)
+}, userID int64, checkName string, st IncidentState) error {
 	ackedInt := 0
 	if st.Acked {
 		ackedInt = 1
 	}
-	_, err := s.d.db.Exec(
+	_, err := q.Exec(
 		`INSERT INTO incident_state(user_id, check_name, consecutive_fails, consecutive_oks, current_status,
 		    hard_since, last_alert_msg_id, last_alert_at, silenced_until, acked_until, acked)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?)
@@ -193,6 +216,17 @@ func (s *StateRepo) ClearLastAlertAt(userID int64, checkName string) error {
 		 WHERE user_id = ? AND check_name = ? AND current_status = 'hard'`,
 		userID, checkName)
 	return err
+}
+
+func (s *StateRepo) SetHardAlertTime(userID int64, checkName string, hardSince, deliveredAt time.Time) (bool, error) {
+	res, err := s.d.db.Exec(`UPDATE incident_state SET last_alert_at=?
+		WHERE user_id=? AND check_name=? AND current_status='hard' AND hard_since=?`,
+		nullableTime(deliveredAt), userID, checkName, hardSince.UTC())
+	if err != nil {
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	return rows == 1, err
 }
 
 // ActiveIncidentRow is one currently-HARD incident as seen by Fleet-Health.

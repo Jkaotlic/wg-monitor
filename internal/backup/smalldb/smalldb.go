@@ -15,11 +15,10 @@ import (
 	_ "modernc.org/sqlite" // драйвер database/sql
 )
 
-// SkipTables -- тяжёлые исторические таблицы: схема в малую базу едет,
-// строки -- нет. После восстановления экран пуст до первого отчёта агентов.
-// owed_replies -- недоставленные «восстановилось»: после восстановления из
-// архива они устарели бы, повторять их нельзя.
-var SkipTables = []string{"events", "daily_soft_flaps", "awgm_ping_runs", "alert_messages", "owed_replies", "operation_journal"}
+// SkipTables keeps the small archive free of history and live work queues.
+// Replies, notifications and repair attempts from the archive would use
+// stale incident state after restoring to another backend.
+var SkipTables = []string{"events", "daily_soft_flaps", "awgm_ping_runs", "alert_messages", "owed_replies", "operation_journal", "notification_deliveries", "repair_intents"}
 
 // CopyTables -- таблицы, чьи строки переносятся целиком. Сборка переносит
 // любую таблицу не из SkipTables; этот список нужен сторожу

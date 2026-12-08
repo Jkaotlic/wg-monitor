@@ -9,6 +9,14 @@ import (
 const tunnelHandshakeHealthyMaxAgeSec = 180
 
 func normalizeReportedCheck(c wire.Check) wire.Check {
+	if isLegacyDNSIncompleteVerdict(c) {
+		c.Status = "ok"
+		c.Details = cloneDetails(c.Details)
+		delete(c.Details, "error")
+		c.Details["unverified"] = true
+		c.Details["unverified_reason"] = "RKN verdict incomplete for reachable DNS endpoints"
+		return c
+	}
 	if isDisabledTunnelReport(c) && c.Status != "ok" {
 		c.Status = "ok"
 		d := cloneDetails(c.Details)
@@ -26,6 +34,21 @@ func normalizeReportedCheck(c wire.Check) wire.Check {
 	d["note"] = "pingcheck disabled; tunnel healthy by handshake"
 	c.Details = d
 	return c
+}
+
+func isLegacyDNSIncompleteVerdict(c wire.Check) bool {
+	// The old agent used this error only for suspected tampering. A separate
+	// reachability failure must still be passed to the alert state machine.
+	if c.Name != "dns" || c.Status != "fail" || !strings.HasPrefix(stringDetail(c.Details, "error"), "RKN block suspected — all ") {
+		return false
+	}
+	total, totalOK := intDetail(c.Details, "endpoints")
+	failed, failedOK := intDetail(c.Details, "failed_count")
+	skipped, skippedOK := intDetail(c.Details, "skipped_count")
+	probed, _ := intDetail(c.Details, "rkn_probed")
+	suspect, _ := intDetail(c.Details, "rkn_suspect")
+	return totalOK && failedOK && skippedOK && failed >= 0 && skipped >= 0 &&
+		probed > 0 && suspect == probed && probed < total-failed-skipped
 }
 
 func isLegacyPingCheckDisabledFalseFail(c wire.Check) bool {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
@@ -43,7 +44,11 @@ func RoutePolicyPromoteJSON(ctx context.Context, c *awgmgr.Client, req wire.Rout
 	if err != nil {
 		return "", err
 	}
-	policies, err := c.AccessPolicies(ctx)
+	readPolicies := c.AccessPolicies
+	if len(req.ExpectedChain) != 0 {
+		readPolicies = c.AccessPoliciesFresh
+	}
+	policies, err := readPolicies(ctx)
 	if err != nil {
 		return "", fmt.Errorf("route_policy_promote: read policies: %w", err)
 	}
@@ -52,8 +57,18 @@ func RoutePolicyPromoteJSON(ctx context.Context, c *awgmgr.Client, req wire.Rout
 		return "", fmt.Errorf("route_policy_promote: policy %q not found", policyName)
 	}
 
+	links := buildPolicySummary(policy, resolver).Interfaces
+	if len(req.ExpectedChain) != 0 {
+		current := make([]string, 0, len(links))
+		for _, link := range links {
+			current = append(current, link.TunnelID)
+		}
+		if !slices.Equal(req.ExpectedChain, current) {
+			return "", fmt.Errorf("route_policy_promote: policy chain changed before promotion")
+		}
+	}
 	iface := ""
-	for _, link := range buildPolicySummary(policy, resolver).Interfaces {
+	for _, link := range links {
 		if link.TunnelID == tunnelID {
 			iface = link.Bind
 			break

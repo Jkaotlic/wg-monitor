@@ -48,9 +48,13 @@ type movedEntry struct {
 	// Expect -- какой цепочка стала после наших действий. Другой порядок нашими
 	// уводами не объяснить: это ручная правка, её не трогаем.
 	Expect []string `json:"expect,omitempty"`
+	// Next is the proposed chain while a return command can be in flight.
+	// Either Expect or Next can be observed after a backend interruption.
+	Next []string `json:"next,omitempty"`
 	// Unconfirmed -- команда отправлена, подтверждения не было: выполнена ли,
 	// решит снимок.
-	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	Unconfirmed  bool `json:"unconfirmed,omitempty"`
+	ExitVerified bool `json:"exit_verified,omitempty"`
 }
 
 // ReportChains -- цепочки наборов правил: ключ policyChainKey, значение -- id
@@ -148,7 +152,7 @@ func (d Deps) classify(req StartReq, m movedEntry, chains ReportChains) moveVerd
 	if !ok {
 		return moveUnknown
 	}
-	if slices.Equal(chain, m.Expect) {
+	if slices.Equal(chain, m.Expect) || (len(m.Next) > 0 && slices.Equal(chain, m.Next)) {
 		return moveReady
 	}
 	if m.Unconfirmed && slices.Equal(chain, m.Origin) {
@@ -216,6 +220,59 @@ func (d Deps) saveMoved(nickname, checkName string, rec movedRecord) error {
 		return nil
 	}
 	return d.Attempts.KV.Set(movedKey(nickname, checkName), val)
+}
+
+func (d Deps) recordPlannedMoves(req StartReq, plan policyPlan, cands []backupCand, rec *movedRecord) error {
+	rec.At, rec.HeldSaid = d.now().UTC(), false
+	rec.HoldBackup = rec.HoldBackup || req.holdBackup
+	for _, c := range cands {
+		chain := plan.chains[policyChainKey(c.policy)]
+		rec.Moves = slices.DeleteFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == c.policy })
+		rec.Moves = append(rec.Moves, movedEntry{Policy: c.policy, Backup: c.backup, BackupName: c.backupNm,
+			Origin: chain, Expect: promoted(chain, c.backup), Unconfirmed: true})
+	}
+	return d.saveMoved(req.Nickname, req.CheckName, *rec)
+}
+
+func (d Deps) verifyExit(ctx context.Context, req StartReq, tunnelID string) bool {
+	if d.Probe.Commands == nil || !agentCanExitProbe(req.AgentVersion) {
+		return false
+	}
+	_, err := d.Probe.VerifyTunnelExit(ctx, req.RouterID, tunnelID)
+	return err == nil
+}
+
+func (d Deps) verifiedMoveCandidates(ctx context.Context, req StartReq, cands []backupCand) []backupCand {
+	known := make(map[string]bool)
+	var verified []backupCand
+	for _, c := range cands {
+		ok, seen := known[c.backup]
+		if !seen {
+			ok = d.verifyExit(ctx, req, c.backup)
+			known[c.backup] = ok
+		}
+		if ok {
+			verified = append(verified, c)
+		}
+	}
+	return verified
+}
+
+// promoteBackup confirms policy order through the agent's route command;
+// only the independent tunnel exit probe can then prove the data path.
+func (d Deps) promoteBackup(ctx context.Context, req StartReq, c backupCand, rec *movedRecord) (bool, error) {
+	i := slices.IndexFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == c.policy })
+	if i < 0 || len(rec.Moves[i].Origin) == 0 {
+		return false, errors.New("исходный порядок VPN-туннелей неизвестен")
+	}
+	if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
+		"policy_name": c.policy, "tunnel_id": c.backup, "expected_chain": rec.Moves[i].Origin,
+	}); err != nil {
+		return false, err
+	}
+	rec.Moves[i].Unconfirmed = false
+	rec.Moves[i].ExitVerified = d.verifyExit(ctx, req, c.backup)
+	return rec.Moves[i].ExitVerified, nil
 }
 
 func moveTryKey(nickname, checkName string) string {
@@ -366,7 +423,7 @@ func (d Deps) AfterFailedReport(req StartReq, chains ReportChains, stuck bool) {
 			unknown = slices.ContainsFunc(rec.Moves, func(m movedEntry) bool { return m.Unconfirmed })
 		}
 	}
-	if !stuck && !unknown {
+	if !d.setting(req.RouterID, sc.TunnelID).effectivePolicy(req).Failover || (!stuck && !unknown) {
 		return
 	}
 	if !d.tryDue(req) {
@@ -382,25 +439,30 @@ func (d Deps) AfterFailedReport(req StartReq, chains ReportChains, stuck bool) {
 // confirmMoves resolves pending commands under the router lock. A fresh
 // snapshot can also discard an old move that never reached the router.
 func (d Deps) confirmMoves(req StartReq, rec movedRecord, chains ReportChains, fresh bool) {
+	ctx := d.baseCtx()
 	var names []string
-	var discarded bool
+	var changed bool
 	reconciled := rec.Moves[:0]
 	for _, m := range rec.Moves {
 		if m.Unconfirmed {
 			switch d.classify(req, m, chains) {
 			case moveReady:
+				changed = true
 				m.Unconfirmed = false
-				names = append(names, m.BackupName)
+				if d.verifyExit(ctx, req, m.Backup) {
+					m.ExitVerified = true
+					names = append(names, m.BackupName)
+				}
 			case moveNotDone:
 				if fresh {
-					discarded = true
+					changed = true
 					continue
 				}
 			}
 		}
 		reconciled = append(reconciled, m)
 	}
-	if len(names) == 0 && !discarded {
+	if !changed {
 		return
 	}
 	rec.Moves = reconciled
@@ -413,7 +475,6 @@ func (d Deps) confirmMoves(req StartReq, rec movedRecord, chains ReportChains, f
 	}
 	d.countAttempt(req)
 	d.clearTry(req)
-	ctx := d.baseCtx()
 	history, err := d.Attempts.load(req.Nickname, req.CheckName)
 	broken := orID(req.TunnelName, strings.TrimPrefix(req.CheckName, tunnelCheckPrefix))
 	d.begin(ctx, req).Moved(context.WithoutCancel(ctx), movedText(names, broken, "", rec.HoldBackup, err != nil || history.BackupHold))
@@ -539,7 +600,7 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 			d.confirmMoves(req, rec, plan.chains, true)
 		}
 	}
-	if !ok {
+	if !ok || !d.autoStillNeeded(req) || !d.setting(req.RouterID, sc.TunnelID).effectivePolicy(req).Failover {
 		return
 	}
 	broken := orID(plan.name, req.TunnelName, sc.TunnelID)
@@ -571,15 +632,11 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 		refuse(sayStore, WhyAttemptsUnread, err)
 		return
 	}
-	holdBackup := history.BackupHold || rec.HoldBackup
+	req.holdBackup = req.holdBackup || history.BackupHold || rec.HoldBackup
 
-	if holdBackup {
-		// A repeat during repair cooldown may move traffic, but only to a backup
-		// whose exit is independently proven. It does not restart/reissue the line.
-		cands = d.verifiedBackups(ctx, req, cands)
-		if len(cands) == 0 {
-			return
-		}
+	cands = d.verifiedMoveCandidates(ctx, req, cands)
+	if len(cands) == 0 {
+		return
 	}
 
 	if d.LatestCheck != nil {
@@ -593,34 +650,20 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 		}
 	}
 
-	rec.At, rec.HeldSaid = d.now().UTC(), false
-	rec.HoldBackup = holdBackup
-	for _, c := range cands {
-		chain := plan.chains[policyChainKey(c.policy)]
-		rec.Moves = slices.DeleteFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == c.policy })
-		rec.Moves = append(rec.Moves, movedEntry{Policy: c.policy, Backup: c.backup, BackupName: c.backupNm,
-			Origin: chain, Expect: promoted(chain, c.backup), Unconfirmed: true})
-	}
-	if err := d.saveMoved(req.Nickname, req.CheckName, rec); err != nil {
+	if err := d.recordPlannedMoves(req, plan, cands, &rec); err != nil {
 		// Без записи увод стал бы безвозвратным: не уводим.
 		refuse(sayStore, "не смог записать, куда увожу", err)
 		return
 	}
 
-	var moved, refused, silent []string
+	var moved, refused, silent, unproven []string
 	for _, c := range cands {
-		_, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
-			"policy_name": c.policy,
-			"tunnel_id":   c.backup,
-		})
+		proven, err := d.promoteBackup(ctx, req, c, &rec)
 		switch {
-		case err == nil:
-			for i := range rec.Moves {
-				if rec.Moves[i].Policy == c.policy {
-					rec.Moves[i].Unconfirmed = false
-				}
-			}
+		case err == nil && proven:
 			moved = append(moved, c.backupNm)
+		case err == nil:
+			unproven = append(unproven, c.backupNm)
 		case ctx.Err() != nil:
 			// Бэкенд останавливается: команда могла уйти, запись остаётся.
 			d.logWarn("linkrepair: увод прерван остановкой", "nickname", req.Nickname, "check", req.CheckName)
@@ -647,6 +690,9 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 	if len(silent) > 0 {
 		trouble = append(trouble, "роутер не подтвердил увод трафика на запасной VPN-туннель «"+joinBackupNames(silent)+"», проверяю")
 	}
+	if len(unproven) > 0 {
+		trouble = append(trouble, "порядок изменён, связь через запасной VPN-туннель «"+joinBackupNames(unproven)+"» не подтверждена")
+	}
 	what := strings.Join(trouble, "; ")
 	if len(moved) > 0 {
 		d.countAttempt(req)
@@ -660,8 +706,10 @@ func (d Deps) moveOnly(req StartReq, sc Scenario) {
 	}
 	// Часть трафика уже ушла раньше, или выполнена ли команда -- неизвестно: «не увёл,
 	// не открывается» было бы неправдой.
-	partly := slices.ContainsFunc(rec.Moves, func(m movedEntry) bool { return !m.Unconfirmed })
+	partly := slices.ContainsFunc(rec.Moves, func(m movedEntry) bool { return m.ExitVerified })
 	switch {
+	case len(unproven) > 0:
+		d.sayRefused(ctx, req, sayMissed, "Порядок VPN-туннелей изменён. Связь через запасной VPN-туннель ещё не подтверждена.")
 	case partly:
 		d.sayRefused(ctx, req, sayMissed, "Часть трафика уже на запасном VPN-туннеле, а остальное не увёл: "+what+".")
 	case len(refused) == 0:
@@ -704,6 +752,10 @@ func (d Deps) HasMove(nickname, checkName string) bool {
 // могла бы спрашивать роутер часами. Сводки нет (старый агент) -- не чаще паузы, как
 // и после отказа.
 func (d Deps) ReturnDue(req StartReq, chains ReportChains) bool {
+	sc, ok := ScenarioFor(req.CheckName)
+	if !ok || !d.setting(req.RouterID, sc.TunnelID).effectivePolicy(req).Failback {
+		return false
+	}
 	rec, found, err := d.loadMoved(req.Nickname, req.CheckName)
 	if err != nil {
 		d.logWarn("linkrepair: запись об уводе не прочиталась", "nickname", req.Nickname, "check", req.CheckName, "err", err)
@@ -782,6 +834,9 @@ func (d Deps) ReturnMoved(req StartReq) {
 }
 
 func (d Deps) returnMoved(req StartReq, sc Scenario) {
+	if !d.autoStillNeeded(req) || !d.setting(req.RouterID, sc.TunnelID).effectivePolicy(req).Failback {
+		return
+	}
 	ctx := d.baseCtx()
 	warn := func(msg string, err error) {
 		d.logWarn("linkrepair: возврат: "+msg, "nickname", req.Nickname, "check", req.CheckName, "err", err)
@@ -880,29 +935,19 @@ func (d Deps) returnMoved(req StartReq, sc Scenario) {
 		d.begin(ctx, req).Moved(bg, "VPN-туннель «"+broken+"» ожил, но падает раз за разом. Трафик оставил на запасном VPN-туннеле «"+joinBackupNames(names)+"» и верну позже, когда VPN-туннель перестанет падать.")
 		return
 	}
+	if !d.verifyExit(ctx, req, sc.TunnelID) {
+		return
+	}
 	var stuck []movedEntry
-	for _, m := range pending {
-		cur := chains[policyChainKey(m.Policy)]
-		failed := false
-		for _, id := range restorePlan(cur, m.Origin) {
-			if holdNow() {
-				failed = true
-				break
-			}
-			if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
-				"policy_name": m.Policy,
-				"tunnel_id":   id,
-			}); err != nil {
-				warn("вернуть не вышло, повторю позже", err)
-				failed = true
-				break
-			}
-			// Цепочка уже изменилась: на повторе сверка идёт с этим порядком.
-			cur = promoted(cur, id)
+	rec.Moves = slices.Clone(pending)
+	for i := range pending {
+		if holdNow() {
+			stuck = append(stuck, rec.Moves[i:]...)
+			break
 		}
-		if failed {
-			m.Expect = cur
-			stuck = append(stuck, m)
+		if err := d.restoreRecordedMove(ctx, req, &rec, i, chains[policyChainKey(rec.Moves[i].Policy)], holdNow); err != nil {
+			warn("вернуть не вышло, повторю позже", err)
+			stuck = append(stuck, rec.Moves[i])
 		}
 	}
 	rec.Moves = append(stuck, waiting...)
@@ -915,6 +960,82 @@ func (d Deps) returnMoved(req StartReq, sc Scenario) {
 	d.countAttempt(req)
 	if len(stuck) == 0 {
 		d.clearTry(req)
-		d.begin(ctx, req).Moved(bg, "Вернул трафик на VPN-туннель «"+broken+"»: он снова отвечает.")
+		text := "Вернул трафик на VPN-туннель «" + broken + "»: он снова отвечает."
+		if !d.verifyExit(ctx, req, sc.TunnelID) {
+			text = "Восстановил прежний порядок VPN-туннелей. Выход через «" + broken + "» после возврата ещё не подтверждён."
+		}
+		d.begin(ctx, req).Moved(bg, text)
 	}
+}
+
+func (d Deps) holdRecordedMoves(req StartReq) {
+	rec, ok, err := d.loadMoved(req.Nickname, req.CheckName)
+	if err == nil && ok {
+		rec.HoldBackup = true
+		err = d.saveMoved(req.Nickname, req.CheckName, rec)
+	}
+	if err != nil {
+		d.logWarn("linkrepair: could not persist backup hold", "check", req.CheckName, "err", err)
+	}
+}
+
+func (d Deps) restoreAfterRepair(ctx context.Context, req StartReq, tunnelID string, moved []policyMove) (stuck []string, changed bool, lastErr error) {
+	plan, err := d.findPolicies(ctx, req.RouterID, tunnelID)
+	if err != nil || plan.incomplete {
+		return nil, true, err
+	}
+	rec, found, err := d.loadMoved(req.Nickname, req.CheckName)
+	if err != nil || !found || rec.HoldBackup {
+		return nil, true, err
+	}
+	for _, route := range moved {
+		i := slices.IndexFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == route.policy })
+		if i < 0 {
+			changed = true
+			continue
+		}
+		m := rec.Moves[i]
+		switch d.classify(req, m, plan.chains) {
+		case moveReady:
+			if err := d.restoreRecordedMove(ctx, req, &rec, i, plan.chains[policyChainKey(m.Policy)], nil); err != nil {
+				stuck, lastErr = append(stuck, m.BackupName), err
+				continue
+			}
+		case moveWaiting, moveUnknown:
+			changed = true
+			continue
+		case moveForeign, moveNotDone:
+			// A newer order belongs to the operator. Keep it in place and
+			// forget our obsolete move so a later recovery won't overwrite it.
+			changed = true
+		}
+		rec.Moves = slices.Delete(rec.Moves, i, i+1)
+		if err := d.saveMoved(req.Nickname, req.CheckName, rec); err != nil {
+			return stuck, true, err
+		}
+	}
+	return stuck, changed, lastErr
+}
+
+func (d Deps) restoreRecordedMove(ctx context.Context, req StartReq, rec *movedRecord, i int, current []string, holdNow func() bool) error {
+	m := &rec.Moves[i]
+	for _, id := range restorePlan(current, m.Origin) {
+		if holdNow != nil && holdNow() {
+			m.Expect = current
+			m.Next = nil
+			return errors.New("удержание запасного маршрута")
+		}
+		m.Expect = current
+		m.Next = promoted(current, id)
+		if err := d.saveMoved(req.Nickname, req.CheckName, *rec); err != nil {
+			return err
+		}
+		if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
+			"policy_name": m.Policy, "tunnel_id": id, "expected_chain": m.Expect,
+		}); err != nil {
+			return err
+		}
+		current, m.Expect, m.Next = m.Next, m.Next, nil
+	}
+	return nil
 }

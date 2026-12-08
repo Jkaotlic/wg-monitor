@@ -59,7 +59,8 @@ type Repairs struct {
 	now    func() time.Time
 	// sleep -- пауза перед повтором правки; прерывается ctx. Тесты
 	// подменяют её, чтобы не ждать по-настоящему.
-	sleep func(ctx context.Context, d time.Duration) error
+	sleep  func(ctx context.Context, d time.Duration) error
+	outbox bool
 
 	mu         sync.Mutex
 	miniAppURL string
@@ -177,7 +178,21 @@ func (r *Repairs) Begin(_ context.Context, routerID int64, checkName string) lin
 	appURL := tg.MiniAppRouterURL(r.miniAppURL, routerID)
 	r.mu.Unlock()
 
-	th := &repairThread{r: r, key: key, gen: gen, appURL: appURL}
+	th := &repairThread{r: r, key: key, gen: gen, appURL: appURL,
+		eventKey: fmt.Sprintf("repair/%d/%s", routerID, checkName)}
+	if r.outbox && gen != 0 {
+		var err error
+		th.generation, err = r.d.NextRepairNotificationGeneration()
+		if err != nil {
+			r.warn("repair notification generation", "router_id", routerID, "err", err)
+		}
+		state, err := r.d.State().Get(routerID, checkName)
+		if err != nil {
+			r.warn("repair notification incident", "router_id", routerID, "err", err)
+		} else if state.HardSince != nil {
+			th.hardSince = *state.HardSince
+		}
+	}
 	th.load()
 	return th
 }
@@ -250,14 +265,17 @@ func (r *Repairs) warn(msg string, args ...any) {
 // repairThread -- одна починка глазами людей. Вызовы идут из одной горутины
 // движка по очереди, поэтому своего замка у нити нет.
 type repairThread struct {
-	r       *Repairs
-	key     repairKey
-	gen     uint64
-	appURL  string
-	base    string
-	kb      *tg.InlineKeyboardMarkup
-	hasBase bool
-	targets []threadTarget
+	r          *Repairs
+	key        repairKey
+	gen        uint64
+	appURL     string
+	base       string
+	kb         *tg.InlineKeyboardMarkup
+	hasBase    bool
+	targets    []threadTarget
+	eventKey   string
+	hardSince  time.Time
+	generation int64
 }
 
 // threadTarget -- кому и какое сообщение править. messageID меняется, когда
@@ -295,6 +313,9 @@ func (t *repairThread) editable() bool {
 // NotStarted) всё равно придёт.
 func (t *repairThread) Progress(ctx context.Context, text string) {
 	t.refresh()
+	if t.queueNotice(phaseProgress, text, "") {
+		return
+	}
 	if !t.editable() {
 		return
 	}
@@ -329,6 +350,9 @@ func (t *repairThread) NeedHuman(ctx context.Context, text, action string) {
 	t.refresh()
 	t.r.finish(t.key, t.gen, false)
 	action = strings.TrimRight(strings.TrimSpace(action), ".")
+	if t.queueNotice(phaseFailed, text, action) {
+		return
+	}
 	if !t.editable() {
 		if action == "" {
 			t.send(ctx, phaseFailed.badge()+" "+text)
@@ -366,6 +390,9 @@ func (t *repairThread) NeedHuman(ctx context.Context, text, action string) {
 // say -- итог: правкой, если есть что править, иначе новым сообщением всем
 // получателям роутера.
 func (t *repairThread) say(ctx context.Context, ph repairPhase, text string) {
+	if t.queueNotice(ph, text, "") {
+		return
+	}
 	if t.editable() {
 		t.edit(ctx, ph, text, t.recipients())
 		return

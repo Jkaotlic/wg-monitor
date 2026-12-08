@@ -2241,15 +2241,19 @@ func hardReportEnvCtx(t *testing.T, checkName string, start func(linkrepair.Star
 	}); err != nil {
 		t.Fatal(err)
 	}
-	mux := NewMux(Deps{
+	deps := Deps{
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		DB:              d,
 		Dispatcher:      &fakeDisp{db: d},
 		Thresholds:      state.Thresholds{Fail: 3, Recovery: 2},
 		StartLinkRepair: start,
 		ShutdownCtx:     shutdown,
-	})
-	srv := httptest.NewServer(mux)
+	}
+	mux := NewMux(deps)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		drainAutoRepairIntents(relayParent(deps), deps, time.Now().UTC())
+	}))
 	t.Cleanup(srv.Close)
 	return srv, tok
 }

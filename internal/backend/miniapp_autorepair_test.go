@@ -255,6 +255,29 @@ func TestAutorepair_PutEnableClearsBlock(t *testing.T) {
 	}
 }
 
+func TestAutorepair_PolicyOnlyLeavesSourceAndEnabledIntact(t *testing.T) {
+	env := autorepairEnv(t)
+	seedAutorepairTunnel(t, env, "awg12", "Дача")
+	path := "/v1/miniapp/routers/{id}/tunnels/awg12/autorepair"
+	rec := env.do(t, cabOwner, http.MethodPut, path, `{"enabled":true,"provider":"hidemyname","option":"nl","allow_relocate":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("включение: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = env.do(t, cabOwner, http.MethodPut, path, `{"policy_only":true,"policy":{"failover":false,"restart":true,"reissue":false,"failback":false},"relocate_permission":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("политика: %d %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeAutorepair(t, rec.Body.Bytes())
+	if !resp.Enabled || resp.Provider != "hidemyname" || resp.Option != "nl" || resp.AllowRelocate ||
+		resp.Policy.Failover || !resp.Policy.Restart || resp.Policy.Reissue || resp.Policy.Failback {
+		t.Fatalf("изменение правил заменило источник или переключило общую настройку: %+v", resp)
+	}
+	legacy := env.do(t, cabOwner, http.MethodPut, path, `{"enabled":false}`)
+	if legacy.Code != http.StatusOK || decodeAutorepair(t, legacy.Body.Bytes()).Policy != resp.Policy {
+		t.Fatalf("старый клиент потерял явную политику: %d %s", legacy.Code, legacy.Body.String())
+	}
+}
+
 func TestAutorepair_OnlyReenableReleasesBackupHold(t *testing.T) {
 	env := autorepairEnv(t)
 	seedAutorepairTunnel(t, env, "awg12", "Дача")

@@ -39,11 +39,14 @@ type sentCmd struct {
 type scriptCommander struct {
 	mu     sync.Mutex
 	sent   []sentCmd
-	byID   map[string]string
+	byID   map[string]sentCmd
 	counts map[string]int
 
-	hs  bool   // у awg12 свежий обмен ключами
-	via string // ответ check_via_tunnel
+	hs           bool   // у awg12 свежий обмен ключами
+	via          string // ответ check_via_tunnel
+	backupVia    map[string]string
+	policyChains ReportChains
+	lastSnapshot string
 
 	noBackup    bool                                       // в наборе только awg12
 	reserve     bool                                       // awg12 -- резерв: первым в цепочке стоит живой awg10
@@ -63,11 +66,12 @@ func (c *scriptCommander) Enqueue(_ int64, cmd wire.Command) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.byID == nil {
-		c.byID = map[string]string{}
+		c.byID = map[string]sentCmd{}
 		c.counts = map[string]int{}
 	}
-	c.sent = append(c.sent, sentCmd{Action: cmd.Action, Args: cmd.Args, IssuedAt: cmd.IssuedAt, ExpiresAt: cmd.ExpiresAt})
-	c.byID[cmd.ID] = cmd.Action
+	sent := sentCmd{Action: cmd.Action, Args: cmd.Args, IssuedAt: cmd.IssuedAt, ExpiresAt: cmd.ExpiresAt}
+	c.sent = append(c.sent, sent)
+	c.byID[cmd.ID] = sent
 	c.counts[cmd.Action]++
 	if hook := c.on[cmd.Action]; hook != nil {
 		hook(c, c.counts[cmd.Action])
@@ -78,7 +82,8 @@ func (c *scriptCommander) Enqueue(_ int64, cmd wire.Command) error {
 func (c *scriptCommander) AwaitResult(_ context.Context, _ int64, id string, _ time.Duration) (*wire.CommandResult, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	action := c.byID[id]
+	cmd := c.byID[id]
+	action := cmd.Action
 	if c.silent[action] {
 		return nil, false
 	}
@@ -89,13 +94,27 @@ func (c *scriptCommander) AwaitResult(_ context.Context, _ int64, id string, _ t
 	switch action {
 	case "route_status":
 		out = c.snapshotLocked()
+	case "route_policy_promote":
+		var snapshot wire.RouteSnapshot
+		_ = json.Unmarshal([]byte(c.snapshotLocked()), &snapshot)
+		if c.policyChains == nil {
+			c.policyChains = make(ReportChains)
+		}
+		key := policyChainKey(fmt.Sprint(cmd.Args["policy_name"]))
+		if chain := snapshotChains(snapshot)[key]; len(chain) > 0 {
+			c.policyChains[key] = promoted(chain, fmt.Sprint(cmd.Args["tunnel_id"]))
+		}
 	case "tunnel_import":
 		out = `✅ Туннель "Дача" заменён (id=awg12)`
 	case "check_via_tunnel":
 		out = c.via
 	case "exit_ip_probe":
-		// Замер по tunnel_id: выход сменился, только когда awg12 починен.
-		if c.via == exitTunnel {
+		id := fmt.Sprint(cmd.Args["tunnel_id"])
+		via := c.via
+		if id != "awg12" {
+			via = orID(c.backupVia[id], exitTunnel)
+		}
+		if via == exitTunnel {
 			out = `{"vpn_ip":"203.0.113.19","direct_ip":"203.0.113.7","changed":true,"source":"awgm"}`
 		} else {
 			out = `{"vpn_ip":"203.0.113.7","direct_ip":"203.0.113.7","changed":false,"source":"awgm"}`
@@ -110,6 +129,7 @@ func (c *scriptCommander) setReserve(v bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reserve = v
+	c.policyChains = nil
 }
 
 func (c *scriptCommander) countOf(action string) int {
@@ -119,8 +139,12 @@ func (c *scriptCommander) countOf(action string) int {
 }
 
 func (c *scriptCommander) snapshotLocked() string {
+	if c.lastSnapshot != c.snapshot {
+		c.policyChains = nil
+		c.lastSnapshot = c.snapshot
+	}
 	if c.snapshot != "" {
-		return c.snapshot
+		return c.snapshotWithPromotions(c.snapshot)
 	}
 	snap := wire.RouteSnapshot{
 		Tunnels: []wire.TunnelMeta{
@@ -144,6 +168,36 @@ func (c *scriptCommander) snapshotLocked() string {
 		}
 	}
 	snap.Policies = append([]wire.RoutePolicySummary{{Name: "HydraRoute", Interfaces: ifaces}}, c.extra...)
+	b, _ := json.Marshal(snap)
+	return c.snapshotWithPromotions(string(b))
+}
+
+func (c *scriptCommander) snapshotWithPromotions(raw string) string {
+	if len(c.policyChains) == 0 {
+		return raw
+	}
+	var snap wire.RouteSnapshot
+	if json.Unmarshal([]byte(raw), &snap) != nil {
+		return raw
+	}
+	for i := range snap.Policies {
+		p := &snap.Policies[i]
+		chain := c.policyChains[policyChainKey(p.Name)]
+		if len(chain) != len(p.Interfaces) {
+			continue
+		}
+		links := make([]wire.RoutePolicyInterface, 0, len(chain))
+		for _, id := range chain {
+			for _, link := range p.Interfaces {
+				if link.TunnelID == id {
+					link.Order = len(links) + 1
+					links = append(links, link)
+					break
+				}
+			}
+		}
+		p.Interfaces = links
+	}
 	b, _ := json.Marshal(snap)
 	return string(b)
 }
@@ -1428,34 +1482,19 @@ func TestLadder_ProofTargetsBrokenTunnel(t *testing.T) {
 	if job.State != provision.StateSuccess || final.Kind != "done" {
 		t.Fatalf("state=%s final=%+v", job.State, final)
 	}
-	probes := e.cmd.actions("exit_ip_probe")
-	// Read-only preflight plus the successful reissue proof, both pinned to the broken tunnel.
-	if len(probes) != 2 {
-		t.Fatalf("замеров %d, ждали 2", len(probes))
-	}
-	for _, p := range probes {
-		if p.Args["tunnel_id"] != "awg12" {
-			t.Fatalf("замер не по чинимому VPN-туннелю: %+v", p.Args)
-		}
-	}
 	if n := len(e.cmd.actions("check_via_tunnel")); n != 0 {
 		t.Fatalf("проверка через активное звено (то есть резерв) ушла %d раз", n)
 	}
-	// Preflight precedes promotion; the second proof follows it.
-	probeCount := 0
-	promoted := false
+	var checks []string
 	for _, cmd := range e.cmd.all() {
-		if cmd.Action == "route_policy_promote" && cmd.Args["tunnel_id"] == "awg10" {
-			promoted = true
-		}
-		if cmd.Action == "exit_ip_probe" {
-			probeCount++
-			if (probeCount == 1 && promoted) || (probeCount == 2 && !promoted) {
-				t.Fatal("wrong probe order")
-			}
+		if cmd.Action == "route_policy_promote" || cmd.Action == "exit_ip_probe" {
+			checks = append(checks, cmd.Action+":"+fmt.Sprint(cmd.Args["tunnel_id"]))
 		}
 	}
-
+	want := []string{"exit_ip_probe:awg12", "exit_ip_probe:awg10", "route_policy_promote:awg10", "exit_ip_probe:awg10", "exit_ip_probe:awg12", "route_policy_promote:awg12", "exit_ip_probe:awg12"}
+	if !slices.Equal(checks, want) {
+		t.Fatalf("неверный порядок подтверждения выхода и смены маршрута: %v", checks)
+	}
 }
 
 // Агент старше v0.47 не умеет мерить выход по туннелю: доказательство --
@@ -1613,6 +1652,7 @@ func TestReturnMoved_HeldByCeilingThenReturns(t *testing.T) {
 		t.Fatalf("про удержание сказано не один раз: %+v", calls)
 	}
 	now = now.Add(attemptWindow + time.Minute)
+	e.cmd.via = exitTunnel
 	e.d.ReturnMoved(ladderReq())
 	e.waitUnlocked(t)
 	if e.cmd.countOf("route_policy_promote") != 1 || e.moved(t) != "" {
@@ -1717,6 +1757,7 @@ func TestReturnDue_NoBriefRespectsPause(t *testing.T) {
 // Замок занят соседом: возврат его дожидается, а не откладывается на паузу.
 func TestReturnMoved_WaitsForLock(t *testing.T) {
 	e := newLadder(t, nil)
+	e.cmd.via = exitTunnel
 	e.cmd.snapshot = `{"policy_model":true,"tunnels":[{"id":"awg12","name":"Дача"}],"policies":[{"name":"Набор","interfaces":[{"bind":"OpkgTun10","name":"Работа","tunnel_id":"awg10","available":true},{"bind":"OpkgTun12","name":"Дача","tunnel_id":"awg12","available":true}]}]}`
 	if err := e.d.saveMoved("роутер", "tunnel_awg12", movedRecord{Moves: []movedEntry{{Policy: "Набор", Backup: "awg10", BackupName: "Работа",
 		Origin: []string{"awg12", "awg10"}, Expect: []string{"awg10", "awg12"}}}}); err != nil {
@@ -1739,7 +1780,7 @@ func TestReturnMoved_WaitsForLock(t *testing.T) {
 func TestMoveOnly_RefusalAfterPartialIsNotFailure(t *testing.T) {
 	e := newLadder(t, nil)
 	if err := e.d.saveMoved("роутер", "tunnel_awg12", movedRecord{Moves: []movedEntry{{Policy: "Другой", Backup: "awg10", BackupName: "Работа",
-		Origin: []string{"awg12", "awg10"}, Expect: []string{"awg10", "awg12"}}}}); err != nil {
+		Origin: []string{"awg12", "awg10"}, Expect: []string{"awg10", "awg12"}, ExitVerified: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	e.cmd.refuse = map[string]bool{"route_policy_promote": true}

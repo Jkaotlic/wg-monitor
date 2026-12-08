@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -29,6 +30,10 @@ type notifySink interface {
 	Send(ctx context.Context, routerUserID int64, text, parseMode string) (int, error)
 	SendTracked(ctx context.Context, routerUserID int64, checkName, text, parseMode string, kb *tg.InlineKeyboardMarkup, silent bool) (int, error)
 	ReplyToEach(ctx context.Context, routerUserID int64, checkName, text, parseMode string, silent bool) error
+}
+
+type hardNoticeSink interface {
+	SendTrackedHard(context.Context, int64, string, string, string, *tg.InlineKeyboardMarkup, bool, time.Time) (int, error)
 }
 
 type Config struct {
@@ -395,32 +400,50 @@ func (di *Dispatcher) DeliverHard(ctx context.Context, userID int64, nickname, c
 	// приложение; обработчики в callbacks/ остаются для старых сообщений.
 	appURL := tg.MiniAppRouterURL(di.cfg.MiniAppBaseURL, userID)
 	kb := tg.AlertKeyboard(userID, checkName, appURL)
-	delivered, err := di.notify.SendTracked(ctx, userID, checkName, text, "", &kb, Silenced(st, di.now()))
+	var delivered int
+	var err error
+	silent := Silenced(st, di.now())
+	if sender, ok := di.notify.(hardNoticeSink); ok {
+		delivered, err = sender.SendTrackedHard(ctx, userID, checkName, text, "", &kb, silent, *st.HardSince)
+	} else {
+		delivered, err = di.notify.SendTracked(ctx, userID, checkName, text, "", &kb, silent)
+	}
+	if errors.Is(err, notify.ErrAlertSuperseded) {
+		return 0, nil
+	}
+	if errors.Is(err, notify.ErrAlertUnverified) {
+		_, err := di.d.State().SetHardAlertTime(userID, checkName, *st.HardSince, time.Time{})
+		return 0, err
+	}
 	if err != nil {
 		if notify.MaybeDelivered(err) {
 			// Таймаут ответа или срок контекста: карточка могла дойти.
 			// Отметка ставится, как при доставке -- дальше обычное
 			// напоминание по расписанию, а не полная карточка на каждом
 			// обходе realert (I-2).
-			if bErr := di.d.State().BumpLastAlertAt(userID, checkName, di.now()); bErr != nil {
+			if _, bErr := di.d.State().SetHardAlertTime(userID, checkName, *st.HardSince, di.now()); bErr != nil {
 				slog.Error("HARD: не удалось поставить отметку отправки", "user_id", userID, "check", checkName, "err", bErr)
 			}
 			return 0, err
 		}
-		if clrErr := di.d.State().ClearLastAlertAt(userID, checkName); clrErr != nil {
+		if _, clrErr := di.d.State().SetHardAlertTime(userID, checkName, *st.HardSince, time.Time{}); clrErr != nil {
 			slog.Error("HARD: не удалось снять отметку отправки", "user_id", userID, "check", checkName, "err", clrErr)
 		}
 		return 0, err
 	}
 	if delivered == 0 {
 		slog.Info("тревога не отправлена: нет доступных получателей", "user_id", userID, "check", checkName)
-		return 0, di.d.State().ClearLastAlertAt(userID, checkName)
+		_, err := di.d.State().SetHardAlertTime(userID, checkName, *st.HardSince, time.Time{})
+		return 0, err
 	}
-	di.rememberHard(userID, checkName, text, kb)
 	// Кому какое сообщение ушло, помнит alert_messages; здесь только
 	// отметка времени -- по ней realert решает, пора ли напомнить.
-	if err := di.d.State().BumpLastAlertAt(userID, checkName, di.now()); err != nil {
+	updated, err := di.d.State().SetHardAlertTime(userID, checkName, *st.HardSince, di.now())
+	if err != nil {
 		return delivered, fmt.Errorf("HARD отметка отправки %s/%s: %w", nickname, checkName, err)
+	}
+	if updated {
+		di.rememberHard(userID, checkName, text, kb)
 	}
 	return delivered, nil
 }

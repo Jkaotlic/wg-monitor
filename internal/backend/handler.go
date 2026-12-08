@@ -1359,6 +1359,13 @@ func reportHandler(d Deps) http.HandlerFunc {
 			// хотя отчёт принят (FRESH-04). Контекст доставки -- серверный
 			// (relayParent, не r.Context() -- C6): отвал агента посреди
 			// отчёта не должен рвать отправку тревоги; срок свой, 30 с.
+			if tr.Kind == state.Hard && d.StartLinkRepair != nil {
+				if _, ok := linkrepair.ScenarioFor(c.Name); ok {
+					tunnelName, _ := c.Details["tunnel_name"].(string)
+					tr.Next.RepairIntent = &db.RepairIntentSource{ReportAt: ts,
+						ExpiresAt: time.Now().Add(autoRepairIntentLife), AgentVersion: rep.AgentVersion, TunnelName: tunnelName}
+				}
+			}
 			deliver, err := d.Dispatcher.Apply(uid, nick, c.Name, tr, c)
 			if err != nil {
 				d.Logger.Warn("dispatch", "check", c.Name, "kind", tr.Kind, "err", err)
@@ -1373,40 +1380,13 @@ func reportHandler(d Deps) http.HandlerFunc {
 				}
 				d.LinkRepair.ClearMoveSaid(nick, c.Name)
 			}
-			// Починка стартует ПОСЛЕ отправки тревоги: человек обязан узнать
-			// о поломке независимо от того, справится автоматика или нет.
-			// Запусти мы раньше -- отказ движка (выключенный полуавтомат,
-			// исчерпанные попытки, идущая замена) рисковал бы унести с собой
-			// и уведомление. Поэтому старт -- в той же фоновой задаче, после
-			// доставки.
-			var startRepair func()
-			if tr.Kind == state.Hard && d.StartLinkRepair != nil {
-				if _, ok := linkrepair.ScenarioFor(c.Name); ok {
-					// Имя VPN-туннеля -- из самой проверки: оно нужно починке,
-					// если снимок от роутера не придёт.
-					tunnelName, _ := c.Details["tunnel_name"].(string)
-					startReq := linkrepair.StartReq{
-						RouterID: uid, Nickname: nick, CheckName: c.Name,
-						AgentVersion: rep.AgentVersion, Auto: true,
-						TunnelName: tunnelName,
-					}
-					startRepair = func() {
-						if _, err := d.StartLinkRepair(startReq); err != nil {
-							// Отказ здесь -- норма, а не авария: полуавтомат
-							// выключен владельцем, попытки исчерпаны, идёт замена.
-							d.Logger.Info("автопочинка не начата",
-								"nickname", nick, "check", startReq.CheckName, "почему", err)
-						}
-					}
-				}
-			}
 			// Трафик и VPN-туннель (v0.64). Живой, а трафик с него уведён -- вернуть;
 			// лежит в тревоге -- увод мог не состояться, нового Hard автомат не даст.
 			// Занятый замок, молчание агента и рестарт бэкенда откладывают это на
 			// следующий отчёт, а не теряют. Условия считаются по самому отчёту:
 			// агенту ни одной команды, если делать нечего.
 			var trafficStep func()
-			if d.LinkRepair != nil && strings.HasPrefix(c.Name, miniappTunnelPrefix) {
+			if d.LinkRepair != nil && strings.HasPrefix(c.Name, miniappTunnelPrefix) && !repairMaintenanceBusy(d, uid) {
 				tunnelName, _ := c.Details["tunnel_name"].(string)
 				moveReq := linkrepair.StartReq{RouterID: uid, Nickname: nick, CheckName: c.Name, AgentVersion: rep.AgentVersion, Auto: true, TunnelName: tunnelName}
 				switch {
@@ -1415,34 +1395,28 @@ func reportHandler(d Deps) http.HandlerFunc {
 						trafficStep = func() { d.LinkRepair.ReturnMoved(moveReq) }
 					}
 				case c.Status == "fail" && tr.Kind == state.Noop && tr.Next.CurrentStatus == "hard":
+					if tr.Next.HardSince != nil && d.StartLinkRepair != nil {
+						pending, err := d.DB.RepairIntents().Pending(uid, c.Name, *tr.Next.HardSince, time.Now())
+						if err != nil || pending {
+							break
+						}
+					}
 					stuck := reportStuckOnDeadLink(rep.Checks, strings.TrimPrefix(c.Name, miniappTunnelPrefix))
 					chains := reportChains(rep.Checks)
 					trafficStep = func() { d.LinkRepair.AfterFailedReport(moveReq, chains, stuck) }
 				}
 			}
-			if deliver != nil || startRepair != nil || trafficStep != nil {
+			if deliver != nil {
 				checkName, kind := c.Name, tr.Kind
 				spawnAlertDelivery(d, "dispatch", uid, checkName, func(ctx context.Context) {
-					if deliver != nil {
-						if err := deliver(ctx); err != nil {
-							d.Logger.Warn("dispatch", "check", checkName, "kind", kind, "err", err)
-						}
+					if err := deliver(ctx); err != nil {
+						d.Logger.Warn("dispatch", "check", checkName, "kind", kind, "err", err)
 					}
-					if startRepair != nil {
-						// Доставку оборвала остановка бэкенда: движок починки
-						// в окне слива никто не дождётся. Лесенка до следующего
-						// Hard не начнётся, а увод на следующих отчётах повторит
-						// AfterFailedReport.
-						if ctx.Err() != nil || relayDraining() {
-							d.Logger.Info("автопочинка не начата: бэкенд останавливается",
-								"nickname", nick, "check", checkName)
-							return
-						}
-						startRepair()
-					}
-					// Сперва «восстановилось», потом возврат: то же правило, что у
-					// починки, и та же осторожность при остановке.
-					if trafficStep != nil && ctx.Err() == nil && !relayDraining() {
+				})
+			}
+			if trafficStep != nil {
+				spawnRelay(d, "repair-traffic", func(ctx context.Context) {
+					if ctx.Err() == nil && !relayDraining() {
 						trafficStep()
 					}
 				})

@@ -34,6 +34,18 @@ CREATE INDEX IF NOT EXISTS idx_events_user_ts ON events(user_id, ts DESC);
 -- retention.PruneBefore and event aggregations across all users.
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 
+CREATE TABLE IF NOT EXISTS repair_intents (
+    user_id       INTEGER  NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    check_name    TEXT     NOT NULL,
+    hard_since    DATETIME NOT NULL,
+    report_at     DATETIME NOT NULL,
+    expires_at    DATETIME NOT NULL,
+    lease_until   DATETIME,
+    agent_version TEXT NOT NULL,
+    tunnel_name   TEXT NOT NULL,
+    PRIMARY KEY (user_id, check_name)
+);
+
 CREATE TABLE IF NOT EXISTS incident_state (
     user_id INTEGER NOT NULL,
     check_name TEXT NOT NULL,
@@ -124,6 +136,7 @@ CREATE TABLE IF NOT EXISTS tunnel_repair_settings (
     provider       TEXT    NOT NULL DEFAULT '',
     option         TEXT    NOT NULL DEFAULT '',
     allow_relocate INTEGER NOT NULL DEFAULT 0,
+    policy_json    TEXT    NOT NULL DEFAULT '',
     -- relocate_spent -- страна «Amnezia Premium», которую автопочинка уже
     -- выпустила при смене локации (место в подписке): одна на настройку
     -- навсегда, повторное включение её не снимает. Пусто -- не выпускала.
@@ -422,6 +435,23 @@ CREATE TABLE IF NOT EXISTS operation_journal (
 );
 CREATE INDEX IF NOT EXISTS idx_operation_journal_router_seq ON operation_journal(router_id, seq DESC);
 CREATE INDEX IF NOT EXISTS idx_operation_journal_command ON operation_journal(command_id) WHERE command_id <> '';
+
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+    event_key  TEXT    NOT NULL,
+    router_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    chat_id    INTEGER NOT NULL,
+    payload    BLOB    NOT NULL,
+    status     TEXT    NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 0,
+    revision   INTEGER NOT NULL DEFAULT 1,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    next_at    INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY (event_key, chat_id)
+);
+CREATE INDEX IF NOT EXISTS idx_notification_due ON notification_deliveries(next_at)
+    WHERE status IN ('pending','editing','sending');
+CREATE INDEX IF NOT EXISTS idx_notification_expiry ON notification_deliveries(expires_at);
 
 CREATE TABLE IF NOT EXISTS rollout_jobs (
     id                  TEXT PRIMARY KEY,

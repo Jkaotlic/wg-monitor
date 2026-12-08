@@ -37,27 +37,35 @@ func OwnerAndOperators(d *db.DB, routerUserID int64) (enabled []int64, assigned 
 }
 
 func collectRecipients(d *db.DB, routerUserID int64, adminID int64) ([]int64, int, error) {
+	enabled, muted, err := recipientLists(d, routerUserID, adminID)
+	return enabled, len(enabled) + len(muted), err
+}
+
+func recipientLists(d *db.DB, routerUserID int64, adminID int64) ([]int64, []int64, error) {
 	u, err := d.Users().GetByID(routerUserID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("recipients: %w", err)
+		return nil, nil, fmt.Errorf("recipients: %w", err)
 	}
 	muted, err := d.NotifyMutes().MutedBy(routerUserID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("recipients: mutes: %w", err)
+		return nil, nil, fmt.Errorf("recipients: mutes: %w", err)
 	}
 	ops, err := d.RouterOperators().List(routerUserID)
 	if err != nil {
-		return nil, 0, fmt.Errorf("recipients: operators: %w", err)
+		return nil, nil, fmt.Errorf("recipients: operators: %w", err)
 	}
 
 	out := make([]int64, 0, len(ops)+2)
+	var suppressed []int64
 	seen := make(map[int64]bool, len(ops)+2)
 	add := func(id int64) {
 		if id == 0 || seen[id] {
 			return
 		}
 		seen[id] = true
-		if !muted[id] {
+		if muted[id] {
+			suppressed = append(suppressed, id)
+		} else {
 			out = append(out, id)
 		}
 	}
@@ -68,5 +76,5 @@ func collectRecipients(d *db.DB, routerUserID int64, adminID int64) ([]int64, in
 		add(op.TelegramUserID)
 	}
 	add(adminID)
-	return out, len(seen), nil
+	return out, suppressed, nil
 }

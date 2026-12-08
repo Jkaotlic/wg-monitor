@@ -182,7 +182,18 @@ func main() {
 		}
 	}
 	mux := backend.NewMux(muxDeps)
+	core.Repairs.EnableOutbox()
+	telegramDeliveryDone := make(chan struct{})
+	go func() {
+		defer close(telegramDeliveryDone)
+		core.Repairs.RunDelivery(ctx)
+	}()
 	go backend.RunRolloutWorker(ctx, muxDeps, 15*time.Second)
+	repairWorkerDone := make(chan struct{})
+	go func() {
+		defer close(repairWorkerDone)
+		backend.RunAutoRepairWorker(ctx, muxDeps, 0)
+	}()
 	srv := &http.Server{
 		Addr:    cfg.Listen,
 		Handler: mux,
@@ -364,6 +375,7 @@ func main() {
 	// d.Close() разом и не дольше общего срока -- их держит Telegram и пробы
 	// панелей.
 	var waits []shutdownWait
+	waits = append(waits, shutdownWait{name: "очередь Telegram", wait: func() { <-telegramDeliveryDone }})
 	waits = append(waits, shutdownWait{name: "retention", wait: retWg.Wait})
 	if digestPoller != nil {
 		waits = append(waits, shutdownWait{name: "digest", wait: digestPoller.WaitForExit})
@@ -375,6 +387,7 @@ func main() {
 	// Увод и возврат пишут запись об уводе: ctx уже отменён, ответов агента они не
 	// ждут, а потеря записи стоила бы возврата.
 	waits = append(waits, shutdownWait{name: "увод трафика", wait: core.LinkRepair.WaitMoves})
+	waits = append(waits, shutdownWait{name: "очередь автопочинки", wait: func() { <-repairWorkerDone }})
 	if maintPoller != nil {
 		waits = append(waits, shutdownWait{name: "maintnotify", wait: maintPoller.WaitForExit})
 	}

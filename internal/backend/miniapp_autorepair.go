@@ -9,6 +9,7 @@ import (
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/awg3panel"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // Автопочинка VPN-туннеля со стороны мини-аппа (v0.54): настройка на
@@ -23,6 +24,7 @@ type miniappAutorepairResp struct {
 	Provider      string                 `json:"provider"`
 	Option        string                 `json:"option"`
 	AllowRelocate bool                   `json:"allow_relocate"`
+	Policy        wire.AutoRepairPolicy  `json:"policy"`
 	Suggested     *miniappAutorepairPick `json:"suggested,omitempty"`
 	Sources       []miniappAutorepairSrc `json:"sources"`
 	// Blocked -- почему автопочинка включена, но стоит (лимит попыток,
@@ -77,10 +79,13 @@ type miniappAutorepairSrc struct {
 }
 
 type miniappAutorepairReq struct {
-	Enabled       bool   `json:"enabled"`
-	Provider      string `json:"provider"`
-	Option        string `json:"option"`
-	AllowRelocate bool   `json:"allow_relocate"`
+	Enabled            bool                   `json:"enabled"`
+	Provider           string                 `json:"provider"`
+	Option             string                 `json:"option"`
+	AllowRelocate      bool                   `json:"allow_relocate"`
+	Policy             *wire.AutoRepairPolicy `json:"policy"`
+	PolicyOnly         bool                   `json:"policy_only"`
+	RelocatePermission *bool                  `json:"relocate_permission"`
 	// KeepSource -- включить, оставив записанный источник «свой сервер» как
 	// есть (Provider, Option, AllowRelocate и право выпуска UpdatedBy): так
 	// подтверждает тот, кому вариант не показан (SourceHidden).
@@ -347,9 +352,12 @@ func miniappAutorepairBuild(ctx context.Context, d Deps, tg int64, u *db.User, t
 	if err != nil {
 		return miniappAutorepairResp{}, err
 	}
-	resp := miniappAutorepairResp{CanEdit: true}
+	resp := miniappAutorepairResp{CanEdit: true, Policy: wire.DefaultAutoRepairPolicy()}
 	if found {
 		resp.Enabled, resp.Provider, resp.Option, resp.AllowRelocate = s.Enabled, s.Provider, s.Option, s.AllowRelocate
+		if s.Policy != nil {
+			resp.Policy = *s.Policy
+		}
 		resp.RelocateSpent = s.RelocateSpent
 		resp.SourceOff = RepairSourceOff(s.Provider)
 		// Вариант своего сервера (панель и интерфейс) -- только тому, кому
@@ -467,14 +475,32 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 		// пропавшего туннеля: это уборка, она ничего не обещает.
 		names := miniappTunnelNames(d, routerID)
 		tunnelName, known := names[miniappTunnelPrefix+tid]
-		if !known && (req.Enabled || !found) {
+		if !known && (req.PolicyOnly || req.Enabled || !found) {
 			writeJSONError(w, http.StatusNotFound, "tunnel_not_found", "VPN-туннель не найден на роутере")
 			return
 		}
-		if !req.Enabled {
-			if found && cur.Enabled {
-				cur.Enabled = false
-				cur.UpdatedBy = tg
+		if req.PolicyOnly {
+			if req.Policy == nil {
+				writeJSONError(w, http.StatusBadRequest, "bad_repair_policy", "Укажите правила автопочинки.")
+				return
+			}
+			if cur.Provider == RepairProviderAwg3 && !miniappCanIssueAwg3(d, tg, routerID, miniappAutorepairPanelOf(cur.Option)) {
+				req.Policy.Reissue = cur.Policy == nil || cur.Policy.Reissue
+			}
+			if req.RelocatePermission != nil && (cur.Provider == RepairProviderHideMy || cur.Provider == RepairProviderAmnezia) {
+				cur.AllowRelocate = *req.RelocatePermission
+			}
+			cur.UserID, cur.TunnelID, cur.Policy = routerID, tid, req.Policy
+			if err := repo.Put(cur); err != nil {
+				writeJSONError(w, http.StatusInternalServerError, "settings not saved", "Не удалось сохранить правила автопочинки.")
+				return
+			}
+		} else if !req.Enabled {
+			if (found && cur.Enabled) || req.Policy != nil {
+				cur.UserID, cur.TunnelID, cur.Enabled = routerID, tid, false
+				if req.Policy != nil {
+					cur.Policy = req.Policy
+				}
 				if err := repo.Put(cur); err != nil {
 					writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "settings not saved")
 					return
@@ -486,7 +512,7 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 				// Имя -- из тех же событий роутера, что и подсказка источника:
 				// по нему движок узнает, что под этим id уже другой VPN-туннель.
 				TunnelName: tunnelName,
-				Provider:   req.Provider, Option: req.Option, AllowRelocate: req.AllowRelocate,
+				Provider:   req.Provider, Option: req.Option, AllowRelocate: req.AllowRelocate, Policy: req.Policy,
 				UpdatedBy: tg,
 			}
 			if req.KeepSource {
@@ -503,6 +529,11 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 				}
 				next.Provider, next.Option, next.AllowRelocate, next.UpdatedBy =
 					cur.Provider, cur.Option, cur.AllowRelocate, cur.UpdatedBy
+				if next.Policy != nil {
+					// Re-enabling an existing provider's issuance belongs to
+					// a person who can issue from that provider.
+					next.Policy.Reissue = cur.Policy == nil || cur.Policy.Reissue
+				}
 			} else if !miniappAutorepairCheckSource(r.Context(), d, w, tg, routerID, req) {
 				return
 			}

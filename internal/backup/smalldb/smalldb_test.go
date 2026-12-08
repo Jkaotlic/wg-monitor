@@ -49,6 +49,8 @@ func liveDB(t *testing.T) (*db.DB, string) {
 	exec(`INSERT INTO daily_soft_flaps (user_id, check_name, flap_count, date) VALUES (1, 'ping', 3, '2026-10-01')`)
 	exec(`INSERT INTO awgm_ping_runs (user_id, tunnel_id, from_ts, to_ts, fails) VALUES (1, 't1', 'a', 'b', 4)`)
 	exec(`INSERT INTO alert_messages (user_id, check_name, telegram_user_id, message_id) VALUES (1, 'ping', 1000, 77)`)
+	exec(`INSERT INTO notification_deliveries (event_key, router_id, chat_id, payload, status, next_at, expires_at) VALUES ('fixture', 1, 1000, '{}', 'pending', 0, 1)`)
+	exec(`INSERT INTO repair_intents (user_id, check_name, hard_since, report_at, expires_at, agent_version, tunnel_name) VALUES (2, 'tunnel_nwg0', '2026-10-01 03:00:00', '2026-10-01 03:00:00', '2026-10-01 03:05:00', 'v0.66.9', 'test')`)
 	exec(`INSERT INTO owed_replies (user_id, check_name, text, created_at) VALUES (1, 'ping', '🟢 восстановилось', '2026-10-15T08:00:00Z')`)
 	exec(`INSERT INTO operation_journal (operation_id, router_id, actor_id, action, source, started_at, outcome, summary) VALUES ('op-1', 1, 1000, 'restart', 'miniapp', '2026-10-15T08:00:00Z', 'success', 'service restarted')`)
 	exec(`INSERT INTO rollout_jobs (id, target_version, state, created_by, created_at, updated_at) VALUES ('rollout-1', 'v1.2.3', 'observing', 1000, '2026-10-15T08:00:00Z', '2026-10-15T08:01:00Z')`)
@@ -143,7 +145,7 @@ func TestEveryTableIsClassified(t *testing.T) {
 			t.Errorf("в списках малого архива таблица %q, которой нет в схеме", name)
 		}
 	}
-	if want := []string{"events", "daily_soft_flaps", "awgm_ping_runs", "alert_messages", "owed_replies", "operation_journal"}; !slices.Equal(SkipTables, want) {
+	if want := []string{"events", "daily_soft_flaps", "awgm_ping_runs", "alert_messages", "owed_replies", "operation_journal", "notification_deliveries", "repair_intents"}; !slices.Equal(SkipTables, want) {
 		t.Errorf("SkipTables = %v, по спеке %v", SkipTables, want)
 	}
 }

@@ -131,6 +131,7 @@ type rig struct {
 	core       *wiring.Core
 	store      *provision.Store
 	stopCtx    context.CancelFunc
+	repairDone chan struct{}
 	routerID   int64
 
 	// Agent.
@@ -247,6 +248,11 @@ func (r *rig) startBackend() {
 	r.core.LinkRepair.AwaitStep = r.awaitStep
 	r.core.LinkRepair.Now = func() time.Time { return time.Now().Add(time.Duration(r.clockShift.Load())) }
 	r.core.Mux.StartLinkRepair = r.core.LinkRepair.Start
+	r.repairDone = make(chan struct{})
+	go func(done chan struct{}, deps backend.Deps) {
+		defer close(done)
+		backend.RunAutoRepairWorker(ctx, deps, 5*time.Millisecond)
+	}(r.repairDone, r.core.Mux)
 	h := backend.NewMux(r.core.Mux)
 	r.handler.Store(&h)
 	r.login()
@@ -277,6 +283,7 @@ func (r *rig) restartBackend() {
 	r.t.Helper()
 	// Как настоящий SIGTERM: сперва отмена, движок не дожидается ответов агента.
 	r.stopCtx()
+	<-r.repairDone
 	r.waitEngineIdle()
 	r.backendSrv.CloseClientConnections()
 	backend.WaitRelayDrain()
@@ -392,6 +399,7 @@ func (r *rig) shutdown() {
 	r.killAgent()
 	// Сперва отмена, потом ожидание: движок мог ждать ответа уже замолчавшего агента.
 	r.stopCtx()
+	<-r.repairDone
 	r.waitEngineIdle()
 	r.backendSrv.CloseClientConnections()
 	backend.WaitRelayDrain()
@@ -419,7 +427,15 @@ func (r *rig) waitFor(what string, cond func() bool) {
 // обработчика отчёта, так что после ответа на отчёт ей можно верить.
 func (r *rig) settle() {
 	r.t.Helper()
-	r.waitFor("доставка тревог", func() bool { return alerts.DeliveryQueueLen() == 0 })
+	r.waitFor("доставка тревог и передача автопочинки воркеру", func() bool {
+		var pending int
+		if err := r.db.SQL().QueryRow(`SELECT count(*) FROM repair_intents i JOIN incident_state s
+			ON s.user_id=i.user_id AND s.check_name=i.check_name AND s.hard_since=i.hard_since
+			WHERE i.user_id=? AND s.current_status='hard'`, r.routerID).Scan(&pending); err != nil {
+			r.t.Fatal(err)
+		}
+		return pending == 0 && alerts.DeliveryQueueLen() == 0
+	})
 }
 
 // Tick -- один обход агента: настоящие проверки, отчёт, принятый бэкендом, и

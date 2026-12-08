@@ -71,6 +71,12 @@ func progressText(_ lineNames, log []string, now string) string {
 func doneText(n lineNames, log []string) string {
 	text := "Починил сам — VPN-туннель «" + n.broken + "» снова работает"
 	switch {
+	case n.returnDisabled:
+		text += ". Автоматический возврат трафика отключён."
+	case n.returnUnknown && n.failbackFailed && n.backup != "":
+		text += ", вернуть на него трафик не вышло. Выход через запасной VPN-туннель «" + n.backup + "» после попытки возврата требует подтверждения."
+	case n.returnUnknown:
+		text += ". Возврат трафика требует подтверждения."
 	case n.backup != "" && n.backupHeld:
 		text += ", после повторного сбоя трафик остаётся на проверенном запасном VPN-туннеле «" + n.backup + "»."
 	case n.backup != "" && n.failbackFailed:

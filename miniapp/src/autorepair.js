@@ -86,6 +86,45 @@ export function autorepairRow(resp) {
   return { title: 'Автопочинка', value, hint }
 }
 
+const policyActions = [
+  ['failover', 'Переключаться на проверенный запасной туннель'],
+  ['restart', 'Перезапускать туннель'],
+  ['reissue', 'Выпускать конфиг заново'],
+  ['failback', 'Возвращать трафик после восстановления'],
+]
+
+export function autorepairPolicyFields(resp) {
+  const fields = policyActions
+    .filter(([name]) => name !== 'reissue' || !sourceHidden(resp))
+    .map(([name, label]) => ({ name, label, type: 'toggle', initial: resp?.policy?.[name] === true }))
+  if (CABINETS.includes(resp?.provider) && !resp.source_off) {
+    fields.push({ name: 'relocate_permission', label: 'Менять локацию при повторном выпуске', type: 'toggle', initial: resp.allow_relocate === true })
+  }
+  return fields
+}
+
+export function autorepairPolicyBody(values, resp) {
+  const policy = Object.fromEntries(policyActions.map(([name]) => [name, (values?.[name] ?? resp?.policy?.[name]) === true]))
+  const body = { policy_only: true, policy }
+  if (typeof values?.relocate_permission === 'boolean') body.relocate_permission = values.relocate_permission
+  return body
+}
+
+export function autorepairPolicyRows(resp) {
+  if (!resp?.policy) return []
+  const canIssue = resp.enabled && !resp.blocked && !resp.rename_pending && !resp.source_off && Boolean(resp.provider)
+  const available = {
+    failover: resp.policy.failover,
+    restart: resp.enabled && !resp.blocked && resp.policy.restart,
+    reissue: canIssue && resp.policy.reissue,
+    failback: resp.policy.failback,
+  }
+  return [
+    ...policyActions.map(([name, label]) => ({ label, value: available[name] ? 'разрешено' : 'отключено или недоступно' })),
+    { label: 'Менять локацию', value: canIssue && resp.policy.reissue && resp.allow_relocate ? 'разрешено' : 'отключено или недоступно' },
+  ]
+}
+
 // Запасной VPN-туннель из снимка роутера: первый доступный другой туннель в
 // наборе, где стоит этот. Снимок неизвестен -- known:false (фразу о резерве
 // лист опускает); известен, но резерва нет -- known:true и пустое имя.

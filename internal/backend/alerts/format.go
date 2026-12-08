@@ -392,9 +392,7 @@ func categorySeverity(checkName string, d map[string]any, ns []NeighborSummary) 
 	case "dns":
 		total, _ := intOrZero(d, "endpoints")
 		failed, _ := intOrZero(d, "failed_count")
-		rknSus, _ := intOrZero(d, "rkn_suspect")
-		rknProbed, _ := intOrZero(d, "rkn_probed")
-		if rknProbed > 0 && rknSus == rknProbed {
+		if allReachableDNSSuspect(d) {
 			return "🔴"
 		}
 		if total > 0 && failed > 0 && failed < total {
@@ -682,16 +680,26 @@ func writeTunnelLinkedRoutes(b *strings.Builder, d map[string]any) {
 	fmt.Fprintf(b, "  Через этот VPN-туннель идут правила: %s\n", strings.Join(parts, ", "))
 }
 
+func allReachableDNSSuspect(d map[string]any) bool {
+	total, _ := intOrZero(d, "endpoints")
+	failed, _ := intOrZero(d, "failed_count")
+	skipped, _ := intOrZero(d, "skipped_count")
+	probed, _ := intOrZero(d, "rkn_probed")
+	suspect, _ := intOrZero(d, "rkn_suspect")
+	return probed > 0 && suspect == probed && probed >= total-failed-skipped
+}
+
 func writeDNSWhatBroke(b *strings.Builder, d map[string]any, ns []NeighborSummary) {
 	total, _ := intOrZero(d, "endpoints")
 	failed, _ := intOrZero(d, "failed_count")
 	rknSus, _ := intOrZero(d, "rkn_suspect")
 	rknProbed, _ := intOrZero(d, "rkn_probed")
+	allSuspect := allReachableDNSSuspect(d)
 
 	if total > 0 {
 		switch {
-		case failed == 0 && rknProbed > 0 && rknSus == rknProbed:
-			fmt.Fprintf(b, "  Серверы отвечают (%d), но похоже трафик подменяется\n", total)
+		case failed == 0 && allSuspect:
+			fmt.Fprintf(b, "  Серверы отвечают (%d), но похоже трафик подменяется\n", rknProbed)
 		case failed == 0:
 			fmt.Fprintf(b, "  Серверы отвечают, но результат проверки всё равно плохой (всего %d)\n", total)
 		case failed == total:
@@ -703,7 +711,8 @@ func writeDNSWhatBroke(b *strings.Builder, d map[string]any, ns []NeighborSummar
 	if failed > 0 {
 		for _, ep := range mapsSlice(d, "endpoints_detail") {
 			reachable, _ := ep["reachable"].(bool)
-			if reachable {
+			skipped, _ := ep["skipped"].(bool)
+			if reachable || skipped {
 				continue
 			}
 			tp, _ := ep["type"].(string)
@@ -724,8 +733,10 @@ func writeDNSWhatBroke(b *strings.Builder, d map[string]any, ns []NeighborSummar
 		switch {
 		case rknSus == 0:
 			fmt.Fprintf(b, "  RKN-блокировок не видно (проверено %d)\n", rknProbed)
+		case allSuspect:
+			b.WriteString("  RKN-блокировка вероятна на всех ответивших серверах\n")
 		case rknSus == rknProbed:
-			b.WriteString("  RKN-блокировка похоже на ВСЕХ серверах\n")
+			fmt.Fprintf(b, "  Есть признаки подмены. Подозрительных серверов — %d, по остальным доступным данных пока мало\n", rknSus)
 		default:
 			fmt.Fprintf(b, "  RKN-блокировка похоже на %d из %d\n", rknSus, rknProbed)
 		}
@@ -1102,9 +1113,7 @@ func diagnose(checkName string, d map[string]any, ns []NeighborSummary) string {
 }
 
 func diagnoseDNS(d map[string]any, ns []NeighborSummary) string {
-	rknSus, _ := intOrZero(d, "rkn_suspect")
-	rknProbed, _ := intOrZero(d, "rkn_probed")
-	if rknProbed > 0 && rknSus == rknProbed {
+	if allReachableDNSSuspect(d) {
 		return "На всех проверенных серверах ответы похожи на блокировку: серверы имён живы, но ответ подменяют по дороге. Помогает шифрованный поиск имён или другой сервер."
 	}
 
@@ -1311,9 +1320,7 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 }
 
 func adviseDNS(d map[string]any, ns []NeighborSummary) string {
-	rknSus, _ := intOrZero(d, "rkn_suspect")
-	rknProbed, _ := intOrZero(d, "rkn_probed")
-	if rknProbed > 0 && rknSus == rknProbed {
+	if allReachableDNSSuspect(d) {
 		return "Похоже, провайдер подменяет ответы на запросы имён. Откройте приложение, экран «VPN-туннели» — там видно, через какой VPN-туннель уходят эти запросы; их стоит увести в обход."
 	}
 

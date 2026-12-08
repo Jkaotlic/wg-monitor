@@ -359,8 +359,9 @@ type RouteDeletePlan struct {
 // a NEW interface to a policy changes what the policy can fall back to, not
 // merely the order, and belongs to the config-replacement wizard.
 type RoutePolicyPromoteRequest struct {
-	PolicyName string `json:"policy_name"`
-	TunnelID   string `json:"tunnel_id"`
+	PolicyName    string   `json:"policy_name"`
+	TunnelID      string   `json:"tunnel_id"`
+	ExpectedChain []string `json:"expected_chain,omitempty"`
 }
 
 type RouteApplyResult struct {

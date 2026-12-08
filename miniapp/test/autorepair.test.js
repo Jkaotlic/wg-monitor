@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { autorepairBadge, autorepairRow, enableSheetText, enableFields, enableReady, backupFor, enableBody, sourceLabel } from '../src/autorepair.js'
+import { autorepairBadge, autorepairPolicyBody, autorepairPolicyFields, autorepairPolicyRows, autorepairRow, enableSheetText, enableFields, enableReady, backupFor, enableBody, sourceLabel } from '../src/autorepair.js'
 
 const SOURCES = [
   { provider: 'amnezia', label: 'Amnezia Premium', ok: true, options: [{ id: 'nl', label: 'Нидерланды' }] },
@@ -7,6 +7,21 @@ const SOURCES = [
   { provider: 'awg3', label: 'Свой сервер', ok: true, options: [{ id: 'main/awg1', label: '«Main» · «Frankfurt»' }] },
 ]
 const RESP = (over = {}) => ({ enabled: false, provider: '', option: '', allow_relocate: false, sources: SOURCES, can_edit: true, ...over })
+
+it('shows independent routing permissions even when the repair ladder is off', () => {
+  const resp = RESP({
+    enabled: false, provider: 'hidemyname', allow_relocate: true,
+    policy: { failover: true, restart: true, reissue: true, failback: false },
+  })
+  const fields = autorepairPolicyFields(resp)
+  expect(fields.map(({ name }) => name)).toEqual(['failover', 'restart', 'reissue', 'failback', 'relocate_permission'])
+  expect(autorepairPolicyRows(resp).map(({ value }) => value)).toEqual(['разрешено', 'отключено или недоступно', 'отключено или недоступно', 'отключено или недоступно', 'отключено или недоступно'])
+  expect(autorepairPolicyBody({ failover: false, failback: true, relocate_permission: false }, resp)).toEqual({
+    policy_only: true,
+    policy: { failover: false, restart: true, reissue: true, failback: true },
+    relocate_permission: false,
+  })
+})
 
 // Латиница вне «ёлочек» и вне «VPN» -- тот же смысл, что у сторожа бэкенда.
 function latinOutside(s) {

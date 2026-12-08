@@ -21,6 +21,16 @@ func (r *AlertMessagesRepo) Put(userID int64, checkName string, telegramUserID, 
 	return err
 }
 
+// PutForHardSince protects a newer card from a late Telegram response.
+func (r *AlertMessagesRepo) PutForHardSince(userID int64, checkName string, telegramUserID, messageID int64, hardSince time.Time) error {
+	_, err := r.d.db.Exec(`INSERT INTO alert_messages(user_id,check_name,telegram_user_id,message_id,sent_at)
+		SELECT user_id,check_name,?,?,CURRENT_TIMESTAMP FROM incident_state
+		WHERE user_id=? AND check_name=? AND current_status='hard' AND hard_since=?
+		ON CONFLICT(user_id,check_name,telegram_user_id) DO UPDATE SET message_id=excluded.message_id,sent_at=excluded.sent_at`,
+		telegramUserID, messageID, userID, checkName, hardSince.UTC())
+	return err
+}
+
 // List -- получатель → id его сообщения по этой проверке.
 func (r *AlertMessagesRepo) List(userID int64, checkName string) (map[int64]int64, error) {
 	rows, err := r.d.db.Query(

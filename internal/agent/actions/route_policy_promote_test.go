@@ -73,6 +73,20 @@ func TestRoutePolicyPromote_PermitsWithOrderZero(t *testing.T) {
 	}
 }
 
+func TestRoutePolicyPromote_DoesNotOverwriteChangedChain(t *testing.T) {
+	var applied bool
+	var permitBody string
+	srv := promoteServer(t, &applied, &permitBody)
+	defer srv.Close()
+
+	_, err := RoutePolicyPromoteJSON(context.Background(), awgmgr.New(srv.URL), wire.RoutePolicyPromoteRequest{
+		PolicyName: "HydraRoute", TunnelID: "awg10", ExpectedChain: []string{"awg10", "awg11"},
+	})
+	if err == nil || applied || permitBody != "" {
+		t.Fatalf("ожидаемая и свежая цепочки расходились, запрос изменения должен быть отклонён: applied=%v err=%v", applied, err)
+	}
+}
+
 // Этот API умеет ответить success:true и не сделать ничего -- наблюдалось на
 // мосте, и из нашего клиента, и из родного UI роутера. Считать такой ответ
 // успехом значит отрапортовать о переключении, которого не было.

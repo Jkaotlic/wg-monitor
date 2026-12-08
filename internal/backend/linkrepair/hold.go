@@ -48,39 +48,6 @@ func (d Deps) backupHold(req StartReq) bool {
 	return history.BackupHold || rec.HoldBackup
 }
 
-func (d Deps) verifiedBackups(ctx context.Context, req StartReq, cands []backupCand) []backupCand {
-	if !agentCanExitProbe(req.AgentVersion) {
-		return nil
-	}
-	verified := cands[:0]
-	for _, c := range cands {
-		if _, err := d.Probe.VerifyTunnelExit(ctx, req.RouterID, c.backup); err == nil {
-			verified = append(verified, c)
-		}
-	}
-	return verified
-}
-
-// rememberHeldRoutes records the actual routes an automatic repair left on
-// proved backups. A subsequent operator decision can release these routes.
-func (d Deps) rememberHeldRoutes(req StartReq, moved []policyMove) error {
-	rec, _, err := d.loadMoved(req.Nickname, req.CheckName)
-	if err != nil {
-		return err
-	}
-	rec.At, rec.HeldSaid, rec.HoldBackup = d.now().UTC(), false, true
-	for _, m := range moved {
-		rec.Moves = slices.DeleteFunc(rec.Moves, func(e movedEntry) bool {
-			return policyChainKey(e.Policy) == policyChainKey(m.policy)
-		})
-		rec.Moves = append(rec.Moves, movedEntry{
-			Policy: m.policy, Backup: m.backup, BackupName: m.backupName,
-			Origin: m.origin, Expect: promoted(m.origin, m.backup),
-		})
-	}
-	return d.saveMoved(req.Nickname, req.CheckName, rec)
-}
-
 // ManualRouteChoice applies a successful operator promotion to the policy
 // the agent verified. This works even if the operator chose the tunnel that
 // was already first. decidedAt is when the operator queued the choice, so a

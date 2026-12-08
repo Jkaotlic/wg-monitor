@@ -172,7 +172,7 @@ func TestFormatHardDNSBody(t *testing.T) {
 		"Роутер не находит сайты по имени",
 		"Что не работает:",
 		"трафик подменяется",
-		"RKN-блокировка похоже на ВСЕХ",
+		"RKN-блокировка вероятна на всех ответивших серверах",
 		"Что я думаю:",
 		"шифрованный поиск имён",
 		"Что это ломает:",
@@ -226,6 +226,24 @@ func TestFormatHardDNSPartial(t *testing.T) {
 	// raw Go socket pair must NOT leak through
 	if strings.Contains(got, "->100.64.0.1:53") {
 		t.Errorf("raw socket pair leaked:\n%s", got)
+	}
+}
+
+func TestFormatHardDNSReachabilityWithIncompleteTamperingProbe(t *testing.T) {
+	got := FormatHard(HardArgs{
+		Nickname: "test-router", CheckName: "dns", HardSince: time.Now(),
+		Check: wire.Check{Name: "dns", Status: "fail", Details: map[string]any{
+			"endpoints": 3, "failed_count": 1, "skipped_count": 0,
+			"rkn_probed": 1, "rkn_suspect": 1, "error": "1/3 endpoints unreachable",
+		}},
+	})
+	for _, unsupported := range []string{"на всех ответивших", "На всех проверенных", "провайдер подменяет ответы"} {
+		if strings.Contains(got, unsupported) {
+			t.Errorf("alert claims a global tampering verdict for one of two reachable resolvers: %q", unsupported)
+		}
+	}
+	if !strings.Contains(got, "Не отвечают 1 из") {
+		t.Errorf("alert lost the actual reachability failure: %s", got)
 	}
 }
 

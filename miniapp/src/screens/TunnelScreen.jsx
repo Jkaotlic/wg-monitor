@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { deleteTunnel, getAutorepair, putAutorepair } from '../api.js'
 import { errorText } from '../errorText.js'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
-import { autorepairRow, backupFor, enableBody, enableFields, enableReady, enableSheetText } from '../autorepair.js'
+import { autorepairPolicyBody, autorepairPolicyFields, autorepairPolicyRows, autorepairRow, backupFor, enableBody, enableFields, enableReady, enableSheetText } from '../autorepair.js'
 import { waitCommand, waitDeadlineMs, repeatWhilePending } from '../commandWait.js'
 import { localSheet, confirmSheet } from '../sheet.js'
 import {
@@ -121,6 +121,17 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
     } finally {
       if (alive.current) setArBusy(false)
     }
+  }
+
+  function editAutorepairPolicy() {
+    openSheet(localSheet({
+      title: 'Действия автопочинки',
+      body: 'Переключение на резерв и возврат управляются отдельно. Чтобы разрешить перезапуск и выпуск конфига, включите автопочинку.',
+      buttonLabel: 'Сохранить правила',
+      fields: autorepairPolicyFields(ar),
+      perform: (_typed, values) => putAutorepair(routerID, card.id, autorepairPolicyBody(values, ar)),
+      onDone: (resp) => { if (alive.current && resp) setAr(resp) },
+    }))
   }
 
   // Отказ сервера держится, пока снимок тот же: поменялись правила, главный
@@ -289,8 +300,14 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
             <>
               <div class="card card-rows">
                 <DataRow title={row.title} value={row.value} />
+                {autorepairPolicyRows(ar).map((item) => <DataRow key={item.label} title={item.label} value={item.value} />)}
               </div>
               <p class="hint">{row.hint}</p>
+              {ar.policy && (
+                <button type="button" class="btn btn-ghost btn-wide" disabled={arBusy} onClick={editAutorepairPolicy}>
+                  Настроить действия автопочинки
+                </button>
+              )}
               {/* Переименованный VPN-туннель: выпуск ждёт подтверждения -- тот же
                   лист включения перепишет имя на сервере. */}
               {/* Источник выключен (v0.61.3): тот же лист включения, где его

@@ -107,6 +107,34 @@ func TestTickEmptyNoCalls(t *testing.T) {
 	}
 }
 
+func TestTickDefersDNSRealertWhileLatestCheckIsUnverified(t *testing.T) {
+	d, uid := newTestDB(t)
+	f := &fakeTG{}
+	p := NewPoller(d, f, Config{RealertEvery: time.Hour})
+	now := time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC)
+	p.SetNow(func() time.Time { return now })
+	hardSince := now.Add(-2 * time.Hour)
+	if err := d.State().Save(uid, "dns", db.IncidentState{
+		CurrentStatus: "hard", ConsecutiveFails: 3, HardSince: &hardSince, LastAlertAt: &hardSince,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Events().Insert(uid, "dns", "ok", `{"unverified":true,"rkn_suspect":1}`, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	p.tick(context.Background())
+	if f.count() != 0 {
+		t.Fatal("unverified report must not produce a still-down DNS reminder")
+	}
+	if err := d.Events().Insert(uid, "dns", "fail", `{"endpoints":1,"failed_count":1}`, now); err != nil {
+		t.Fatal(err)
+	}
+	p.tick(context.Background())
+	if f.count() != 1 {
+		t.Fatal("confirmed DNS failure should resume reminders")
+	}
+}
+
 func TestTickStaleHardSendsRealert(t *testing.T) {
 	d, uid := newTestDB(t)
 	f := &fakeTG{}

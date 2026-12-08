@@ -1,6 +1,7 @@
 package linkrepair
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -60,6 +61,55 @@ func TestRecurrentFaultKeepsVerifiedBackup(t *testing.T) {
 	}
 }
 
+func TestLadderCancellationLeavesRecoverableMove(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.d.BaseCtx = ctx
+	e.cmd.on = map[string]func(*scriptCommander, int){
+		"route_policy_promote": func(c *scriptCommander, _ int) {
+			c.silent = map[string]bool{"route_policy_promote": true}
+			cancel()
+		},
+	}
+	_, _ = e.run(t, ladderReq())
+	if !e.d.HasMove("роутер", "tunnel_awg12") {
+		t.Fatal("ошибка связи после выдачи команды потеряла исходную цепочку для возврата")
+	}
+}
+
+func TestAutomaticPolicyCanDisallowTrafficMoveWithoutDisablingRestart(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true, Policy: &wire.AutoRepairPolicy{Restart: true}})
+	fixOn(e.cmd, "tunnel_restart", 1, true)
+	e.run(t, ladderReq())
+	if e.cmd.countOf("tunnel_restart") != 1 || len(e.cmd.promotedTo()) != 0 {
+		t.Fatalf("в политике разрешён только перезапуск, перестановки=%v", e.cmd.promotedTo())
+	}
+}
+
+func TestAutomaticPolicyDisablesImplicitFailover(t *testing.T) {
+	e := newLadder(t, &Setting{Policy: &wire.AutoRepairPolicy{}})
+	_, _ = e.d.Start(ladderReq())
+	e.waitUnlocked(t)
+	if len(e.cmd.promotedTo()) != 0 {
+		t.Fatalf("явно отключённый увод всё равно изменил маршрут: %v", e.cmd.promotedTo())
+	}
+}
+
+func TestSuccessfulPromotionWithoutDataPathDoesNotClaimWorkingBackup(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	e.cmd.on = map[string]func(*scriptCommander, int){
+		"route_policy_promote": func(c *scriptCommander, _ int) { c.backupVia = map[string]string{"awg10": exitDirect} },
+	}
+	job, final := e.run(t, ladderReq())
+	if strings.Contains(final.Text, "Обход блокировок работает") || !strings.Contains(stepOf(job, StepFailover).Detail, "не подтверждён") {
+		t.Fatalf("нет пробы после увода, результат обещает работающий резерв: %+v %s", stepOf(job, StepFailover), final.Text)
+	}
+	if !e.d.HasMove("роутер", "tunnel_awg12") {
+		t.Fatal("назначение резерва состоялось, потеряна запись для возврата")
+	}
+}
+
 func TestIncidentEvidenceBoundedAndSanitized(t *testing.T) {
 	kv := fakeKV{}
 	e := Evidence{KV: kv}
@@ -106,11 +156,9 @@ func TestRecurrentFaultDoesNotHoldUnprovenBackup(t *testing.T) {
 	e := newLadder(t, &Setting{Enabled: true})
 	_ = e.d.Attempts.Record("роутер", "tunnel_awg12", true)
 	e.cmd.on = map[string]func(*scriptCommander, int){
-		"tunnel_restart": func(c *scriptCommander, _ int) { c.hs = true; c.via = exitTunnel },
-		"exit_ip_probe": func(c *scriptCommander, _ int) {
-			if c.sent[len(c.sent)-1].Args["tunnel_id"] == "awg10" {
-				c.via = exitDirect
-			}
+		"tunnel_restart": func(c *scriptCommander, _ int) {
+			c.hs, c.via = true, exitTunnel
+			c.backupVia = map[string]string{"awg10": exitDirect}
 		},
 	}
 	_, call := e.run(t, ladderReq())
@@ -223,6 +271,7 @@ func TestCooldownBackupHoldSurvivesFailedFirstMoveAndReportRetries(t *testing.T)
 	}
 	now = now.Add(time.Minute)
 	// Exit probes fail, so the first cooldown move must decline the backup.
+	e.cmd.backupVia = map[string]string{"awg10": exitDirect}
 	if _, err := e.d.Start(ladderReq()); err == nil {
 		t.Fatal("cooldown ladder accepted")
 	}
@@ -252,11 +301,7 @@ func TestCooldownBackupHoldSurvivesFailedFirstMoveAndReportRetries(t *testing.T)
 	now = now.Add(6 * time.Minute)
 	e.d.Moves = NewMoveState()
 	e.cmd.mu.Lock()
-	e.cmd.on = map[string]func(*scriptCommander, int){"exit_ip_probe": func(c *scriptCommander, _ int) {
-		if c.sent[len(c.sent)-1].Args["tunnel_id"] == "awg10" {
-			c.via = exitTunnel
-		}
-	}}
+	e.cmd.backupVia = nil
 	e.cmd.mu.Unlock()
 	e.d.AfterFailedReport(ladderReq(), nil, true)
 	wait()

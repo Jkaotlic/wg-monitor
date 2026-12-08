@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/tg"
@@ -32,6 +33,9 @@ var ErrNoneDelivered = errors.New("уведомление не доставле�
 
 // ErrNoAvailableRecipients indicates that no eligible recipient received a notice.
 var ErrNoAvailableRecipients = errors.New("нет доступных получателей")
+
+var ErrAlertSuperseded = errors.New("incident changed before notification")
+var ErrAlertUnverified = errors.New("latest DNS check is unverified")
 
 // MaybeDelivered -- рассылка провалилась так, что Telegram мог сообщение уже
 // доставить: получатели были (ErrNoneDelivered), а ошибка -- не из тех, что
@@ -235,9 +239,56 @@ type KeyboardSender interface {
 // Если отправитель не умеет кнопок, уведомление уходит без них: потерять
 // кнопку лучше, чем потерять тревогу. silent -- без звука (см. sendOne).
 func (f *Fanout) SendTracked(ctx context.Context, routerUserID int64, checkName, text, parseMode string, kb *tg.InlineKeyboardMarkup, silent bool) (int, error) {
-	targets, err := RecipientsFor(f.d, routerUserID, f.adminID)
+	return f.sendTracked(ctx, routerUserID, checkName, text, parseMode, kb, silent, time.Time{})
+}
+
+func (f *Fanout) SendTrackedHard(ctx context.Context, routerUserID int64, checkName, text, parseMode string, kb *tg.InlineKeyboardMarkup, silent bool, openedAt time.Time) (int, error) {
+	return f.sendTracked(ctx, routerUserID, checkName, text, parseMode, kb, silent, openedAt)
+}
+
+func (f *Fanout) sendTracked(ctx context.Context, routerUserID int64, checkName, text, parseMode string, kb *tg.InlineKeyboardMarkup, silent bool, openedAt time.Time) (int, error) {
+	state, err := f.d.State().Get(routerUserID, checkName)
+	if !openedAt.IsZero() {
+		if err != nil {
+			return 0, err
+		}
+		if state.CurrentStatus != "hard" || state.HardSince == nil || !state.HardSince.Equal(openedAt) {
+			return 0, ErrAlertSuperseded
+		}
+		if checkName == "dns" {
+			unverified, err := dnsAlertUnverified(f.d, routerUserID)
+			if err != nil {
+				return 0, err
+			}
+			if unverified {
+				return 0, ErrAlertUnverified
+			}
+		}
+	}
+	targets, muted, err := recipientLists(f.d, routerUserID, f.adminID)
 	if err != nil {
 		return 0, err
+	}
+	var key string
+	var n notice
+	if state.CurrentStatus == "hard" && state.HardSince != nil {
+		key = fmt.Sprintf("hard/%d/%s/%d", routerUserID, checkName, state.HardSince.UnixNano())
+		n = notice{Check: checkName, HardSince: *state.HardSince, Alert: true, Body: text, Mode: parseMode, Keyboard: kb, Silent: silent}
+	}
+	var states []db.NotificationDelivery
+	record := func(chatID int64, status string, sendErr error) {
+		if key == "" {
+			return
+		}
+		now := time.Now().UTC()
+		next := now
+		if status == "pending" {
+			next = retryNoticeAt(now, 0, sendErr)
+		}
+		states = append(states, deliveryItem(key, routerUserID, chatID, n, status, now, next))
+	}
+	for _, chatID := range muted {
+		record(chatID, "muted", nil)
 	}
 	delivered := 0
 	// notSentErr -- последний заведомый отказ, maybeErr -- последняя ошибка
@@ -258,19 +309,40 @@ func (f *Fanout) SendTracked(ctx context.Context, routerUserID int64, checkName,
 			mid, sendErr = f.sendOne(ctx, chatID, routerUserID, text, parseMode, nil, kb, silent)
 		}
 		if sendErr != nil {
+			record(chatID, deliveryOutcome(sendErr, false), sendErr)
 			if !f.noteFailure(chatID, routerUserID, sendErr) {
 				sendErrors.add(sendErr)
 			}
 			continue
 		}
 		delivered++
-		if err := f.d.AlertMessages().Put(routerUserID, checkName, chatID, mid); err != nil && f.logger != nil {
+		record(chatID, "delivered", nil)
+		if err := f.rememberCard(routerUserID, checkName, chatID, mid, openedAt); err != nil && f.logger != nil {
 			f.logger.Warn("не удалось запомнить сообщение тревоги",
 				"telegram_user_id", chatID, "check", checkName, "err", err)
 		}
 		f.noteSuccess(chatID)
 	}
+	if delivered == 0 && sendErrors.maybe == nil {
+		// The alert dispatcher already owns retry of a wholly failed alert.
+		// The outbox retries individual recipients only after partial delivery.
+		for i := range states {
+			if states[i].Status == "pending" {
+				states[i].Status = "alert_retry"
+			}
+		}
+	}
+	if err := f.d.PutNotifications(states); err != nil && f.logger != nil {
+		f.logger.Warn("persist alert delivery", "router_id", routerUserID, "check", checkName, "err", err)
+	}
 	return f.result(delivered, len(targets), sendErrors.err())
+}
+
+func (f *Fanout) rememberCard(routerID int64, check string, chatID, messageID int64, hardSince time.Time) error {
+	if !hardSince.IsZero() {
+		return f.d.AlertMessages().PutForHardSince(routerID, check, chatID, messageID, hardSince)
+	}
+	return f.d.AlertMessages().Put(routerID, check, chatID, messageID)
 }
 
 // ReplyToEach отвечает каждому получателю на его собственное сообщение о

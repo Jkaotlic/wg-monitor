@@ -182,6 +182,7 @@ func NewCore(in Inputs) *Core {
 		SpendRelocation: backend.LinkRepairSpendRelocation(d),
 		SourceOff:       backend.RepairSourceOff,
 		Attempts:        linkrepair.Attempts{KV: d.KV()},
+		AutoStillNeeded: backend.AutoRepairGuard(backend.Deps{DB: d, CommandSink: cmdQueue}),
 		LatestCheck: func(routerID int64, check string) (wire.Check, error) {
 			row, ok, err := d.Events().LatestEvent(routerID, check)
 			if err != nil {

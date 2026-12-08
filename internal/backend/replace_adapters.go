@@ -9,6 +9,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/linkrepair"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/replace"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // Переходники между контрактами мини-аппа и движка замены. Движок не знает
@@ -101,12 +102,14 @@ func LinkRepairSettings(database *db.DB, logger *slog.Logger) func(routerID int6
 			if logger != nil {
 				logger.Warn("linkrepair: настройка не прочиталась", "router_id", routerID, "tunnel_id", tunnelID, "err", err)
 			}
-			return linkrepair.Setting{}, false
+			// The saved policy is unavailable. Fail closed on automatic
+			// mutations rather than silently enabling the legacy failover.
+			return linkrepair.Setting{Policy: &wire.AutoRepairPolicy{}}, true
 		}
 		if !ok {
 			return linkrepair.Setting{}, false
 		}
-		return linkrepair.Setting{Enabled: s.Enabled, Provider: s.Provider, Option: s.Option, AllowRelocate: s.AllowRelocate, TunnelName: s.TunnelName, RelocateSpent: s.RelocateSpent, UpdatedBy: s.UpdatedBy}, true
+		return linkrepair.Setting{Enabled: s.Enabled, Provider: s.Provider, Option: s.Option, AllowRelocate: s.AllowRelocate, Policy: s.Policy, TunnelName: s.TunnelName, RelocateSpent: s.RelocateSpent, UpdatedBy: s.UpdatedBy}, true
 	}
 }
 
