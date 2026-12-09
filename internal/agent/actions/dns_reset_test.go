@@ -377,13 +377,16 @@ func TestApplyDNSProxyUpstreamsNothingToDo(t *testing.T) {
 	}
 }
 
-// Оставленный свой резолвер занимает место в том же списке из восьми: эталон
-// урезается с хвоста, и это пометка, а не провал.
+// Оставленный свой резолвер занимает место в DoT-списке из восьми: DoT-строки
+// эталона урезаются с хвоста (7 вместо 8), а Google DoH не занимает DoT-слоты.
 func TestDNSReset_KeptResolverTrimsReferenceToLimit(t *testing.T) {
-	ref := dnsReferenceUpstreams
+	ref, skipped := dnsReferenceWithin(dnsReferenceUpstreams, []string{"tls upstream 198.51.100.53 sni resolver.example.com"})
+	if len(skipped) != 1 {
+		t.Fatalf("skipped = %v, want 1 trimmed DoT line", skipped)
+	}
 	kept := "tls upstream 198.51.100.53 sni resolver.example.com"
 	after := "dns-proxy\n    " + kept + "\n"
-	for _, l := range ref[:len(ref)-1] {
+	for _, l := range ref {
 		after += "    " + l + "\n"
 	}
 	f := &fakeDNSExec{
@@ -391,14 +394,14 @@ func TestDNSReset_KeptResolverTrimsReferenceToLimit(t *testing.T) {
 		afterConfig:   after + "!\n",
 	}
 	status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir(), KeepHosts: []string{"198.51.100.53"}})
-	applied := 0
+	appliedDoT := 0
 	for _, c := range f.calls {
-		if strings.HasPrefix(c, "dns-proxy tls upstream") || strings.HasPrefix(c, "dns-proxy https upstream") {
-			applied++
+		if strings.HasPrefix(c, "dns-proxy tls upstream") {
+			appliedDoT++
 		}
 	}
-	if applied+1 > 8 {
-		t.Fatalf("вместе с оставленным %d строк -- больше лимита KeenOS:\n%s", applied+1, out)
+	if appliedDoT+1 > 8 {
+		t.Fatalf("вместе с оставленным %d DoT-строк -- больше лимита KeenOS:\n%s", appliedDoT+1, out)
 	}
 	if status != "ok" {
 		t.Fatalf("урезанный по лимиту эталон -- не провал: status=%s\n%s", status, out)
@@ -409,7 +412,7 @@ func TestDNSReset_KeptResolverTrimsReferenceToLimit(t *testing.T) {
 }
 
 // Предпросмотр обязан показывать то, что выполнится: с оставленным своим
-// резолвером эталон урезается и в нём.
+// резолвером эталон урезается и в нём (7 DoT + 6 Google DoH = 13).
 func TestDNSReset_PreviewTrimsLikeRealReset(t *testing.T) {
 	kept := "tls upstream 198.51.100.53 sni resolver.example.com"
 	f := &fakeDNSExec{runningConfig: "dns-proxy\n    " + kept + "\n!\n"}
@@ -417,11 +420,32 @@ func TestDNSReset_PreviewTrimsLikeRealReset(t *testing.T) {
 	if status != "ok" {
 		t.Fatalf("status=%s\n%s", status, out)
 	}
-	if !strings.Contains(out, "Заменим на эталонные (7)") || !strings.Contains(out, "не поместилось") {
+	if !strings.Contains(out, "Заменим на эталонные (13)") || !strings.Contains(out, "не поместилось") {
 		t.Fatalf("предпросмотр обещает не то, что выполнится:\n%s", out)
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("предпросмотр ничего не выполняет: %q", f.calls)
+	}
+}
+
+func TestDNSResetRefusesWhenOpkgDNSOverrideActive(t *testing.T) {
+	const cfg = "opkg dns-override\ndns-proxy\n    tls upstream 1.1.1.1\n!\n"
+	for _, hrdnsOn := range []bool{true, false} {
+		f := &fakeDNSExec{runningConfig: cfg}
+		status, out := DNSReset(context.Background(), f.exec, DNSResetOpts{
+			DryRun:         false,
+			SnapshotDir:    t.TempDir(),
+			HRDNSInstalled: func() bool { return hrdnsOn },
+		})
+		if status != "err" || !strings.HasPrefix(out, DNSOverrideActiveCode+":") {
+			t.Fatalf("hrdns=%v status=%q out=%q", hrdnsOn, status, out)
+		}
+		if hrdnsOn && !strings.Contains(out, "HydraRoute DNS") {
+			t.Fatalf("expected HydraRoute DNS explanation, got %q", out)
+		}
+		if len(f.calls) != 0 {
+			t.Fatalf("must not mutate dns-proxy when opkg dns-override is active: %v", f.calls)
+		}
 	}
 }
 

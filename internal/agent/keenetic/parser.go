@@ -300,6 +300,32 @@ func ParseFirmwareSiteRules(cfg string) []FirmwareSiteRule {
 	return out
 }
 
+// HasOpkgDNSOverride reports whether `opkg dns-override` is active at top level
+// in KeeneticOS running-config (routing LAN DNS via Entware such as HydraRoute hrdns).
+func HasOpkgDNSOverride(cfg string) bool {
+	active := false
+	for _, rawLine := range strings.Split(cfg, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if len(line) == 0 || line[0] == ' ' || line[0] == '\t' {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || trimmed == "!" {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 3 && strings.EqualFold(fields[0], "no") &&
+			strings.EqualFold(fields[1], "opkg") && strings.EqualFold(fields[2], "dns-override") {
+			active = false
+			continue
+		}
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "opkg") && strings.EqualFold(fields[1], "dns-override") {
+			active = true
+		}
+	}
+	return active
+}
+
 func trimKeeneticToken(s string) string {
 	return strings.Trim(strings.TrimSpace(s), `"'`)
 }

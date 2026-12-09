@@ -35,7 +35,7 @@ const TEXTS = {
   noProbes: 'Проверка доступности — с агента v0.57.',
   probesTitle: 'Доступность серверов эталона',
   intro:
-    'Сброс заменит DNS-серверы роутера эталонными: русские зоны — Яндексу по защищённому соединению, остальное — заграничным серверам. Свой DNS-сервер останется.',
+    'Сброс настроит раздельный DNS роутера: русские зоны — Яндексу с резервом Google, остальное — Cloudflare (1.1.1.1 и 1.0.0.1). Свой DNS-сервер останется.',
   previewButton: 'Посмотреть, что изменится',
   resetButton: 'Сбросить DNS',
   previewFirst: 'Сначала посмотрите, что изменится: без этого сбросить нельзя.',
@@ -168,17 +168,20 @@ export function serverAwareResetAt(snapshotMs, replyMs, offsetMs) {
 export function parseReset(result) {
   const output = String(result?.output ?? '')
   const m = SNAPSHOT.exec(output)
-  const parsed = {
+  return {
     status: result?.status ?? '',
     snapshot: m ? m[1] : '',
     snapshotFailed: SNAPSHOT_FAILED.test(output),
     unreachable: referenceUnreachable(result),
+    overrideActive: dnsOverrideActive(result),
+    detail: dnsOverrideActive(result)
+      ? output.replace(/^dns_override_active:\s*/, '')
+      : output.startsWith('План DNS истёк')
+        ? output
+        : '',
     probes: parseProbes(result),
+    ...(dnsPayload(result)?.rollback ? { rollback: dnsPayload(result).rollback } : {}),
   }
-  const rollback = dnsPayload(result)?.rollback
-  if (rollback) parsed.rollback = rollback
-  if (output.startsWith('План DNS истёк')) parsed.detail = output
-  return parsed
 }
 
 // v0.57: агент пробует каждый сервер эталона настоящим DoT-запросом перед
@@ -206,11 +209,17 @@ export function parseProbes(result) {
   return probes.length > 0 ? probes : null
 }
 
-const PURPOSE = { ru: 'Яндекс, русские зоны', foreign: 'заграничный' }
+function probePurposeLabel(p) {
+  if (p.purpose === 'ru') {
+    const s = String(p.server ?? '')
+    return s.includes('dns.google') || s === '8.8.8.8' || s === '8.8.4.4' ? 'Google, русские зоны' : 'Яндекс, русские зоны'
+  }
+  return 'заграничный'
+}
 
 export function probeRows(probes) {
   return (probes ?? []).map((p) => {
-    const row = { key: p.server, title: `${p.server} · ${PURPOSE[p.purpose] ?? PURPOSE.foreign}`, value: p.ok ? 'отвечает' : 'не отвечает', tone: p.ok ? 'ok' : 'danger' }
+    const row = { key: p.server, title: `${p.server} · ${probePurposeLabel(p)}`, value: p.ok ? 'отвечает' : 'не отвечает', tone: p.ok ? 'ok' : 'danger' }
     if (!p.ok && p.error) row.detail = p.error
     return row
   })
@@ -232,8 +241,17 @@ export function referenceUnreachable(result) {
   return result?.status === 'err' && String(result.output ?? '').startsWith('reference_unreachable')
 }
 
+export function dnsOverrideActive(result) {
+  return result?.status === 'err' && String(result.output ?? '').startsWith('dns_override_active:')
+}
+
+export function dnsOverrideText(result) {
+  return String(result?.output ?? '').replace(/^dns_override_active:\s*/, '')
+}
+
 export function doneText(r) {
   if (r.unreachable) return TEXTS.unreachable
+  if (r.overrideActive) return r.detail
   if (r.detail) return r.detail
   if (r.status === 'err') return 'Роутер не сбросил DNS: не смог прочитать свои настройки. Ничего не изменилось.'
   const saved = r.snapshot
@@ -330,13 +348,14 @@ export function postconditionRows({ before, after, resetAt = null }) {
   rows.push({ key: 'guard', title: 'Свой DNS-сервер остался на месте', ...guardRow })
 
   const zones = Object.values(d.zones ?? {})
+  const hasGoogleRU = zones.some((v) => v === 'yandex_google' || v === 'google')
   let zonesRow
   if (!splitFresh) zonesRow = { value: TEXTS.waiting, tone: 'muted' }
   else if (zones.length === 0 || zones.every((v) => v === 'unknown')) zonesRow = { value: 'неизвестно по всем зонам', tone: 'warn' }
   else {
-    const onYandex = zones.filter((v) => v === 'yandex_dot').length
+    const onYandex = zones.filter((v) => v === 'yandex_dot' || v === 'yandex_google').length
     zonesRow = { value: `${onYandex} из ${zones.length}`, tone: onYandex === zones.length ? 'ok' : 'warn' }
   }
-  rows.push({ key: 'zones', title: 'Русские зоны у Яндекса', ...zonesRow })
+  rows.push({ key: 'zones', title: hasGoogleRU ? 'Русские зоны (Яндекс и Google)' : 'Русские зоны у Яндекса', ...zonesRow })
   return rows
 }

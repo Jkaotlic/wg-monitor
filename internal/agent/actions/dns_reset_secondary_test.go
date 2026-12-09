@@ -135,6 +135,7 @@ func TestDNSAddSecondaryRefusesUnsafePrerequisites(t *testing.T) {
 		{name: "read failure", config: sampleRunningConfig, readFail: true},
 		{name: "conflicting secondary", config: "dns-proxy\n tls upstream 1.0.0.1 sni other.example domain ru\n!\n"},
 		{name: "DoT limit", config: "dns-proxy\n" + strings.Repeat(" tls upstream 9.9.9.9 domain ru\n", 8) + "!\n"},
+		{name: "opkg dns-override", config: "opkg dns-override\ndns-proxy\n tls upstream 1.1.1.1\n!\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeDNSExec{runningConfig: tc.config}

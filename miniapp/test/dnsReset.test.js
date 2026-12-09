@@ -280,6 +280,43 @@ describe('v0.57: проба эталона перед применением', (
     expect(r.unreachable).toBe(true)
     expect(doneText(r)).toBe(dnsResetScreenTexts().unreachable)
   })
+  it('свежий отчёт с yandex_google тоже считается настроенными русскими зонами', () => {
+    const before = [
+      { check_name: 'dns_split', ts: '2026-09-14T10:00:00Z', details: { checked_at: '2026-09-14T10:00:00Z', zones: { ru: 'other' }, resolves: 'ok' } },
+      { check_name: 'resolver_guard', status: 'ok', ts: '2026-09-14T10:00:00Z', details: {} },
+    ]
+    const after = [
+      {
+        check_name: 'dns_split',
+        ts: '2026-09-14T10:05:00Z',
+        details: { checked_at: '2026-09-14T10:05:00Z', zones: { ru: 'yandex_google', su: 'yandex_dot' }, resolves: 'ok' },
+      },
+      { check_name: 'resolver_guard', status: 'ok', ts: '2026-09-14T10:05:00Z', details: {} },
+    ]
+    expect(postconditionRows({ before, after })).toEqual([
+      { key: 'resolves', title: 'Роутер отвечает на запросы имён сайтов', value: 'да', tone: 'ok' },
+      { key: 'guard', title: 'Свой DNS-сервер остался на месте', value: 'да', tone: 'ok' },
+      { key: 'zones', title: 'Русские зоны (Яндекс и Google)', value: '2 из 2', tone: 'ok' },
+    ])
+  })
+
+  it('Google в RU-пробах подписывается как Google, а не Яндекс; dns_override_active объясняется словами', async () => {
+    const { probeRows, dnsOverrideActive } = await import('../src/dnsReset.js')
+    const rows = probeRows([
+      { server: 'https://dns.google/dns-query', purpose: 'ru', ok: true },
+      { server: 'common.dot.dns.yandex.net', purpose: 'ru', ok: true },
+      { server: '1.1.1.1', purpose: 'foreign', ok: true },
+    ])
+    expect(rows.map((r) => r.title)).toEqual([
+      'https://dns.google/dns-query · Google, русские зоны',
+      'common.dot.dns.yandex.net · Яндекс, русские зоны',
+      '1.1.1.1 · заграничный',
+    ])
+    const ov = { status: 'err', output: 'dns_override_active: активен HydraRoute DNS' }
+    expect(dnsOverrideActive(ov)).toBe(true)
+    expect(doneText(parseReset(ov))).toBe('активен HydraRoute DNS')
+  })
+
   it('предпросмотр нового агента с разделом проб разбирается как прежде', () => {
     const out = [
       'Предпросмотр сброса DNS — ничего не изменено',

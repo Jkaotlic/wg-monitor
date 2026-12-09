@@ -48,7 +48,10 @@ func (p *fakeDNSProbe) probe(ctx context.Context, line, domain string) error {
 	return nil
 }
 
-var yandexHost = dnsref.YandexDoTHost()
+var (
+	yandexHost  = dnsref.YandexDoTHost()
+	googleDoH   = dnsref.GoogleDoHURL()
+)
 
 // Каждый сервер эталона спрашивается один раз, своим именем: Яндекс -- ya.ru,
 // заграничные -- example.com. Все живы -- применяется весь эталон, пробы в
@@ -62,7 +65,7 @@ func TestDNSResetProbesEachReferenceServerOnce(t *testing.T) {
 	if status != "ok" {
 		t.Fatalf("status=%q\n%s", status, out)
 	}
-	want := map[string]string{yandexHost: "ya.ru", "1.1.1.1": "example.com", "1.0.0.1": "example.com"}
+	want := map[string]string{yandexHost: "ya.ru", googleDoH: "ya.ru", "1.1.1.1": "example.com", "1.0.0.1": "example.com"}
 	if len(p.asked) != len(want) {
 		t.Fatalf("asked=%v", p.asked)
 	}
@@ -71,7 +74,7 @@ func TestDNSResetProbesEachReferenceServerOnce(t *testing.T) {
 			t.Fatalf("%s asked with %q, want %q (all: %v)", s, p.asked[s], d, p.asked)
 		}
 	}
-	if len(res.Probes) != 3 {
+	if len(res.Probes) != len(want) {
 		t.Fatalf("probes=%+v", res.Probes)
 	}
 	for _, pr := range res.Probes {
@@ -79,8 +82,8 @@ func TestDNSResetProbesEachReferenceServerOnce(t *testing.T) {
 			t.Fatalf("probe=%+v", pr)
 		}
 	}
-	if n := countPrefix(f.calls, "dns-proxy tls upstream"); n != len(dnsref.ReferenceDoTLines()) {
-		t.Fatalf("applied %d lines, want full reference; calls=%v", n, f.calls)
+	if n := countDNSAdds(f.calls); n != len(dnsref.ReferenceDoTLines()) {
+		t.Fatalf("applied %d lines, want full reference (%d); calls=%v", n, len(dnsref.ReferenceDoTLines()), f.calls)
 	}
 }
 
@@ -100,7 +103,7 @@ func TestDNSResetSkipsDeadYandexLines(t *testing.T) {
 			t.Fatalf("dead Yandex line applied: %s", c)
 		}
 	}
-	if countPrefix(f.calls, "dns-proxy tls upstream") != 2 || !slices.Contains(f.calls, "system configuration save") {
+	if countPrefix(f.calls, "dns-proxy tls upstream") != 2 || countPrefix(f.calls, "dns-proxy https upstream") != len(dnsref.RUZones()) || !slices.Contains(f.calls, "system configuration save") {
 		t.Fatalf("calls=%v", f.calls)
 	}
 	if !strings.Contains(out, "не отвечает") || !strings.Contains(out, yandexHost) {
@@ -147,14 +150,14 @@ func TestDNSResetRefusesWhenNoForeignAnswers(t *testing.T) {
 		if len(f.calls) != 0 {
 			t.Fatalf("dry=%v mutated: %v", dry, f.calls)
 		}
-		if len(res.Probes) != 3 {
+		if len(res.Probes) != 4 {
 			t.Fatalf("dry=%v probes=%+v", dry, res.Probes)
 		}
 	}
 }
 
 // Предпросмотр тоже пробует и обещает ровно то, что выполнится: мёртвый
-// Яндекс -- в предпросмотре заменим на 2, не на 8.
+// Яндекс -- остаются 2 Cloudflare DoT + 6 Google DoH = 8 строк.
 func TestDNSResetDryRunProbesAndPromisesFilteredSet(t *testing.T) {
 	p := &fakeDNSProbe{dead: map[string]bool{yandexHost: true}}
 	f := &replayDNSExec{configs: []string{sampleRunningConfig}}
@@ -164,10 +167,10 @@ func TestDNSResetDryRunProbesAndPromisesFilteredSet(t *testing.T) {
 	if status != "ok" || len(f.calls) != 0 {
 		t.Fatalf("status=%q calls=%v\n%s", status, f.calls, out)
 	}
-	if !strings.HasPrefix(out, "Предпросмотр") || !strings.Contains(out, "Заменим на эталонные (2):") {
+	if !strings.HasPrefix(out, "Предпросмотр") || !strings.Contains(out, "Заменим на эталонные (8):") {
 		t.Fatalf("preview:\n%s", out)
 	}
-	if len(res.Probes) != 3 {
+	if len(res.Probes) != 4 {
 		t.Fatalf("probes=%+v", res.Probes)
 	}
 }
@@ -186,7 +189,7 @@ func TestDNSResetProbesAreParallelAndBounded(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("probes took %v", took)
 	}
-	if status != "err" || !strings.HasPrefix(out, DNSReferenceUnreachableCode) || len(res.Probes) != 3 {
+	if status != "err" || !strings.HasPrefix(out, DNSReferenceUnreachableCode) || len(res.Probes) != 4 {
 		t.Fatalf("status=%q probes=%+v out=%s", status, res.Probes, out)
 	}
 }
@@ -196,7 +199,7 @@ func TestDNSResetProbesAreParallelAndBounded(t *testing.T) {
 func TestDNSResetWithoutProbeKeepsOldBehaviour(t *testing.T) {
 	f := &replayDNSExec{configs: []string{sampleRunningConfig, configAfterApplyWithPorts()}}
 	status, _, res := DNSResetProbed(context.Background(), f.exec, DNSResetOpts{SnapshotDir: t.TempDir()})
-	if status != "ok" || len(res.Probes) != 0 || countPrefix(f.calls, "dns-proxy tls upstream") != len(dnsref.ReferenceDoTLines()) {
+	if status != "ok" || len(res.Probes) != 0 || countDNSAdds(f.calls) != len(dnsref.ReferenceDoTLines()) {
 		t.Fatalf("status=%q probes=%v calls=%v", status, res.Probes, f.calls)
 	}
 }
@@ -213,9 +216,13 @@ func TestDispatchDNSResetCarriesProbes(t *testing.T) {
 		t.Fatalf("%q %s", res.Status, res.Output)
 	}
 	var payload wire.DNSResetResult
-	if err := json.Unmarshal(res.Payload, &payload); err != nil || len(payload.Probes) != 3 {
+	if err := json.Unmarshal(res.Payload, &payload); err != nil || len(payload.Probes) != 4 {
 		t.Fatalf("payload=%s err=%v", res.Payload, err)
 	}
+}
+
+func countDNSAdds(calls []string) int {
+	return countPrefix(calls, "dns-proxy tls upstream") + countPrefix(calls, "dns-proxy https upstream")
 }
 
 func countPrefix(calls []string, prefix string) int {

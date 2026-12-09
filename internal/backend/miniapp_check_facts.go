@@ -156,11 +156,21 @@ func miniappCheckFactsFrom(checkName, detailsJSON string) *miniappCheckFacts {
 // checks/dns_split.go, dnswatch/check.go и checks/entware_space.go.
 // Строки апстримов сторожа (foreign, ru, leftover, missing) несут адреса
 // серверов и наружу не идут.
+type miniappVPNDNSItem struct {
+	Scope     string   `json:"scope"`
+	Name      string   `json:"name,omitempty"`
+	Iface     string   `json:"iface,omitempty"`
+	Transport string   `json:"transport,omitempty"`
+	Providers []string `json:"providers,omitempty"`
+	Domains   int      `json:"domains,omitempty"`
+}
+
 func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 	var strKeys, boolKeys []string
 	switch checkName {
 	case "dns_split":
-		strKeys = []string{"resolves", "route", "route_tunnel", "checked_at"}
+		strKeys = []string{"resolves", "route", "route_tunnel", "checked_at", "engine", "foreign_verdict", "foreign_route", "foreign_route_tunnel"}
+		boolKeys = []string{"hrdns_running"}
 	case "resolver_guard":
 		strKeys = []string{"mode", "reason", "since", "idle_reason"}
 		boolKeys = []string{"idle", "ready"}
@@ -193,6 +203,16 @@ func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 		var zones map[string]string
 		if v, ok := raw["zones"]; ok && json.Unmarshal(v, &zones) == nil && len(zones) > 0 {
 			out["zones"] = zones
+		}
+		for _, k := range []string{"ru_providers", "foreign_providers"} {
+			var provs []string
+			if v, ok := raw[k]; ok && json.Unmarshal(v, &provs) == nil && len(provs) > 0 {
+				out[k] = provs
+			}
+		}
+		var vpnDNS []miniappVPNDNSItem
+		if v, ok := raw["vpn_dns"]; ok && json.Unmarshal(v, &vpnDNS) == nil && len(vpnDNS) > 0 {
+			out["vpn_dns"] = vpnDNS
 		}
 	}
 	if len(out) == 0 {

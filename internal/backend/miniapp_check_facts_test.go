@@ -239,6 +239,30 @@ func TestMiniappEventsCarriesSplitAndGuardDetails(t *testing.T) {
 	}
 }
 
+func TestMiniappCheckDetailsCarriesExtendedDNSSplitFieldsWithoutLeaks(t *testing.T) {
+	got := miniappCheckDetailsFrom("dns_split", `{
+		"zones":{"ru":"yandex_google"},
+		"resolves":"ok",
+		"route":"direct",
+		"engine":"hrdns",
+		"hrdns_running":true,
+		"ru_providers":["google","yandex"],
+		"foreign_verdict":"cloudflare",
+		"foreign_providers":["cloudflare"],
+		"foreign_route":"tunnel",
+		"foreign_route_tunnel":"vpn-eu",
+		"vpn_dns":[{"scope":"group","name":"vpn","iface":"nwg0","transport":"doh","providers":["cloudflare"],"domains":42,"url":"https://secret.example/abc"}],
+		"checked_at":"2026-12-09T10:00:00Z"
+	}`)
+	if got["engine"] != "hrdns" || got["hrdns_running"] != true || got["foreign_verdict"] != "cloudflare" || got["foreign_route_tunnel"] != "vpn-eu" {
+		t.Fatalf("extended dns_split details = %#v", got)
+	}
+	b, _ := json.Marshal(got)
+	if strings.Contains(string(b), "secret.example") {
+		t.Fatalf("unexpected extra field leaked through vpn_dns: %s", b)
+	}
+}
+
 // После выключения сторожа (или закрытия инцидента как watchdog_off) его
 // последняя строка resolver_guard остаётся в /events до 30 дней -- экран
 // продолжал бы рисовать «на запасных» или «работает» для сторожа, который

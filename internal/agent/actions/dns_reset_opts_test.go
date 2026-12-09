@@ -56,7 +56,9 @@ func configAfterApplyWithPorts(omit ...string) string {
 		}
 		f := strings.Fields(line)
 		// "tls upstream <host> ..." -> "tls upstream <host>:853 ..."
-		f[2] += ":853"
+		if f[0] == "tls" {
+			f[2] += ":853"
+		}
 		b.WriteString("    " + strings.Join(f, " ") + "\n")
 	}
 	b.WriteString("!\n")

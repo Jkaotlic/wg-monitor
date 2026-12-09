@@ -24,6 +24,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/agent/cmdloop"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnswatch"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/hrdns"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/unstick"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/wakehook"
@@ -538,7 +539,13 @@ func buildDNSSplitCheck(awgClient *awgmgr.Client) *checks.DNSSplit {
 		YandexHost: dnsref.YandexDoTHost(),
 		Canary:     dnsref.RUCanary(),
 		Endpoints:  readDNSEndpoints,
-		Resolve:    resolveVia,
+		Engine: func(context.Context) checks.DNSEngineInfo {
+			if p := lastDNSEngine.Load(); p != nil {
+				return *p
+			}
+			return checks.DNSEngineInfo{Engine: "keenetic"}
+		},
+		Resolve: resolveVia,
 		RouteLookup: dnsSplitRouteLookup(func(ctx context.Context, host string) (string, error) {
 			return actions.RouteLookupWithFirmware(ctx, awgClient, host, int(firmwareSiteGroups.Load()), getFirmwareSiteRules())
 		}),
@@ -553,6 +560,7 @@ func buildDNSSplitCheck(awgClient *awgmgr.Client) *checks.DNSSplit {
 var (
 	firmwareSiteGroups atomic.Int64
 	firmwareSiteRules  atomic.Pointer[[]keenetic.FirmwareSiteRule]
+	lastDNSEngine      atomic.Pointer[checks.DNSEngineInfo]
 )
 
 func init() {
@@ -587,25 +595,63 @@ func noteRunningConfig(rc string) {
 	setFirmwareSiteRules(rules)
 }
 
-// readDNSEndpoints читает апстримы DNS из running-config роутера.
+// readDNSEndpoints читает апстримы активного DNS-движка роутера (dns-proxy или hrdns при opkg dns-override).
 func readDNSEndpoints(ctx context.Context) ([]keenetic.DNSEndpoint, error) {
-	return readDNSEndpointsVia(ctx, checks.OSExec{})
+	eps, _, err := readActiveDNSVia(ctx, checks.OSExec{}, hrdns.NewDefault())
+	return eps, err
 }
 
 // readDNSEndpointsVia -- то же чтение через заданный запуск команд. Сбой
 // чтения сбрасывает признак списков прошивки в «неизвестно»: число из прошлого
 // удачного чтения выдавалось бы за нынешнее (ревью v0.56, I2).
 func readDNSEndpointsVia(ctx context.Context, r keenetic.CmdRunner) ([]keenetic.DNSEndpoint, error) {
+	eps, _, err := readActiveDNSVia(ctx, r, hrdns.NewDefault())
+	return eps, err
+}
+
+func readActiveDNSVia(ctx context.Context, r keenetic.CmdRunner, hd *hrdns.Detector) ([]keenetic.DNSEndpoint, checks.DNSEngineInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	rc, err := keenetic.NDMC{Runner: r}.Show(ctx, "running-config")
 	if err != nil {
 		firmwareSiteGroups.Store(-1)
 		setFirmwareSiteRules(nil)
-		return nil, err
+		lastDNSEngine.Store(&checks.DNSEngineInfo{Engine: "keenetic"})
+		return nil, checks.DNSEngineInfo{Engine: "keenetic"}, err
 	}
 	noteRunningConfig(rc)
-	return keenetic.ParseDNSEndpoints(rc), nil
+	if keenetic.HasOpkgDNSOverride(rc) {
+		if hd == nil {
+			hd = hrdns.NewDefault()
+		}
+		st := hd.Status()
+		if st.Installed || st.Running || st.ConfigExists {
+			parsed, parseErr := hd.ParseConfig()
+			eng := checks.DNSEngineInfo{
+				Engine:       "hrdns",
+				HRDNSRunning: st.Running,
+				Groups:       parsed.Groups,
+			}
+			lastDNSEngine.Store(&eng)
+			if parseErr != nil {
+				return nil, eng, parseErr
+			}
+			var perIface []keenetic.DNSEndpoint
+			for _, ep := range keenetic.ParseDNSEndpoints(rc) {
+				if ep.NDMSName != "" {
+					perIface = append(perIface, ep)
+				}
+			}
+			eps := append(append([]keenetic.DNSEndpoint(nil), parsed.Endpoints...), perIface...)
+			return eps, eng, nil
+		}
+		eng := checks.DNSEngineInfo{Engine: "override_other"}
+		lastDNSEngine.Store(&eng)
+		return keenetic.ParseDNSEndpoints(rc), eng, nil
+	}
+	eng := checks.DNSEngineInfo{Engine: "keenetic"}
+	lastDNSEngine.Store(&eng)
+	return keenetic.ParseDNSEndpoints(rc), eng, nil
 }
 
 // dnsSplitRouteLookup превращает JSON-ответ route_lookup в структуру. Второго

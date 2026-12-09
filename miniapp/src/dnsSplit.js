@@ -1,11 +1,6 @@
-// Раздельный DNS: чистые функции раздела на экране «Проверки». Проверка
-// dns_split агента отвечает кодами (internal/agent/checks/dns_split.go), слова
-// для владельца подбираются здесь.
-//
-// Источник вердикта -- НАСТРОЙКИ роутера, а не замер: Яндекс и заграничные
-// DNS-серверы отдают одинаковые адреса на крупные русские сайты, и сравнение
-// ответов ничего не различает (прогон 14.09.2026). Поэтому слов уверенности
-// здесь нет, а оговорка стоит рядом с ответом.
+// Раздельный DNS: чистые функции раздела на экране «DNS». Проверка dns_split
+// агента отвечает кодами (internal/agent/checks/dns_split.go), слова для
+// владельца подбираются здесь — без технического жаргона.
 
 import { agentAtLeast, agentVersionKnown } from './agentConfig.js'
 
@@ -15,6 +10,17 @@ const ZONE_NAMES = {
   'xn--80adxhks': 'москва',
   'xn--d1acj3b': 'дети',
   'xn--p1acf': 'рус',
+}
+
+const PROVIDER_NAMES = {
+  yandex: 'Яндекс',
+  google: 'Google',
+  cloudflare: 'Cloudflare',
+  controld: 'Control D',
+  quad9: 'Quad9',
+  adguard: 'AdGuard',
+  nextdns: 'NextDNS',
+  custom: 'свой DNS-сервер',
 }
 
 // Порядок групп: поломка схемы первой -- человек видит её раньше нормы.
@@ -28,11 +34,33 @@ const GROUPS = [
   { key: 'yandex_doh', tone: 'warn', lead: 'Яндекс, но не тем способом, что в эталоне' },
   { key: 'none', tone: 'warn', lead: 'Без отдельного правила — уходят на общие DNS-серверы' },
   { key: 'unknown', tone: 'muted', lead: 'Неизвестно — роутер не отдал свои настройки' },
+  { key: 'google', tone: 'ok', lead: 'Google, защищённое соединение' },
   { key: 'yandex_dot', tone: 'ok', lead: 'Яндекс, защищённое соединение' },
+  { key: 'yandex_google', tone: 'ok', lead: 'Яндекс и Google, защищённое соединение' },
 ]
 
 function zoneName(zone) {
   return `.${ZONE_NAMES[zone] ?? zone}`
+}
+
+function formatProviders(list) {
+  const names = []
+  for (const id of list ?? []) {
+    const label = PROVIDER_NAMES[id] ?? id
+    if (label && !names.includes(label)) names.push(label)
+  }
+  if (names.length === 0) return ''
+  if (names.length === 1) return names[0]
+  if (names.length === 2) return `${names[0]} и ${names[1]}`
+  return `${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}`
+}
+
+function sitesWord(n) {
+  const m10 = n % 10
+  const m100 = n % 100
+  if (m10 === 1 && m100 !== 11) return 'сайт'
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'сайта'
+  return 'сайтов'
 }
 
 function routeLine(d) {
@@ -51,9 +79,164 @@ function routeLine(d) {
   }
 }
 
+function engineView(d) {
+  switch (d.engine) {
+    case 'hrdns':
+      return d.hrdns_running === false
+        ? {
+            key: 'hrdns',
+            running: false,
+            label: 'HydraRoute DNS · не запущен',
+            tone: 'danger',
+            note: 'Служба HydraRoute DNS включена на роутере, но сейчас не запущена — имена сайтов могут не открываться.',
+          }
+        : {
+            key: 'hrdns',
+            running: true,
+            label: 'HydraRoute DNS · работает',
+            tone: 'ok',
+            note: 'DNS распределяется через HydraRoute DNS — изменения делаются в его панели HRweb.',
+          }
+    case 'override_other':
+      return {
+        key: 'override_other',
+        running: true,
+        label: 'Сторонний DNS в Entware',
+        tone: 'muted',
+        note: 'Встроенный DNS роутера отключён, имена сайтов обслуживает сторонняя служба в Entware.',
+      }
+    default:
+      return { key: 'keenetic', running: true, label: 'Штатный DNS роутера', tone: 'ok', note: '' }
+  }
+}
+
+function ruRouteSub(d) {
+  switch (d.route) {
+    case 'direct':
+      return 'напрямую, мимо VPN'
+    case 'tunnel':
+      return `через VPN-туннель «${d.route_tunnel || 'без имени'}»`
+    case 'mixed':
+      return 'идёт по разным путям'
+    default:
+      return ''
+  }
+}
+
+function foreignRouteSub(d) {
+  switch (d.foreign_route) {
+    case 'tunnel':
+      return `через VPN-туннель «${d.foreign_route_tunnel || 'без имени'}»`
+    case 'direct':
+      return 'напрямую от роутера'
+    case 'mixed':
+      return 'идёт по разным путям'
+    default:
+      return ''
+  }
+}
+
+function distributionView(d, rows) {
+  const out = []
+
+  // 1. Российские сайты
+  const ruProvs = formatProviders(d.ru_providers)
+  const hasWarnRU = rows.some((r) => r.tone === 'warn')
+  const hasOnlyUnknownRU = rows.length > 0 && rows.every((r) => r.key === 'unknown')
+  let ruValue = ruProvs
+  if (!ruValue) {
+    if (rows.some((r) => r.key === 'yandex_google')) ruValue = 'Яндекс и Google'
+    else if (rows.some((r) => r.key === 'yandex_dot' || r.key === 'yandex_doh')) ruValue = 'Яндекс'
+    else if (rows.some((r) => r.key === 'google')) ruValue = 'Google'
+    else if (rows.some((r) => r.key === 'none')) ruValue = 'общий DNS роутера'
+    else if (hasOnlyUnknownRU) ruValue = 'неизвестно'
+    else ruValue = 'другой DNS-сервер'
+  }
+  let ruTone = 'ok'
+  if (hasOnlyUnknownRU) ruTone = 'muted'
+  else if (hasWarnRU || d.route === 'tunnel' || d.route === 'mixed') ruTone = 'warn'
+  if (rows.length > 0 || ruProvs) {
+    out.push({
+      key: 'ru',
+      title: 'Российские сайты',
+      value: ruValue,
+      sub: ruRouteSub(d) || undefined,
+      tone: ruTone,
+    })
+  }
+
+  // 2. Заграничные и остальные сайты (когда агент их прислал)
+  if (d.foreign_verdict) {
+    const fProvs = formatProviders(d.foreign_providers)
+    let fValue = fProvs
+    let fTone = 'ok'
+    switch (d.foreign_verdict) {
+      case 'cloudflare':
+        fValue = fProvs || 'Cloudflare'
+        break
+      case 'custom':
+        fValue = fProvs || 'Свой DNS-сервер'
+        break
+      case 'other':
+        fValue = fProvs || 'Заграничный DNS'
+        break
+      case 'ru_resolver':
+        fValue = fProvs ? `${fProvs} — для заграничных сайтов нужен Cloudflare` : 'Российский DNS-сервер'
+        fTone = 'warn'
+        break
+      case 'plain_isp':
+        fValue = 'Обычный DNS провайдера без шифрования'
+        fTone = 'warn'
+        break
+      case 'none':
+        fValue = 'Не настроен общий DNS-сервер'
+        fTone = 'warn'
+        break
+      default:
+        fValue = 'Неизвестно'
+        fTone = 'muted'
+        break
+    }
+    out.push({
+      key: 'foreign',
+      title: 'Заграничные и остальные сайты',
+      value: fValue,
+      sub: foreignRouteSub(d) || undefined,
+      tone: fTone,
+    })
+  }
+
+  // 3. VPN-туннели и отдельные группы HydraRoute DNS
+  const vpnList = Array.isArray(d.vpn_dns) ? d.vpn_dns : []
+  for (let i = 0; i < vpnList.length; i++) {
+    const item = vpnList[i]
+    if (!item || typeof item !== 'object') continue
+    const provText = formatProviders(item.providers) || 'общий DNS'
+    if (item.scope === 'group') {
+      const countText = item.domains > 0 ? ` · ${item.domains} ${sitesWord(item.domains)}` : ''
+      out.push({
+        key: `group-${item.name || i}`,
+        title: `Группа «${item.name || 'правила'}»${countText}`,
+        value: provText,
+        sub: item.iface ? `через интерфейс ${item.iface}` : undefined,
+        tone: item.providers?.length ? 'ok' : 'warn',
+      })
+    } else if (item.iface) {
+      out.push({
+        key: `vpn-${item.iface}-${i}`,
+        title: `Туннель ${item.iface}`,
+        value: provText,
+        sub: 'DNS, назначенный туннелем',
+        tone: 'muted',
+      })
+    }
+  }
+
+  return out
+}
+
 // Агент, с которого проверка dns_split приходит в отчёте (cmd/agent/main.go
-// подключил её в v0.31.0). Старше -- «появится после обновления»; новее --
-// проверка просто ещё не пришла (v0.56, B2): обновлять агента незачем.
+// подключил её в v0.31.0).
 export const DNS_SPLIT_MIN_VERSION = 'v0.31.0'
 
 export const DNS_SPLIT_TEXTS = {
@@ -62,23 +245,20 @@ export const DNS_SPLIT_TEXTS = {
   unknownAgent: 'Проверка ещё не пришла. Версию агента роутер не сообщил, поэтому сказать, дело в версии или во времени, нельзя.',
 }
 
-// Что сказать, пока проверки нет, -- по версии агента, а не «на всякий случай».
 function missingNote(agentVersion) {
   if (!agentVersionKnown(agentVersion)) return DNS_SPLIT_TEXTS.unknownAgent
   return agentAtLeast(agentVersion, DNS_SPLIT_MIN_VERSION) ? DNS_SPLIT_TEXTS.notYet : DNS_SPLIT_TEXTS.tooOld
 }
 
-// dnsSplitView(checks, { silent }) -> { missing, note, rows, route, resolves, foot }.
-// rows -- одна строка на группу зон с одинаковым вердиктом:
-// { key, tone, lead, zones, text }.
+// dnsSplitView(checks, { silent }) -> { missing, note, engine, distribution, rows, route, resolves, foot }.
 export function dnsSplitView(checks, { silent = false, agentVersion = '' } = {}) {
   const c = (checks ?? []).find((x) => x.check_name === 'dns_split')
   if (!c) {
-    // Старый агент такой проверки не присылает: это не «нет данных», а
-    // «появится после обновления». Новый -- проверка просто ещё не пришла.
     return {
       missing: true,
       note: missingNote(agentVersion),
+      engine: null,
+      distribution: [],
       rows: [],
       route: null,
       resolves: null,
@@ -93,8 +273,6 @@ export function dnsSplitView(checks, { silent = false, agentVersion = '' } = {})
     if (!byVerdict.has(key)) byVerdict.set(key, [])
     byVerdict.get(key).push(zoneName(zone))
   }
-  // lead и zones -- для строки данных (описание слева, зоны справа), text --
-  // та же мысль одной фразой.
   const rows = GROUPS.filter((g) => byVerdict.has(g.key)).map((g) => {
     const list = byVerdict.get(g.key).join(', ')
     return { key: g.key, tone: g.tone, lead: g.lead, zones: list, text: `${g.lead}: ${list}` }
@@ -112,5 +290,14 @@ export function dnsSplitView(checks, { silent = false, agentVersion = '' } = {})
     'Какой адрес видит сам банк, решает маршрут до банка — проверьте его в «Куда пойдёт сайт» на экране маршрутов.',
   ]
 
-  return { missing: false, note: '', rows, route: routeLine(d), resolves, foot }
+  return {
+    missing: false,
+    note: '',
+    engine: engineView(d),
+    distribution: distributionView(d, rows),
+    rows,
+    route: routeLine(d),
+    resolves,
+    foot,
+  }
 }

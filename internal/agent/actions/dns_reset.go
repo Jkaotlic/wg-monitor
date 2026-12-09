@@ -68,6 +68,9 @@ type DNSResetOpts struct {
 	Probe DNSLineProbe
 	// Postcheck resolves an ordinary name through the local DNS proxy.
 	Postcheck func(context.Context, string) error
+	// HRDNSInstalled checks whether HydraRoute DNS (`hrdns`) is active when
+	// `opkg dns-override` is set. Nil falls back to hrdns.NewDefault().Status().
+	HRDNSInstalled func() bool
 }
 
 func (opts DNSResetOpts) now() time.Time {
@@ -136,6 +139,9 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 			msg += ": " + ex
 		}
 		return "err", msg, res
+	}
+	if keenetic.HasOpkgDNSOverride(string(rc)) {
+		return "err", dnsOverrideBlockedOutput(opts.hrdnsPresent()), res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))
 	plain := parsePlainNameServers(string(rc))
@@ -239,9 +245,9 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 }
 
 // dnsReferenceWithin assigns the remaining DoT slots to the live reference
-// servers. Unscoped resolvers come first in the profile.
+// tls upstream lines; https upstream (DoH) lines do not consume KeenOS DoT slots
+// and are always kept.
 func dnsReferenceWithin(full, kept []string) (reference, skipped []string) {
-	reference = full
 	room := dnsref.KeeneticDoTLimit
 	for _, line := range kept {
 		if strings.HasPrefix(line, "tls upstream ") {
@@ -251,10 +257,17 @@ func dnsReferenceWithin(full, kept []string) (reference, skipped []string) {
 	if room < 0 {
 		room = 0
 	}
-	if room >= len(reference) {
-		return reference, nil
+	for _, line := range full {
+		if strings.HasPrefix(line, "tls upstream ") {
+			if room <= 0 {
+				skipped = append(skipped, line)
+				continue
+			}
+			room--
+		}
+		reference = append(reference, line)
 	}
-	return reference[:room], reference[room:]
+	return reference, skipped
 }
 
 func hasDefaultDNSUpstream(lines []string) bool {

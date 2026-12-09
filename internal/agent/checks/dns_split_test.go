@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Jkaotlic/wg-monitor/internal/agent/hrdns"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
@@ -230,12 +231,29 @@ func TestDNSSplit_DetailKeysMatchMiniappWhitelist(t *testing.T) {
 	c := &DNSSplit{
 		Zones:      []string{"ru"},
 		YandexHost: testYandexHost,
+		Endpoints: endpointsOf(
+			keenetic.DNSEndpoint{Type: "dot", Host: "1.1.1.1", Port: 853, SNI: "cloudflare-dns.com"},
+			keenetic.DNSEndpoint{Type: "dot", Host: testYandexHost, Port: 853, Zone: "ru"},
+			keenetic.DNSEndpoint{Type: "plain", Host: "8.8.8.8", NDMSName: "Wireguard0"},
+		),
+		Engine: func(context.Context) DNSEngineInfo {
+			return DNSEngineInfo{
+				Engine:       "hrdns",
+				HRDNSRunning: true,
+				Groups:       []hrdns.GroupSummary{{Name: "vpn", Providers: []string{"cloudflare"}, Transport: "doh", Interface: "nwg0", Domains: 12}},
+			}
+		},
 		RouteLookup: func(context.Context, string) (wire.RouteLookupResult, error) {
 			return wire.RouteLookupResult{Verdict: wire.LookupViaTunnel, TunnelID: "awg3", TunnelName: "vpn-nl"}, nil
 		},
 	}
 	got := c.Run(context.Background(), Deps{})
-	allowed := map[string]bool{"zones": true, "resolves": true, "route": true, "route_tunnel": true, "checked_at": true}
+	allowed := map[string]bool{
+		"zones": true, "resolves": true, "route": true, "route_tunnel": true, "checked_at": true,
+		"engine": true, "hrdns_running": true, "ru_providers": true,
+		"foreign_verdict": true, "foreign_providers": true, "foreign_route": true, "foreign_route_tunnel": true,
+		"vpn_dns": true,
+	}
 	for k := range got.Details {
 		if !allowed[k] {
 			t.Errorf("ключ %q не в белом списке мини-аппа", k)
@@ -245,5 +263,66 @@ func TestDNSSplit_DetailKeysMatchMiniappWhitelist(t *testing.T) {
 		if _, ok := got.Details[k]; !ok {
 			t.Errorf("белый список ждёт %q, агент его не шлёт", k)
 		}
+	}
+}
+
+func TestDNSSplit_YandexGoogleForeignAndVPNDistribution(t *testing.T) {
+	c := &DNSSplit{
+		Zones:      []string{"ru", "su", "xn--p1ai"},
+		YandexHost: testYandexHost,
+		Canary:     "ya.ru",
+		Endpoints: endpointsOf(
+			keenetic.DNSEndpoint{Type: "dot", Host: "1.1.1.1", Port: 853, SNI: "cloudflare-dns.com"},
+			keenetic.DNSEndpoint{Type: "dot", Host: testYandexHost, Port: 853, Zone: "ru"},
+			keenetic.DNSEndpoint{Type: "doh", URL: "https://dns.google/dns-query", Zone: "ru"},
+			keenetic.DNSEndpoint{Type: "doh", URL: "https://dns.google/dns-query", Zone: "su"},
+			keenetic.DNSEndpoint{Type: "plain", Host: "1.1.1.1", Port: 53, NDMSName: "Wireguard0"},
+		),
+		Resolve: resolvesOK,
+		RouteLookup: func(_ context.Context, host string) (wire.RouteLookupResult, error) {
+			if host == "cloudflare-dns.com" {
+				return wire.RouteLookupResult{Verdict: wire.LookupViaTunnel, TunnelID: "awg10", TunnelName: "vpn-eu"}, nil
+			}
+			return wire.RouteLookupResult{Verdict: wire.LookupViaDirect}, nil
+		},
+	}
+	got := c.Run(context.Background(), Deps{})
+	zones := zonesOf(t, got)
+	if zones["ru"] != zoneYandexGoogle || zones["su"] != zoneGoogle || zones["xn--p1ai"] != zoneNone {
+		t.Fatalf("zones = %#v", zones)
+	}
+	if got.Details["foreign_verdict"] != foreignCloudflare {
+		t.Errorf("foreign_verdict = %v", got.Details["foreign_verdict"])
+	}
+	if got.Details["foreign_route"] != wire.LookupViaTunnel || got.Details["foreign_route_tunnel"] != "vpn-eu" {
+		t.Errorf("foreign route = %v / %v", got.Details["foreign_route"], got.Details["foreign_route_tunnel"])
+	}
+	if got.Details["route"] != wire.LookupViaDirect {
+		t.Errorf("ru route = %v", got.Details["route"])
+	}
+	ruProvs, _ := got.Details["ru_providers"].([]string)
+	if len(ruProvs) != 2 || ruProvs[0] != "google" || ruProvs[1] != "yandex" {
+		t.Errorf("ru_providers = %#v", got.Details["ru_providers"])
+	}
+	vpnDNS, _ := got.Details["vpn_dns"].([]VPNDNSItem)
+	if len(vpnDNS) != 1 || vpnDNS[0].Iface != "Wireguard0" || vpnDNS[0].Providers[0] != "cloudflare" {
+		t.Errorf("vpn_dns = %#v", got.Details["vpn_dns"])
+	}
+}
+
+func TestDNSSplit_ForeignRUResolverAndEngineStates(t *testing.T) {
+	c := &DNSSplit{
+		Zones:      []string{"ru"},
+		YandexHost: testYandexHost,
+		Endpoints:  endpointsOf(keenetic.DNSEndpoint{Type: "dot", Host: testYandexHost, Port: 853}),
+		Engine:     func(context.Context) DNSEngineInfo { return DNSEngineInfo{Engine: "hrdns", HRDNSRunning: false} },
+		Resolve:    resolvesOK,
+	}
+	got := c.Run(context.Background(), Deps{})
+	if got.Details["engine"] != "hrdns" || got.Details["hrdns_running"] != false {
+		t.Fatalf("engine details = %#v", got.Details)
+	}
+	if got.Details["foreign_verdict"] != foreignRUResolver {
+		t.Fatalf("foreign_verdict = %v, want %q", got.Details["foreign_verdict"], foreignRUResolver)
 	}
 }

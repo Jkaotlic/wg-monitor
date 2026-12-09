@@ -7,8 +7,29 @@ import (
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/hrdns"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
+
+// DNSOverrideActiveCode marks dns_reset refusals when Keenetic `opkg dns-override`
+// delegates DNS to HydraRoute DNS or another Entware resolver.
+const DNSOverrideActiveCode = "dns_override_active"
+
+func (opts DNSResetOpts) hrdnsPresent() bool {
+	if opts.HRDNSInstalled != nil {
+		return opts.HRDNSInstalled()
+	}
+	st := hrdns.NewDefault().Status()
+	return st.Installed || st.Running
+}
+
+func dnsOverrideBlockedOutput(hrdnsInstalled bool) string {
+	if hrdnsInstalled {
+		return DNSOverrideActiveCode + ": на роутере активен HydraRoute DNS (opkg dns-override) — встроенный dns-proxy отключён. Настраивайте и распределяйте DNS в HRweb."
+	}
+	return DNSOverrideActiveCode + ": на роутере включён opkg dns-override (сторонний DNS в Entware) — встроенный dns-proxy роутера отключён. Настраивайте DNS в активной службе Entware."
+}
 
 // This fixed mode adds redundancy without replacing the operator's DNS policy.
 // There is deliberately no caller-controlled upstream or shell command.
@@ -29,6 +50,9 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 	rc, err := exec(ctx, "ndmc", "-c", "show running-config")
 	if err != nil {
 		return "err", "cannot read running-config; DNS unchanged", res
+	}
+	if keenetic.HasOpkgDNSOverride(string(rc)) {
+		return "err", dnsOverrideBlockedOutput(opts.hrdnsPresent()), res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))
 	plain := parsePlainNameServers(string(rc))

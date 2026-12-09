@@ -312,3 +312,18 @@ ip policy PolicyWork
 		t.Fatalf("rules = %+v", rules)
 	}
 }
+
+func TestHasOpkgDNSOverride(t *testing.T) {
+	if HasOpkgDNSOverride("dns-proxy\n    tls upstream 1.1.1.1\n!\n") {
+		t.Fatal("unexpected true without opkg dns-override")
+	}
+	if !HasOpkgDNSOverride("opkg initrc /opt/etc/init.d/rc.unslung\nopkg dns-override\n") {
+		t.Fatal("expected true for opkg dns-override")
+	}
+	if HasOpkgDNSOverride("opkg dns-override\nno opkg dns-override\n") {
+		t.Fatal("expected false after no opkg dns-override")
+	}
+	if HasOpkgDNSOverride("interface Home\n    opkg dns-override\n!\n") {
+		t.Fatal("indented line must not count as top-level opkg dns-override")
+	}
+}

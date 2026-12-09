@@ -14,6 +14,8 @@ import { DataRow } from '../ui/DataRow.jsx'
 import {
   dnsResetAvailable,
   dnsPlansAvailable,
+  dnsOverrideActive,
+  dnsOverrideText,
   DNS_ADD_MODE,
   DNS_REPLACE_MODE,
   dnsResetConfirmBody,
@@ -146,6 +148,7 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
   const hasChanges = (plan?.add.length ?? 0) + (plan?.remove.length ?? 0) > 0
   const notAPreview = currentPreview?.status === 'ok' && !parsed && !plan
   const previewUnreachable = referenceUnreachable(currentPreview)
+  const previewOverride = dnsOverrideActive(currentPreview)
   const canApply = Boolean(planned && prepared?.routerID === routerID && prepared.mode === mode && hasChanges && !expired)
 
   function selectMode(next) {
@@ -271,7 +274,10 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
                   <ProbeList probes={parseProbes(currentPreview)} />
                 </>
               )}
-              {currentPreview && currentPreview.status !== 'ok' && !previewUnreachable && (
+              {previewOverride && (
+                <p class="state state-error dns-override-refused">{dnsOverrideText(currentPreview)}</p>
+              )}
+              {currentPreview && currentPreview.status !== 'ok' && !previewUnreachable && !previewOverride && (
                 <p class="state state-error">{agentReplyText(currentPreview, 'Роутер не показал предпросмотр — попробуйте ещё раз через минуту.')}</p>
               )}
               {notAPreview && (
@@ -301,7 +307,7 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
               </button>
               {!planned && <p class="hint">Обновите агент, чтобы применять проверенный план DNS.</p>}
               {planned && expired && <p class="hint">План истёк. Запросите новый предпросмотр.</p>}
-              {planned && !expired && !canApply && (!plan || hasChanges) && <p class="hint">{T.previewFirst}</p>}
+              {planned && !expired && !canApply && !previewOverride && !previewUnreachable && (!plan || hasChanges) && <p class="hint">{T.previewFirst}</p>}
             </Section>
 
             {reset && (

@@ -9,6 +9,7 @@ import (
 const (
 	yandexDoT      = "tls upstream common.dot.dns.yandex.net"
 	yandexDoH      = "https upstream https://common.dot.dns.yandex.net/dns-query"
+	googleDoH      = "https upstream https://dns.google/dns-query"
 	controlDDoH    = "https upstream https://freedns.controld.com/p0"
 	cloudflareDoH  = "https upstream https://cloudflare-dns.com/dns-query"
 	cloudflareDoT  = "tls upstream 1.1.1.1 sni cloudflare-dns.com"
@@ -42,7 +43,7 @@ func TestDefaults_Verbatim(t *testing.T) {
 	if !reflect.DeepEqual(DefaultRUZones, ruZones) {
 		t.Errorf("DefaultRUZones = %v", DefaultRUZones)
 	}
-	if !reflect.DeepEqual(DefaultRUCandidates, []string{yandexDoT, yandexDoH}) {
+	if !reflect.DeepEqual(DefaultRUCandidates, []string{yandexDoT, yandexDoH, googleDoH}) {
 		t.Errorf("DefaultRUCandidates = %v", DefaultRUCandidates)
 	}
 	if !reflect.DeepEqual(DefaultForeignCandidates, []string{controlDDoH, cloudflareDoH, cloudflareDoT, cloudflareDoT2}) {
@@ -187,25 +188,25 @@ func TestBuildFallbackSet_NoDuplicates(t *testing.T) {
 	}
 }
 
-// TestBuildFallbackSet_NeverGoogle: Google steers CDNs to US edges, so it is
-// neither a default nor ever produced by the builder.
+// TestBuildFallbackSet_NeverGoogleInForeign: Google steers foreign/global
+// CDNs to US edges, so it is never part of ForeignCandidates or PinnedCandidate
+// (Google is permitted only as an RU-zone backup).
 func TestBuildFallbackSet_NeverGoogle(t *testing.T) {
 	google := func(s string) bool {
 		return strings.Contains(s, "dns.google") || strings.Contains(s, "8.8.8.8") || strings.Contains(s, "8.8.4.4")
 	}
-	var defaults []string
-	defaults = append(defaults, DefaultRUCandidates...)
-	defaults = append(defaults, DefaultForeignCandidates...)
-	defaults = append(defaults, DefaultPinnedCandidate)
-	for _, d := range defaults {
+	var nonRUDefaults []string
+	nonRUDefaults = append(nonRUDefaults, DefaultForeignCandidates...)
+	nonRUDefaults = append(nonRUDefaults, DefaultPinnedCandidate)
+	for _, d := range nonRUDefaults {
 		if google(d) {
-			t.Errorf("Google in defaults: %q", d)
+			t.Errorf("Google in foreign/pinned defaults: %q", d)
 		}
 	}
 	lines, _, _ := BuildFallbackSet(defaultSetConfig(), DefaultRUCandidates, DefaultForeignCandidates)
 	for _, l := range lines {
 		if google(l) {
-			t.Errorf("Google in the fallback set: %q", l)
+			t.Errorf("Google in the normal fallback set (Yandex alive): %q", l)
 		}
 	}
 	// Nor with Yandex dead (the RU zones then ride the foreign pool).

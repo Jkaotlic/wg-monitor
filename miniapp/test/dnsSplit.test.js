@@ -9,7 +9,18 @@ import { dnsSplitView } from '../src/dnsSplit.js'
 
 const check = (details) => ({ check_name: 'dns_split', status: 'ok', ts: '2026-09-14T10:00:00Z', details })
 const allText = (v) =>
-  [...v.rows.map((r) => r.text), v.route?.text, v.resolves?.text, v.note, ...(v.foot ?? [])].filter(Boolean).join('\n')
+  [
+    ...v.rows.map((r) => r.text),
+    ...(v.distribution ?? []).flatMap((r) => [r.title, r.value, r.sub]),
+    v.engine?.label,
+    v.engine?.note,
+    v.route?.text,
+    v.resolves?.text,
+    v.note,
+    ...(v.foot ?? []),
+  ]
+    .filter(Boolean)
+    .join('\n')
 
 describe('dnsSplitView', () => {
   it('старый агент: проверка появится после обновления, а не «нет данных»', () => {
@@ -110,7 +121,14 @@ describe('dnsSplitView', () => {
   it('ни слова уверенности и ни одного жаргона', () => {
     const v = dnsSplitView([
       check({
-        zones: { ru: 'yandex_dot', su: 'yandex_doh', tatar: 'other', 'xn--p1acf': 'mixed', 'xn--d1acj3b': 'none', 'xn--80adxhks': 'unknown' },
+        zones: { ru: 'yandex_google', su: 'yandex_doh', tatar: 'other', 'xn--p1acf': 'mixed', 'xn--d1acj3b': 'none', 'xn--80adxhks': 'unknown' },
+        engine: 'hrdns',
+        hrdns_running: true,
+        ru_providers: ['google', 'yandex'],
+        foreign_verdict: 'cloudflare',
+        foreign_providers: ['cloudflare'],
+        foreign_route: 'direct',
+        vpn_dns: [{ scope: 'group', name: 'vpn', iface: 'nwg0', providers: ['cloudflare'], domains: 25 }],
         route: 'tunnel',
         route_tunnel: 'vpn-nl',
         resolves: 'fail',
@@ -120,5 +138,51 @@ describe('dnsSplitView', () => {
     for (const w of ['точно', 'гарант', 'доказан', 'DoH', 'DoT', 'апстрим', 'URL', 'резолв', 'dns_split', 'xn--']) {
       expect(text, w).not.toContain(w)
     }
+  })
+
+  it('распределение «Что куда идёт»: RU (Яндекс и Google), заграничные (Cloudflare) и HydraRoute DNS', () => {
+    const v = dnsSplitView([
+      check({
+        zones: { ru: 'yandex_google', su: 'yandex_google', 'xn--p1ai': 'yandex_google' },
+        engine: 'hrdns',
+        hrdns_running: true,
+        ru_providers: ['google', 'yandex'],
+        foreign_verdict: 'cloudflare',
+        foreign_providers: ['cloudflare'],
+        foreign_route: 'tunnel',
+        foreign_route_tunnel: 'vpn-eu',
+        vpn_dns: [
+          { scope: 'group', name: 'ai', iface: 'nwg0', providers: ['cloudflare'], domains: 14 },
+          { scope: 'vpn', iface: 'Wireguard0', providers: ['cloudflare'] },
+        ],
+        route: 'direct',
+        resolves: 'ok',
+      }),
+    ])
+    expect(v.engine).toMatchObject({ key: 'hrdns', running: true, tone: 'ok', label: 'HydraRoute DNS · работает' })
+    expect(v.rows[0].text).toBe('Яндекс и Google, защищённое соединение: .ru, .su, .рф')
+    const byKey = Object.fromEntries(v.distribution.map((r) => [r.key, r]))
+    expect(byKey.ru).toMatchObject({ title: 'Российские сайты', value: 'Google и Яндекс', sub: 'напрямую, мимо VPN', tone: 'ok' })
+    expect(byKey.foreign).toMatchObject({ title: 'Заграничные и остальные сайты', value: 'Cloudflare', sub: 'через VPN-туннель «vpn-eu»', tone: 'ok' })
+    expect(byKey['group-ai']).toMatchObject({ title: 'Группа «ai» · 14 сайтов', value: 'Cloudflare', sub: 'через интерфейс nwg0', tone: 'ok' })
+    expect(byKey['vpn-Wireguard0-1']).toMatchObject({ title: 'Туннель Wireguard0', value: 'Cloudflare', tone: 'muted' })
+  })
+
+  it('остановленный HydraRoute DNS и Яндекс на заграничных подсвечиваются предупреждением', () => {
+    const v = dnsSplitView([
+      check({
+        zones: { ru: 'yandex_dot' },
+        engine: 'hrdns',
+        hrdns_running: false,
+        foreign_verdict: 'ru_resolver',
+        foreign_providers: ['yandex'],
+        route: 'direct',
+        resolves: 'ok',
+      }),
+    ])
+    expect(v.engine).toMatchObject({ key: 'hrdns', running: false, tone: 'danger', label: 'HydraRoute DNS · не запущен' })
+    const foreign = v.distribution.find((r) => r.key === 'foreign')
+    expect(foreign.tone).toBe('warn')
+    expect(foreign.value).toContain('нужен Cloudflare')
   })
 })

@@ -19,45 +19,52 @@ func TestBothSetsDeriveFromOneTable(t *testing.T) {
 	}
 	lines := dnsref.ReferenceDoTLines()
 	for _, z := range zones {
-		var found bool
+		var hasYandex, hasGoogle bool
 		for _, line := range lines {
 			if strings.HasSuffix(line, " domain "+z) {
-				found = true
+				if strings.HasPrefix(line, "tls upstream "+dnsref.YandexDoTHost()) {
+					hasYandex = true
+				}
+				if strings.HasPrefix(line, "https upstream "+dnsref.GoogleDoHURL()) {
+					hasGoogle = true
+				}
 			}
 		}
-		if !found {
-			t.Errorf("зона %q не попала в эталон сброса", z)
+		if !hasYandex || !hasGoogle {
+			t.Errorf("зона %q в эталоне: yandex=%v google=%v", z, hasYandex, hasGoogle)
 		}
 	}
 }
 
-// Держать в «эталоне» то, что оператор выкинул из своего AdGuard Home, значило
-// бы ручным сбросом ломать раздельную схему: Google уводит CDN на американские
-// узлы.
-func TestGoogleAppearsNowhere(t *testing.T) {
-	all := append(append(append([]string{},
-		dnsref.ReferenceDoTLines()...),
-		dnsref.RUCandidates()...),
-		dnsref.ForeignCandidates()...)
-	all = append(all, dnsref.PinnedCandidate())
-	for _, line := range all {
+// Google отсутствует в заграничной и закреплённой частях эталона и сторожа:
+// Google допускается только в роли резерва для RU-зон.
+func TestGoogleOnlyInRURoleNeverForeign(t *testing.T) {
+	nonRU := append([]string{}, dnsref.ForeignCandidates()...)
+	nonRU = append(nonRU, dnsref.PinnedCandidate())
+	for _, u := range dnsref.ReferenceUpstreams() {
+		if u.Purpose != dnsref.PurposeRU {
+			nonRU = append(nonRU, u.Line)
+		}
+	}
+	for _, line := range nonRU {
 		for _, g := range []string{"8.8.8.8", "8.8.4.4", "dns.google"} {
 			if strings.Contains(line, g) {
-				t.Errorf("Google остался в наборе: %q", line)
+				t.Errorf("Google попал вне RU-роли: %q", line)
 			}
 		}
 	}
 }
 
-// Требование оператора (решение № 1): ру-зоны резолвятся Яндексом ПО DoT.
-// Любая зонная строка, ведущая не туда, ломает это свойство.
-func TestRUZonesGoToYandexOverDoT(t *testing.T) {
+// Требование профиля v2: ру-зоны резолвятся Яндексом по DoT и Google по DoH.
+func TestRUZonesGoToYandexDoTAndGoogleDoH(t *testing.T) {
 	for _, line := range dnsref.ReferenceDoTLines() {
-		if !strings.Contains(line, "domain ") {
+		if !strings.Contains(line, " domain ") {
 			continue
 		}
-		if !strings.HasPrefix(line, "tls upstream "+dnsref.YandexDoTHost()) {
-			t.Errorf("зонная строка ведёт не к Яндексу по DoT: %q", line)
+		isYandex := strings.HasPrefix(line, "tls upstream "+dnsref.YandexDoTHost())
+		isGoogle := strings.HasPrefix(line, "https upstream "+dnsref.GoogleDoHURL())
+		if !isYandex && !isGoogle {
+			t.Errorf("зонная строка ведёт не в Yandex/Google: %q", line)
 		}
 	}
 }
@@ -85,8 +92,8 @@ func TestWatchdogSetsAreDistinct(t *testing.T) {
 		t.Fatalf("кандидаты пусты: ру %d, заграничных %d", len(ru), len(foreign))
 	}
 	for _, r := range ru {
-		if !strings.Contains(r, dnsref.YandexDoTHost()) {
-			t.Errorf("ру-кандидат ведёт не к Яндексу: %q", r)
+		if !strings.Contains(r, dnsref.YandexDoTHost()) && !strings.Contains(r, dnsref.GoogleDoHURL()) {
+			t.Errorf("ру-кандидат ведёт не к Yandex/Google: %q", r)
 		}
 		for _, f := range foreign {
 			if r == f {
@@ -136,12 +143,12 @@ func TestRUCanaryLivesInRUZone(t *testing.T) {
 }
 
 // KeenOS держит не больше восьми DoT-серверов («server list limit exceeded,
-// the maximum is 8 addresses», workrouter 18.09): девятая строка эталона не
-// вставала никогда, и любой сброс заканчивался «не полностью».
+// the maximum is 8 addresses»): 2 Cloudflare DoT + 6 Yandex DoT = 8 DoT, а
+// 6 строк Google DoH не расходуют DoT-лимит.
 func TestReferenceFitsKeeneticDoTLimit(t *testing.T) {
 	lines := dnsref.ReferenceDoTLines()
-	if len(lines) > dnsref.KeeneticDoTLimit {
-		t.Fatalf("эталон %d строк, KeenOS держит %d", len(lines), dnsref.KeeneticDoTLimit)
+	if dot := dnsref.CountDoTLines(lines); dot > dnsref.KeeneticDoTLimit {
+		t.Fatalf("DoT в эталоне %d строк, KeenOS держит %d", dot, dnsref.KeeneticDoTLimit)
 	}
 	for _, l := range lines {
 		if strings.HasSuffix(l, " domain tatar") {
@@ -167,8 +174,10 @@ func TestReferenceUpstreamsCarryRole(t *testing.T) {
 		switch u.Purpose {
 		case dnsref.PurposeRU:
 			ru++
-			if !strings.Contains(u.Line, " domain ") || !strings.HasPrefix(u.Line, "tls upstream "+dnsref.YandexDoTHost()) {
-				t.Errorf("ру-роль у строки не Яндекса по DoT с зоной: %q", u.Line)
+			isYandex := strings.HasPrefix(u.Line, "tls upstream "+dnsref.YandexDoTHost())
+			isGoogle := strings.HasPrefix(u.Line, "https upstream "+dnsref.GoogleDoHURL())
+			if !strings.Contains(u.Line, " domain ") || (!isYandex && !isGoogle) {
+				t.Errorf("ру-роль у неожиданной строки: %q", u.Line)
 			}
 		case dnsref.PurposeForeign:
 			foreign++
@@ -179,8 +188,8 @@ func TestReferenceUpstreamsCarryRole(t *testing.T) {
 			t.Errorf("строка %q без роли ru/foreign: %q", u.Line, u.Purpose)
 		}
 	}
-	if ru != len(dnsref.RUZones()) || foreign == 0 {
-		t.Errorf("ru=%d foreign=%d", ru, foreign)
+	if ru != len(dnsref.RUZones())*2 || foreign == 0 {
+		t.Errorf("ru=%d (want %d) foreign=%d", ru, len(dnsref.RUZones())*2, foreign)
 	}
 	if dnsref.PurposeRU != "ru" || dnsref.PurposeForeign != "foreign" {
 		t.Errorf("значения ролей: %q / %q", dnsref.PurposeRU, dnsref.PurposeForeign)
@@ -252,7 +261,31 @@ func TestReferenceForeignIsBothCloudflareDoT(t *testing.T) {
 	if strings.Join(foreign, "|") != strings.Join(want, "|") {
 		t.Errorf("заграничная часть эталона %q, хотим %q", foreign, want)
 	}
-	if n := len(dnsref.ReferenceDoTLines()); n > dnsref.KeeneticDoTLimit {
-		t.Errorf("эталон %d строк, KeenOS держит %d", n, dnsref.KeeneticDoTLimit)
+	if n := dnsref.CountDoTLines(dnsref.ReferenceDoTLines()); n > dnsref.KeeneticDoTLimit {
+		t.Errorf("эталон %d DoT-строк, KeenOS держит %d", n, dnsref.KeeneticDoTLimit)
+	}
+}
+
+func TestIdentifyProvider(t *testing.T) {
+	cases := []struct {
+		host, sni, url, want string
+	}{
+		{"common.dot.dns.yandex.net", "", "", "yandex"},
+		{"77.88.8.8", "", "", "yandex"},
+		{"", "", "https://dns.google/dns-query", "google"},
+		{"8.8.8.8", "dns.google", "", "google"},
+		{"1.1.1.1", "cloudflare-dns.com", "", "cloudflare"},
+		{"1.0.0.1", "", "", "cloudflare"},
+		{"", "", "https://cloudflare-dns.com/dns-query", "cloudflare"},
+		{"", "", "https://freedns.controld.com/p0", "controld"},
+		{"94.140.14.14", "dns.adguard-dns.com", "", "adguard"},
+		{"", "", "https://dns.nextdns.io/abc123", "nextdns"},
+		{"9.9.9.9", "", "", "quad9"},
+		{"203.0.113.53", "my-private-dns.example.org", "", "custom"},
+	}
+	for _, tc := range cases {
+		if got := dnsref.IdentifyProvider(tc.host, tc.sni, tc.url); got != tc.want {
+			t.Errorf("IdentifyProvider(%q, %q, %q) = %q, want %q", tc.host, tc.sni, tc.url, got, tc.want)
+		}
 	}
 }

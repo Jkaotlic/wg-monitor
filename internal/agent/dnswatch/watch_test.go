@@ -397,8 +397,11 @@ func TestWatch_SwitchesToSplitSetOfLiveCandidates(t *testing.T) {
 	for _, pr := range h.p.probed {
 		line, domain, _ := strings.Cut(pr, "|")
 		wantDomain := "example.com"
-		if line == yandexDoT || line == yandexDoH {
-			wantDomain = "ya.ru"
+		for _, ruLine := range DefaultRUCandidates {
+			if line == ruLine {
+				wantDomain = "ya.ru"
+				break
+			}
 		}
 		if domain != wantDomain {
 			t.Errorf("candidate %q probed with %q, want %q", line, domain, wantDomain)

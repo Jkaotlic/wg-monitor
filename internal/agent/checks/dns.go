@@ -140,6 +140,12 @@ func (c DNS) Run(ctx context.Context, _ Deps) wire.Check {
 	// local epResult, so there is nothing shared to race on.
 	probeEndpoint := func(ep keenetic.DNSEndpoint) epResult {
 		r := epResult{Type: ep.Type, Target: epTarget(ep), NDMSName: ep.NDMSName}
+		if ep.Type == "doq" {
+			r.Skipped = true
+			r.SkipReason = "doq transport is not probed"
+			r.RKNStatus = "n/a"
+			return r
+		}
 		if c.shouldSkipNDMSEndpoint(ep, ifaceMapFresh) {
 			r.Skipped = true
 			r.SkipReason = "ndms interface is not present in current awg-manager tunnel map"
@@ -297,7 +303,7 @@ func dedupEndpoints(eps []keenetic.DNSEndpoint) []keenetic.DNSEndpoint {
 
 func epTarget(ep keenetic.DNSEndpoint) string {
 	switch ep.Type {
-	case "plain", "dot":
+	case "plain", "dot", "doq":
 		return net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port))
 	case "doh":
 		return redact.DoHURL(ep.URL)
@@ -336,6 +342,9 @@ func (c DNS) PrepareProbe(ctx context.Context) func(context.Context, keenetic.DN
 		}
 	}
 	return func(ctx context.Context, ep keenetic.DNSEndpoint, domain string) error {
+		if ep.Type == "doq" {
+			return ErrProbeSkipped
+		}
 		if c.shouldSkipNDMSEndpoint(ep, fresh) {
 			return ErrProbeSkipped
 		}

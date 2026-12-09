@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/checks"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnsref"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/hrdns"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
@@ -33,8 +36,8 @@ func TestBuildDNSSplitCheck_TakesEverythingFromReference(t *testing.T) {
 	if c.MinInterval != 10*time.Minute {
 		t.Errorf("MinInterval = %v, хотим 10m: агент отчитывается куда чаще", c.MinInterval)
 	}
-	if c.Endpoints == nil || c.Resolve == nil || c.RouteLookup == nil {
-		t.Error("Endpoints, Resolve или RouteLookup не проведены — проверка всегда отвечала бы «неизвестно»")
+	if c.Endpoints == nil || c.Engine == nil || c.Resolve == nil || c.RouteLookup == nil {
+		t.Error("Endpoints, Engine, Resolve или RouteLookup не проведены — проверка всегда отвечала бы «неизвестно»")
 	}
 }
 
@@ -166,4 +169,36 @@ func TestSingleChecks_HydraRouteReadsPolicies(t *testing.T) {
 		}
 	}
 	t.Error("hydraroute нет среди проверок отчёта")
+}
+
+type stubCmdRunner struct{ out string }
+
+func (s stubCmdRunner) Run(context.Context, string, ...string) (string, error) {
+	return s.out, nil
+}
+
+func TestReadActiveDNSViaDetectsHRDNSOnOverride(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "hrdns.conf")
+	if err := os.WriteFile(conf, []byte("server-tls 1.1.1.1 -host-name cloudflare-dns.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hd := &hrdns.Detector{
+		ConfigPath: conf,
+		InitScript: filepath.Join(dir, "missing-init"),
+		BinaryPath: filepath.Join(dir, "missing-bin"),
+		IsRunning:  func() bool { return true },
+	}
+	eps, eng, err := readActiveDNSVia(context.Background(), stubCmdRunner{
+		out: "opkg dns-override\ndns-proxy\n    tls upstream 9.9.9.9\n!\n",
+	}, hd)
+	if err != nil {
+		t.Fatalf("readActiveDNSVia: %v", err)
+	}
+	if eng.Engine != "hrdns" || !eng.HRDNSRunning {
+		t.Fatalf("eng = %+v, want hrdns running", eng)
+	}
+	if len(eps) != 1 || eps[0].Host != "1.1.1.1" {
+		t.Fatalf("eps = %+v, want 1.1.1.1 from hrdns.conf", eps)
+	}
 }

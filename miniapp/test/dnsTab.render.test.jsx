@@ -134,6 +134,53 @@ describe('DNSTab: раздельный DNS, RKN-вердикты и эталон
 
     cleanup(root)
   })
+
+  it('показывает HydraRoute DNS, распределение «Что куда идёт» и сводку по facts без endpoints_detail', async () => {
+    mocks.checks = {
+      checks: [
+        {
+          check_name: 'dns',
+          status: 'ok',
+          facts: { resolvers: 4, resolvers_failed: 0, rkn_probed: 2, rkn_suspect: 0 },
+        },
+        {
+          check_name: 'dns_split',
+          status: 'ok',
+          details: {
+            engine: 'hrdns',
+            hrdns_running: true,
+            ru_providers: ['yandex', 'google'],
+            foreign_verdict: 'cloudflare',
+            foreign_providers: ['cloudflare'],
+            foreign_route: 'direct',
+            vpn_dns: [{ scope: 'group', name: 'vpn', iface: 'nwg0', providers: ['cloudflare'], domains: 19 }],
+            route: 'direct',
+            zones: { ru: 'yandex_google', su: 'yandex_google' },
+            resolves: 'ok',
+          },
+        },
+      ],
+    }
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    await act(async () => {
+      render(<DNSTab routerID={2} routerName="Дача" asleep={false} isAdmin openSheet={() => {}} />, root)
+    })
+    await flush()
+    await flush()
+
+    expect(root.textContent).toContain('Служба DNS: HydraRoute DNS · работает')
+    expect(root.textContent).toContain('Что куда идёт')
+    expect(root.textContent).toContain('Российские сайты')
+    expect(root.textContent).toContain('Заграничные и остальные сайты')
+    expect(root.textContent).toContain('Группа «vpn» · 19 сайтов')
+    expect(root.textContent).toContain('Отвечают серверы DNS')
+    expect(root.textContent).toContain('4 из 4')
+    expect(root.textContent).toContain('чисто')
+    expect(root.textContent).toContain('включён HydraRoute DNS')
+
+    cleanup(root)
+  })
 })
 
 describe('Header & ManageTab: Парк в шапке и диагностика из Настроек', () => {
