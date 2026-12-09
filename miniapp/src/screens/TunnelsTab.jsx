@@ -10,7 +10,7 @@ import { pathState, backupCopy, reserveLine, deadReserveLine } from '../trafficP
 import { IncidentCard } from './RouterDetail.jsx'
 import { PanelLine } from '../ui/PanelLine.jsx'
 import { Pill } from '../ui/Pill.jsx'
-import { parseRouteSnapshot, rememberCommandSnapshot, snapshotState, tunnelRuleSummary, withCheckVerdict, withOpenAlarms } from '../routes.js'
+import { parseRouteSnapshot, rememberCommandSnapshot, snapshotState, tunnelRuleSummary, tunnelTypeLabel, withCheckVerdict, withOpenAlarms } from '../routes.js'
 import { confirmSheet, localSheet } from '../sheet.js'
 import { tunnelOverviewRows, tunnelsView } from '../tunnelsView.js'
 import { tunnelList, tunnelsTabSummary, ALARM_OPEN_LABEL } from '../tunnelDelete.js'
@@ -354,6 +354,7 @@ export function TunnelsTab({
   // Тревоги -- в подпись строк: строка говорит то же, что считает счёт (Fix 2).
   const list = tunnelList(shown, checks?.incidents)
   const listByID = new Map(list.map((t) => [t.id, t]))
+  const typeByID = new Map((checks?.tunnels ?? []).map((row) => [row?.tunnel_id, row?.tunnel_type]))
   const overviewRows = tunnelOverviewRows(view).filter((t) => listByID.has(t.id))
   // Счёт, заголовок и подпись -- одной функцией, с тревогами (I1, M2).
   const summary = tunnelsTabSummary(list, checks, freshnessOptions)
@@ -752,6 +753,7 @@ export function TunnelsTab({
           <div class="card tunnel-overview">
             {overviewRows.map((t) => {
               const meta = listByID.get(t.id)
+              const typeLabel = tunnelTypeLabel(typeByID.get(t.id))
               return (
                 <div key={t.id} class={`tunnel-overview-row chain-link settings-row tunnel-overview-${t.role}`}>
                   <button type="button" class="tunnel-overview-main list-row list-row-btn" onClick={() => openLayer?.('tunnel', { tunnelID: t.id })}>
@@ -759,7 +761,7 @@ export function TunnelsTab({
                     <span class="tunnel-overview-copy">
                       <span class="tunnel-overview-role">{CHAIN_TITLE[t.role] ?? 'Состояние неизвестно'}</span>
                       <span class="row-title tunnel-overview-name">{t.title ?? meta?.name}</span>
-                      <span class="tunnel-overview-meta">{meta?.stateLabel} · {tunnelRuleSummary(meta)}</span>
+                      <span class="tunnel-overview-meta">{typeLabel ? `${typeLabel} · ` : ''}{meta?.stateLabel} · {tunnelRuleSummary(meta)}</span>
                       <AwgmLine badge={t.awgm} />
                       {t.sourceConflict && <span class={`source-conflict source-conflict-${t.sourceConflict.tone}`}>{t.sourceConflict.text}</span>}
                     </span>

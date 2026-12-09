@@ -213,6 +213,14 @@ export function routingVerdict(snapshot, traffic, incidents = []) {
         'Для каждого адреса отдельно. Ни правила HydraRoute Neo — движка умной раздельной маршрутизации, ни статические маршруты на этом роутере не действуют: картинка ниже показывает их, но не то, куда реально идёт трафик.',
     }
   }
+  if (snapshot?.awgm_route?.active || traffic?.mode === 'awgm_route') {
+    return {
+      mode: 'unknown',
+      partial,
+      title: 'Маршрут выбирает AWGM Route',
+      detail: 'Для каждого адреса отдельно через AWGM Route (firc). Правила HydraRoute Neo на этом роутере не действуют.',
+    }
+  }
 
   const tunnels = Array.isArray(snapshot?.tunnels) ? snapshot.tunnels : []
 
@@ -748,4 +756,26 @@ export function rebindSubtitle(src) {
 export function bindTunnelName(snapshot, bind) {
   const key = String(bind ?? '').trim().toLowerCase()
   return lineNameByInterface(snapshot).get(key) || String(bind ?? '')
+}
+
+const TUNNEL_TYPE_LABELS = {
+  singbox: 'sing-box',
+  'sing-box': 'sing-box',
+  'awgm-box': 'sing-box',
+  vless: 'VLESS',
+  vmess: 'VMess',
+  trojan: 'Trojan',
+  hysteria: 'Hysteria',
+  hysteria2: 'Hysteria2',
+  tuic: 'TUIC',
+  shadowsocks: 'Shadowsocks',
+  ss: 'Shadowsocks',
+  xray: 'Xray',
+  desync: 'Desync',
+}
+
+// Короткая подпись протокола для не-WireGuard туннелей (WG/AWG -- пусто).
+export function tunnelTypeLabel(type) {
+  const key = String(type ?? '').trim().toLowerCase()
+  return TUNNEL_TYPE_LABELS[key] ?? ''
 }

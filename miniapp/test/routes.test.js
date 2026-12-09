@@ -940,3 +940,16 @@ describe('цели выбора несут непроверенное состо
     expect(promoteTargets(snap, 'awg11')[0].checkUnverified).toBe(true)
   })
 })
+
+describe('AWGM Route и подпись типа туннеля', () => {
+  it('routingVerdict учитывает awgm_route и режим awgm_route', async () => {
+    const { routingVerdict, tunnelTypeLabel } = await import('../src/routes.js')
+    const v = routingVerdict({ tunnels: [], awgm_route: { active: true } }, { mode: 'awgm_route' })
+    expect(v.mode).toBe('unknown')
+    expect(v.title).toBe('Маршрут выбирает AWGM Route')
+    expect(tunnelTypeLabel('vless')).toBe('VLESS')
+    expect(tunnelTypeLabel('sing-box')).toBe('sing-box')
+    expect(tunnelTypeLabel('desync')).toBe('Desync')
+    expect(tunnelTypeLabel('awg')).toBe('')
+  })
+})

@@ -91,7 +91,7 @@ export function routerHeadline({ router, traffic, incidents = [], tunnels = [], 
   // Режим тут не важен: и при «напрямую» по главному выходу, и при
   // неизвестном главном выходе политика ведёт заблокированное в несущего
   // (ревью B1). На sing-box несущего нет вовсе.
-  if (traffic?.mode !== 'singbox' && carrier && !carrierAlive({ traffic, tunnels, incidents, freshness })) {
+  if (traffic?.mode !== 'singbox' && traffic?.mode !== 'awgm_route' && carrier && !carrierAlive({ traffic, tunnels, incidents, freshness })) {
     if (carrierState({ traffic, tunnels, incidents, freshness }) === 'unknown') {
       return { tone: 'warn', cold: true, stale, tag: 'VPN-туннель обхода не проверен', verdict: `Для обхода назначен «${via}». Доступность через него пока неизвестна.` }
     }
@@ -158,7 +158,7 @@ export function routerHeadline({ router, traffic, incidents = [], tunnels = [], 
     }
   }
 
-  if (traffic?.mode === 'singbox') {
+  if (traffic?.mode === 'singbox' || traffic?.mode === 'awgm_route') {
     return {
       tone: 'sig',
       cold: false,

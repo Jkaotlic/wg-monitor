@@ -89,6 +89,8 @@ func TestBypassLeakObserve(t *testing.T) {
 			leakExit(now, map[string]wire.ExitProbe{"awg12": moved}), bypassLeakMatch, "", "awg12"},
 		{"sing-box", []wire.Check{carrier, {Name: "hydraroute", Status: "ok", Details: map[string]any{"singbox_router_active": true}}},
 			leakExit(now, map[string]wire.ExitProbe{"awg12": same}), bypassLeakUnverified, bypassLeakReasonSingbox, ""},
+		{"AWGM Route (firc)", []wire.Check{carrier, {Name: "hydraroute", Status: "ok", Details: map[string]any{"awgm_route_active": true}}},
+			leakExit(now, map[string]wire.ExitProbe{"awg12": same}), bypassLeakUnverified, bypassLeakReasonAWGMRoute, ""},
 		{"правила не прочитаны", []wire.Check{carrier, {Name: "hydraroute", Status: "ok", Details: map[string]any{
 			"running": true, "mechanism_probe_error": "too many"}}},
 			leakExit(now, map[string]wire.ExitProbe{"awg12": same}), bypassLeakUnverified, bypassLeakReasonRulesUnreadable, ""},

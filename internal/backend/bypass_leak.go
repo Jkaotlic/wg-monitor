@@ -42,6 +42,7 @@ const (
 // #nosec G101 -- не секрет: коды причин вердикта
 const (
 	bypassLeakReasonSingbox         = "singbox"          // sing-box выбирает маршрут сам
+	bypassLeakReasonAWGMRoute       = "awgm_route"       // AWGM Route (firc) выбирает маршрут сам
 	bypassLeakReasonRulesUnreadable = "rules_unreadable" // правила не прочитаны
 	bypassLeakReasonNoRules         = "no_rules_via_vpn" // правил в VPN-туннель нет
 	bypassLeakReasonReserveOnly     = "reserve_only"     // правила только у запасного звена
@@ -149,6 +150,8 @@ func bypassLeakObserve(checks []wire.Check, exit func() *wire.ExitFacts, now tim
 	switch {
 	case hdSeen && hd.SingboxRouterActive:
 		return unverified(bypassLeakReasonSingbox)
+	case hdSeen && hd.AWGMRouteActive:
+		return unverified(bypassLeakReasonAWGMRoute)
 	case !hdSeen || hd.MechanismProbeError != "" || policiesErr != "":
 		return unverified(bypassLeakReasonRulesUnreadable)
 	}

@@ -233,3 +233,35 @@ func TestDirectDefaultWithVPNPolicyUsesCarrierEvidence(t *testing.T) {
 		t.Fatalf("direct WAN masked failed policy tunnel: %+v", got)
 	}
 }
+
+func TestAWGMRouteUsesAddressRoutedEvidenceAndSkipsReserveOnlyAlert(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	tunnels := []miniappTunnel{{TunnelID: "awg10", RunState: "running", Status: "ok", TS: now.Format(time.RFC3339)}}
+	basePol := `,"running":true,"policies":[{"name":"HydraRoute","active_tunnel_id":"awg10","via_vpn":true,"dns":2,"links":[{"tunnel_id":"awg10","role":"active"},{"tunnel_id":"awg11","role":"fallback"}]}]`
+	hydraRow := db.EventRow{
+		CheckName:   "hydraroute",
+		Status:      "ok",
+		TS:          now,
+		DetailsJSON: `{"awgm_route_active":true` + basePol + `}`,
+	}
+	checks := map[string]db.EventRow{"hydraroute": hydraRow}
+	traffic := miniappDeriveTraffic(tunnels, checks)
+	evidence := deriveStatusEvidenceFromChecks(tunnels, traffic, checks, now)
+	if evidence.State != "healthy" || evidence.ReasonCode != "address_routed" || evidence.Confidence != "high" {
+		t.Fatalf("unexpected evidence for awgm_route: %+v", evidence)
+	}
+
+	rowsWithout := []db.EventRow{
+		{CheckName: "tunnel_awg10", Status: "ok", TS: now, DetailsJSON: `{"tunnel_id":"awg10","status":"running","enabled":true}`},
+		{CheckName: "tunnel_awg11", Status: "fail", TS: now, DetailsJSON: `{"tunnel_id":"awg11","status":"stopped","enabled":true}`},
+		{CheckName: "hydraroute", Status: "ok", TS: now, DetailsJSON: `{"awgm_route_active":false` + basePol + `}`},
+	}
+	incidents := []dashboardIncident{{CheckName: "tunnel_awg11"}}
+	if !miniappReserveOnlyAlert(rowsWithout, incidents) {
+		t.Fatal("expected miniappReserveOnlyAlert=true for reserve failure when awgm_route_active=false")
+	}
+	rowsWith := []db.EventRow{rowsWithout[0], rowsWithout[1], hydraRow}
+	if miniappReserveOnlyAlert(rowsWith, incidents) {
+		t.Fatal("miniappReserveOnlyAlert should be false when awgm_route_active is true")
+	}
+}

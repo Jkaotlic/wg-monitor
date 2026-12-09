@@ -50,7 +50,7 @@ function executedRules(p, snapshot) {
 }
 
 export function withSnapshotCarrier(traffic, snapshot) {
-  if (!traffic || traffic.carrier_basis !== 'none' || traffic.mode === 'singbox' || traffic.mode === 'direct') return traffic
+  if (!traffic || traffic.carrier_basis !== 'none' || traffic.mode === 'singbox' || traffic.mode === 'awgm_route' || traffic.mode === 'direct') return traffic
   const ids = new Set((Array.isArray(snapshot?.tunnels) ? snapshot.tunnels : []).map((t) => t.id))
   let best = null
   let bestN = 0

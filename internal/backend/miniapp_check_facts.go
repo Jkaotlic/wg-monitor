@@ -31,6 +31,8 @@ type miniappCheckFacts struct {
 	ActiveBackend       string `json:"active_backend,omitempty"`
 	SingboxRouterActive bool   `json:"singbox_router_active,omitempty"`
 	AutolistActive      bool   `json:"autolist_active,omitempty"`
+	AWGMRouteActive     bool   `json:"awgm_route_active,omitempty"`
+	AWGMRouteRules      *int   `json:"awgm_route_rules,omitempty"`
 	// awg_manager
 	Version  string `json:"version,omitempty"`
 	Firmware string `json:"firmware,omitempty"`
@@ -64,6 +66,8 @@ type checkDetails struct {
 	ActiveBackend       string `json:"active_backend"`
 	SingboxRouterActive bool   `json:"singbox_router_active"`
 	AutolistActive      bool   `json:"autolist_active"`
+	AWGMRouteActive     bool   `json:"awgm_route_active"`
+	AWGMRouteRules      *int   `json:"awgm_route_rules"`
 	// awg_manager (checks/awgmgr_check.go)
 	Version     string `json:"version"`
 	Firmware    string `json:"firmware"`
@@ -106,7 +110,7 @@ func miniappCheckFactsFrom(checkName, detailsJSON string) *miniappCheckFacts {
 			RKNSuspect:      d.RKNSuspect,
 		}
 	case "hydraroute":
-		if d.RoutesHRNeo == nil && d.RoutesNDMS == nil && d.RoutesStatic == nil && d.RoutesClient == nil && !d.AutolistActive && d.ActiveBackend == "" {
+		if d.RoutesHRNeo == nil && d.RoutesNDMS == nil && d.RoutesStatic == nil && d.RoutesClient == nil && !d.AutolistActive && !d.AWGMRouteActive && d.AWGMRouteRules == nil && d.ActiveBackend == "" {
 			return nil
 		}
 		return &miniappCheckFacts{
@@ -117,6 +121,8 @@ func miniappCheckFactsFrom(checkName, detailsJSON string) *miniappCheckFacts {
 			ActiveBackend:       d.ActiveBackend,
 			SingboxRouterActive: d.SingboxRouterActive,
 			AutolistActive:      d.AutolistActive,
+			AWGMRouteActive:     d.AWGMRouteActive,
+			AWGMRouteRules:      d.AWGMRouteRules,
 		}
 	case "awg_manager":
 		if d.Version == "" && d.Firmware == "" && d.KmodVersion == "" {

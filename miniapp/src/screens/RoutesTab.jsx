@@ -381,7 +381,8 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
     Boolean(openSheet) &&
     snapshot != null &&
     !(snapshot.warnings?.length) &&
-    !snapshot.singbox_router?.enabled
+    !snapshot.singbox_router?.enabled &&
+    !snapshot.awgm_route?.active
 
   const transferSources = tunnels.filter((t) => canRebindTunnel(t) && rebindTargets(rows, t.id).length > 0)
   if (other && rebindTargets(rows, other.id).length > 0) transferSources.push(other)
@@ -488,7 +489,9 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
         <p class="admin-note">
           {snapshot.singbox_router?.enabled
             ? 'Маршрут выбирает sing-box — изменение правил на этом экране недоступно.'
-            : 'Снимок неполный — менять маршруты по нему нельзя.'}
+            : snapshot.awgm_route?.active
+              ? 'Маршрут выбирает AWGM Route (firc) — изменение правил на этом экране недоступно.'
+              : 'Снимок неполный — менять маршруты по нему нельзя.'}
         </p>
       )}
 

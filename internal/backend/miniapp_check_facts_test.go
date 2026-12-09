@@ -376,4 +376,8 @@ func TestMiniappCheckFactsFrom_HydraClientRoutesAndAutolist(t *testing.T) {
 	if got == nil || got.RoutesClient == nil || *got.RoutesClient != 3 || !got.AutolistActive {
 		t.Fatalf("expected routes_client=3 and autolist_active=true, got %+v", got)
 	}
+	ar := miniappCheckFactsFrom("hydraroute", `{"awgm_route_active":true,"awgm_route_rules":12}`)
+	if ar == nil || !ar.AWGMRouteActive || ar.AWGMRouteRules == nil || *ar.AWGMRouteRules != 12 {
+		t.Fatalf("expected awgm_route_active=true and awgm_route_rules=12, got %+v", ar)
+	}
 }

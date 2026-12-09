@@ -305,3 +305,9 @@ it('явный пустой список резервов не превраща�
   const traffic = { mode: 'split', carrier_basis: 'policy', carrier_tunnel_id: 'awg11', carrier_alive: true, reserve_tunnel_ids: [] }
   expect(tunnelsView(SNAP, traffic).chain.find((link) => link.tunnelID === 'awg20').role).toBe('unconfirmedReserve')
 })
+
+it('режим awgm_route переводит раскладку туннелей в per-destination вид', () => {
+  const v = tunnelsView(SNAP, { mode: 'awgm_route', carrier_basis: 'none' })
+  expect(v.state).toBe('singbox')
+  expect(v.active).toBe(null)
+})

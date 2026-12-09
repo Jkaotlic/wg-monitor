@@ -408,7 +408,7 @@ func miniappReserveOnlyAlert(rows []db.EventRow, incidents []dashboardIncident) 
 			}
 		}
 	}
-	if hd.SingboxRouterActive {
+	if hd.SingboxRouterActive || hd.AWGMRouteActive {
 		return false
 	}
 	carrier, carrierPolicy := miniappPolicyCarrier(tunnels, hd)

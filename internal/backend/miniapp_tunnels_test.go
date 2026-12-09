@@ -355,3 +355,20 @@ func TestUnusedTunnelSuppressionIsNotProofOfHealth(t *testing.T) {
 		t.Fatalf("suppressed check classified as healthy: %+v", current)
 	}
 }
+
+func TestMiniappTunnelTypeAndAWGMRouteTrafficMode(t *testing.T) {
+	got, ok := miniappTunnelFromEvent(db.EventRow{
+		CheckName:   "tunnel_sb1",
+		Status:      "ok",
+		DetailsJSON: `{"tunnel_id":"sb1","tunnel_name":"VLESS NL","tunnel_type":"vless","status":"running"}`,
+	})
+	if !ok || got.TunnelType != "vless" {
+		t.Fatalf("expected tunnel_type=vless, got (%+v, %v)", got, ok)
+	}
+	tr := miniappDeriveTraffic([]miniappTunnel{got}, map[string]db.EventRow{
+		"hydraroute": {CheckName: "hydraroute", Status: "ok", DetailsJSON: `{"awgm_route_active":true}`},
+	})
+	if tr.Mode != miniappTrafficAWGMRoute || tr.CarrierBasis != miniappCarrierNone {
+		t.Fatalf("expected awgm_route mode and carrier_basis=none, got %+v", tr)
+	}
+}

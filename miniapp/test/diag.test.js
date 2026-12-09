@@ -373,4 +373,15 @@ describe('dns_ru на вкладке «Проверки»', () => {
     const rows = checkRows({ checks: [{ check_name: 'dns', status: 'ok', ts: at }], tunnels: [], router: ROUTER })
     expect(rows.map((r) => r.key)).not.toContain('dns_ru')
   })
+  it('hydraroute при активном AWGM Route (firc) не требует HR-Neo', () => {
+    const rows = checkRows({
+      checks: [{ check_name: 'hydraroute', status: 'ok', ts: at, facts: { awgm_route_active: true, awgm_route_rules: 7 } }],
+      tunnels: [],
+      router: ROUTER,
+    })
+    const hydra = rowsByKey(rows).hydraroute
+    expect(hydra.answer).toBe('не нужен')
+    expect(hydra.tone).toBe('muted')
+    expect(hydra.value).toBe('маршрутом занят AWGM Route · 7 правил')
+  })
 })

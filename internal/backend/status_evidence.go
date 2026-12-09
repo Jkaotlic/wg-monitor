@@ -111,12 +111,12 @@ func deriveStatusEvidence(tunnels []miniappTunnel, traffic miniappTraffic, now t
 }
 
 // deriveStatusEvidenceFromChecks covers routing modes that deliberately have
-// no single carrier. In sing-box mode a destination chooses its own path; in
-// direct mode there is no VPN carrier at all. Calling either one
-// "carrier_unknown" would turn a valid topology into a false warning, so the
-// fresh HydraRoute verdict is the evidence for those modes.
+// no single carrier. In sing-box and AWGM Route (firc) modes a destination
+// chooses its own path; in direct mode there is no VPN carrier at all. Calling
+// any of them "carrier_unknown" would turn a valid topology into a false
+// warning, so the fresh HydraRoute verdict is the evidence for those modes.
 func deriveStatusEvidenceFromChecks(tunnels []miniappTunnel, traffic miniappTraffic, checks map[string]db.EventRow, now time.Time) statusEvidence {
-	if traffic.Mode != miniappTrafficSingbox && (traffic.Mode != miniappTrafficDirect || traffic.CarrierTunnelID != "") {
+	if traffic.Mode != miniappTrafficSingbox && traffic.Mode != miniappTrafficAWGMRoute && (traffic.Mode != miniappTrafficDirect || traffic.CarrierTunnelID != "") {
 		base := deriveStatusEvidence(tunnels, traffic, now)
 		if traffic.CarrierBasis != miniappCarrierPolicy {
 			return base

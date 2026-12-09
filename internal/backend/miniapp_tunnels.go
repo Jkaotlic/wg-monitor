@@ -32,8 +32,9 @@ const miniappTunnelsInventoryCheck = "tunnels"
 // awg-manager that wouldn't answer, omits them entirely, and "unknown" must
 // stay distinguishable from "zero".
 type miniappTunnel struct {
-	TunnelID string `json:"tunnel_id"`
-	Name     string `json:"name,omitempty"`
+	TunnelID   string `json:"tunnel_id"`
+	Name       string `json:"name,omitempty"`
+	TunnelType string `json:"tunnel_type,omitempty"`
 	// Status is the check verdict ("ok"|"fail") -- the FSM's opinion.
 	Status string `json:"status"`
 	// RunState is the router's own word for the tunnel ("running"|"stopped"|...).
@@ -91,6 +92,7 @@ type miniappTunnel struct {
 type miniappTunnelDetails struct {
 	TunnelID           string `json:"tunnel_id"`
 	TunnelName         string `json:"tunnel_name"`
+	TunnelType         string `json:"tunnel_type"`
 	Status             string `json:"status"`
 	Enabled            *bool  `json:"enabled"`
 	HandshakeAgeSec    *int   `json:"handshake_age_sec"`
@@ -142,6 +144,9 @@ func miniappTunnelFromEvent(row db.EventRow) (miniappTunnel, bool) {
 		out.TunnelID = d.TunnelID
 	}
 	out.Name = d.TunnelName
+	if tt := strings.TrimSpace(d.TunnelType); tt != "" && !strings.EqualFold(tt, "awg") && !strings.EqualFold(tt, "wg") {
+		out.TunnelType = tt
+	}
 	out.RunState = d.Status
 	out.Enabled = d.Enabled
 	out.HandshakeAgeSec = d.HandshakeAgeSec
@@ -168,11 +173,12 @@ func miniappTunnelFromEvent(row db.EventRow) (miniappTunnel, bool) {
 // Traffic modes. These answer the operator's daily question -- "does traffic go
 // direct or through the VPN" -- and the honest fourth answer, "we cannot tell".
 const (
-	miniappTrafficVPN     = "vpn"
-	miniappTrafficDirect  = "direct"
-	miniappTrafficSingbox = "singbox"
-	miniappTrafficSplit   = "split"
-	miniappTrafficUnknown = "unknown"
+	miniappTrafficVPN       = "vpn"
+	miniappTrafficDirect    = "direct"
+	miniappTrafficSingbox   = "singbox"
+	miniappTrafficAWGMRoute = "awgm_route"
+	miniappTrafficSplit     = "split"
+	miniappTrafficUnknown   = "unknown"
 )
 
 // miniappTraffic is the screen's headline answer.
@@ -230,6 +236,7 @@ const miniappTrafficReasonRulesUnreadable = "rules_unreadable"
 // executing any rules out of the hydraroute check.
 type miniappHydraDetails struct {
 	SingboxRouterActive bool `json:"singbox_router_active"`
+	AWGMRouteActive     bool `json:"awgm_route_active"`
 	Running             bool `json:"running"`
 	RoutesHRNeo         int  `json:"routes_hrneo"`
 	RoutesClient        int  `json:"routes_client"`
@@ -299,7 +306,7 @@ func miniappDeriveTraffic(tunnels []miniappTunnel, byCheck map[string]db.EventRo
 //
 // pol -- политика несущего при basis policy, иначе nil.
 func miniappCarrier(tunnels []miniappTunnel, hd miniappHydraDetails, tr miniappTraffic, now time.Time) (id, basis string, alive *bool, pol *wire.PolicyBrief) {
-	if tr.Mode == miniappTrafficSingbox {
+	if tr.Mode == miniappTrafficSingbox || tr.Mode == miniappTrafficAWGMRoute {
 		return "", miniappCarrierNone, nil, nil
 	}
 	carrier, pol := miniappPolicyCarrier(tunnels, hd)
@@ -355,9 +362,15 @@ func miniappDeriveTrafficMode(tunnels []miniappTunnel, byCheck map[string]db.Eve
 	out.ContestedDefault = claimed > 1
 
 	var hd miniappHydraDetails
-	if row, ok := byCheck["hydraroute"]; ok && json.Unmarshal([]byte(row.DetailsJSON), &hd) == nil && hd.SingboxRouterActive {
-		out.Mode = miniappTrafficSingbox
-		return out
+	if row, ok := byCheck["hydraroute"]; ok && json.Unmarshal([]byte(row.DetailsJSON), &hd) == nil {
+		if hd.SingboxRouterActive {
+			out.Mode = miniappTrafficSingbox
+			return out
+		}
+		if hd.AWGMRouteActive {
+			out.Mode = miniappTrafficAWGMRoute
+			return out
+		}
 	}
 
 	if len(tunnels) == 0 {

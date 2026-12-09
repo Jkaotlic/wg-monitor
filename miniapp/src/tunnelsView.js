@@ -183,7 +183,7 @@ export function tunnelsView(snapshot, serverTraffic, eventTunnels = [], freshnes
   const policies = Array.isArray(snapshot?.policies) ? snapshot.policies : []
   if (tunnels.length === 0) {
     if (serverTraffic?.mode === 'direct') return { ...empty, state: 'direct' }
-    if (serverTraffic?.mode === 'singbox') return { ...empty, state: 'singbox' }
+    if (serverTraffic?.mode === 'singbox' || serverTraffic?.mode === 'awgm_route') return { ...empty, state: 'singbox' }
     return empty
   }
 
@@ -195,7 +195,7 @@ export function tunnelsView(snapshot, serverTraffic, eventTunnels = [], freshnes
   // правилом, что у экрана «Роутер» (withSnapshotCarrier).
   const traffic = withSnapshotCarrier(serverTraffic, snapshot)
 
-  if (traffic?.mode === 'singbox') {
+  if (traffic?.mode === 'singbox' || traffic?.mode === 'awgm_route') {
     const p = firstVPNPolicy(policies, byID)
     // sing-box выбирает маршрут для каждого адреса: несущего нет, и звенья
     // называются по своему состоянию. Подпись режима -- у вкладки, а не у

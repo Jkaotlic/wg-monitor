@@ -123,13 +123,14 @@ export function ExitCompareSection({ routerID, traffic, asleep }) {
   // mode gets a caveat instead of either verdict below, and gets it up front
   // (before the button, not just after a run) so the reader isn't primed to
   // expect a confident answer.
-  const singboxMode = traffic?.mode === 'singbox'
+  const singboxMode = traffic?.mode === 'singbox' || traffic?.mode === 'awgm_route'
+  const engineLabel = traffic?.mode === 'awgm_route' ? 'AWGM Route' : 'sing-box'
 
   return (
     <div class="card exit-compare">
         {singboxMode && (
           <p class="compare-note compare-note-caution">
-            На этом роутере маршрут выбирается для каждого сайта отдельно (sing-box) — два адреса ниже не складываются в
+            На этом роутере маршрут выбирается для каждого сайта отдельно ({engineLabel}) — два адреса ниже не складываются в
             общий ответ <Quoted text="«весь трафик идёт туда-то»" />.
           </p>
         )}

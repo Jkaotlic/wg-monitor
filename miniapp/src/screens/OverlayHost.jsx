@@ -9,8 +9,9 @@ import { FLEET_OVERLAYS, normalizeReturn, awg3ListParams, navPinned, fleetIsHome
 import { jobTitle } from '../jobSteps.js'
 import { isStale } from '../staleness.js'
 
+import { DNSResetScreen } from './DNSResetScreen.jsx'
+
 const AgentConfigScreen = lazy(() => import('./AgentConfigScreen.jsx').then((m) => ({ default: m.AgentConfigScreen })))
-const DNSResetScreen = lazy(() => import('./DNSResetScreen.jsx').then((m) => ({ default: m.DNSResetScreen })))
 const ProvisionWizard = lazy(() => import('./ProvisionWizard.jsx').then((m) => ({ default: m.ProvisionWizard })))
 const JobProgress = lazy(() => import('./JobProgress.jsx').then((m) => ({ default: m.JobProgress })))
 const BackendDeployWait = lazy(() => import('./BackendDeployWait.jsx').then((m) => ({ default: m.BackendDeployWait })))

@@ -162,4 +162,15 @@ describe('упавшая линия при живом резерве', () => {
     })
     expect(h.tag).toBe('заблокированное не открывается')
   })
+
+  it('при режиме awgm_route показывает рабочий статус обхода без единого несущего', () => {
+    const h = routerHeadline({
+      router: { status: 'online', last_seen_age_sec: 6 },
+      traffic: { mode: 'awgm_route', carrier_basis: 'none' },
+      incidents: [],
+      tunnels: [{ tunnel_id: 'awg10', name: 'Нидерланды', run_state: 'running', status: 'ok' }],
+    })
+    expect(h.tag).toBe('всё работает')
+    expect(h.tone).toBe('sig')
+  })
 })

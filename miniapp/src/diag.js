@@ -257,6 +257,14 @@ function hydraRow(check, clock) {
   if (f?.singbox_router_active) {
     return { answer: 'не нужен', tone: 'muted', value: 'маршрутом занят sing-box' }
   }
+  if (f?.awgm_route_active) {
+    const n = f.awgm_route_rules
+    return {
+      answer: 'не нужен',
+      tone: 'muted',
+      value: n > 0 ? `маршрутом занят AWGM Route · ${n} ${pluralRu(n, 'правило', 'правила', 'правил')}` : 'маршрутом занят AWGM Route',
+    }
+  }
   if (!f || f.routes_hr_neo == null) return { answer: check.status === 'ok' ? 'да' : 'нет', value: measuredAt(check.ts, clock) }
   const n = f.routes_hr_neo
   const other = (f.routes_ndms ?? 0) + (f.routes_static ?? 0) + (f.routes_client ?? 0)
