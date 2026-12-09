@@ -174,7 +174,7 @@ describe('ошибки и итог', () => {
     expect(IMPORT_TEXTS.replaceHint).toContain('добавьте новый')
     expect(IMPORT_TEXTS.replaceHint).toContain('перенесите на него правила в «Маршрутах»')
     expect(IMPORT_TEXTS.replaceHint).toContain('удалите прежний')
-    expect(IMPORT_TEXTS.replaceHint).toContain('«Заменить конфиг VPN-туннеля»')
+    expect(IMPORT_TEXTS.replaceHint).toContain('«Заменить конфиг»')
     expect(IMPORT_TEXTS.privacy).toContain('приватный ключ')
     expect(IMPORT_TEXTS.notAnalyzed).toContain('v0.28')
     for (const t of Object.values(IMPORT_TEXTS)) expect(t).not.toMatch(/(^|[^-])туннел/i)

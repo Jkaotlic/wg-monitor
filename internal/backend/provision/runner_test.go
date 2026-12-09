@@ -540,6 +540,18 @@ func TestHintFor_UnknownStepReturnsSanitizedGeneric(t *testing.T) {
 	}
 }
 
+func TestHintFor_StructuredAuthErrorOverridesStep(t *testing.T) {
+	if got := hintFor(StepArchDetected, errors.New("root_auth_failed: exit status 1")); got != HintRootAuthFailed {
+		t.Fatalf("got %q, want %q", got, HintRootAuthFailed)
+	}
+	if got := hintFor(StepArchDetected, errors.New("auth_failed: exit status 1")); got != HintAuthFailed {
+		t.Fatalf("got %q, want %q", got, HintAuthFailed)
+	}
+	if got := hintFor(StepArchDetected, errors.New("session_active: exit status 1")); !strings.Contains(got, "занят") {
+		t.Fatalf("got %q, expected session_active hint", got)
+	}
+}
+
 // --- Task 1: deferred token commit at config_written -------------------
 
 func TestDeps_Start_CommitToken_FiresOnceOnConfigWritten(t *testing.T) {

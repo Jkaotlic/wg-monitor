@@ -616,8 +616,11 @@ func readActiveDNSVia(ctx context.Context, r keenetic.CmdRunner, hd *hrdns.Detec
 	if err != nil {
 		firmwareSiteGroups.Store(-1)
 		setFirmwareSiteRules(nil)
-		lastDNSEngine.Store(&checks.DNSEngineInfo{Engine: "keenetic"})
-		return nil, checks.DNSEngineInfo{Engine: "keenetic"}, err
+		var prev checks.DNSEngineInfo
+		if cur := lastDNSEngine.Load(); cur != nil {
+			prev = *cur
+		}
+		return nil, prev, err
 	}
 	noteRunningConfig(rc)
 	if keenetic.HasOpkgDNSOverride(rc) {
@@ -647,7 +650,9 @@ func readActiveDNSVia(ctx context.Context, r keenetic.CmdRunner, hd *hrdns.Detec
 		}
 		eng := checks.DNSEngineInfo{Engine: "override_other"}
 		lastDNSEngine.Store(&eng)
-		return keenetic.ParseDNSEndpoints(rc), eng, nil
+		// opkg dns-override активен: Keenetic dns-proxy обходится, поэтому
+		// возвращать его upstreams как активные неверно.
+		return nil, eng, nil
 	}
 	eng := checks.DNSEngineInfo{Engine: "keenetic"}
 	lastDNSEngine.Store(&eng)

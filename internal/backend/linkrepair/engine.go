@@ -167,6 +167,8 @@ type StartReq struct {
 	// роутера. Нужно, когда снимок не пришёл и имени взять больше неоткуда.
 	// Пустое -- не знает.
 	TunnelName string
+	// TunnelType -- тип VPN-туннеля (wireguard/amneziawg/vless/sing-box/...).
+	TunnelType string
 	// By -- Telegram ID нажавшего «Починить». У ручного запуска конфиг
 	// выпускается от его имени; 0 -- не знаем (тогда как у автозапуска).
 	By int64
@@ -720,18 +722,34 @@ func noAnswer(nh *NeedHuman) bool { return nh != nil && errors.Is(nh, errNoAnswe
 // это резерв. Тогда доказательство -- только свежий обмен ключами.
 const MinAgentExitProbe = replace.MinAgentExitProbe
 
+func isProxyTunnelType(tt string) bool {
+	switch strings.ToLower(strings.TrimSpace(tt)) {
+	case "singbox", "sing-box", "awgm-box", "vless", "vmess", "trojan", "hysteria", "hysteria2", "tuic", "shadowsocks", "ss", "xray", "desync":
+		return true
+	default:
+		return false
+	}
+}
+
 // prove -- доказательство ступени: свежий обмен ключами и выход через
-// ИМЕННО этот VPN-туннель, отличный от прямого.
+// ИМЕННО этот VPN-туннель, отличный от прямого. Для proxy-туннелей (sing-box/vless и т.д.)
+// рукопожатие WireGuard неприменимо — доказывается только фактический выход.
 func (d Deps) prove(ctx context.Context, req StartReq, tunnelID, name string) (string, error) {
-	if err := d.Probe.WaitHandshake(ctx, req.RouterID, tunnelID, name); err != nil {
-		if ctx.Err() != nil {
-			return "", errStopped
+	proxy := isProxyTunnelType(req.TunnelType)
+	if !proxy {
+		if err := d.Probe.WaitHandshake(ctx, req.RouterID, tunnelID, name); err != nil {
+			if ctx.Err() != nil {
+				return "", errStopped
+			}
+			return "", err
 		}
-		return "", err
 	}
 	// Пустая версия даёт false, как и в пороге мастера замены: агент, не
 	// назвавший версию, до ступени перезапуска допущен и меряется наравне.
 	if upstream.SoftwareNewerThan(req.AgentVersion, MinAgentExitProbe) {
+		if proxy {
+			return "проверка пройдена (адрес выхода этот агент мерить не умеет)", nil
+		}
 		return "ключами обменялся (адрес выхода этот агент мерить не умеет)", nil
 	}
 	verdict, err := d.Probe.VerifyTunnelExit(ctx, req.RouterID, tunnelID)

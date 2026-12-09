@@ -16,10 +16,10 @@ func TestMainMenuIsTaskOrientedAndHasHelp(t *testing.T) {
 		"[2] Проверить / обновить",
 		"[3] Роутеры",
 		"[4] Переезд на новый VPS",
-		"[5] Doctor",
+		"[5] Диагностика (Doctor)",
 		"[6] Синхронизация с VPS",
-		"[7] Backups",
-		"[8] Restore / Disaster Recovery",
+		"[7] Резервные копии",
+		"[8] Восстановление (Disaster Recovery)",
 		"[9] Сервис",
 		"когда нажимать:",
 	} {

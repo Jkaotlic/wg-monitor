@@ -273,6 +273,9 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
             <p class="card-foot card-foot-bad">{incidentCopy('dns_ru').why || 'Не отвечают серверы DNS для русских зон.'}</p>
           )}
           {split.resolves && <p class="card-foot card-foot-bad">{split.resolves.text}</p>}
+          {split.foot?.map((line) => (
+            <p key={line} class="card-foot">{line}</p>
+          ))}
         </div>
         {onOpenSites && (
           <button type="button" class="btn btn-ghost btn-wide" style="margin-top:8px" onClick={onOpenSites}>

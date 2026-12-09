@@ -49,8 +49,8 @@ func (p *fakeDNSProbe) probe(ctx context.Context, line, domain string) error {
 }
 
 var (
-	yandexHost  = dnsref.YandexDoTHost()
-	googleDoH   = dnsref.GoogleDoHURL()
+	yandexHost = dnsref.YandexDoTHost()
+	googleDoH  = dnsref.GoogleDoHURL()
 )
 
 // Каждый сервер эталона спрашивается один раз, своим именем: Яндекс -- ya.ru,

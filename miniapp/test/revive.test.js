@@ -40,7 +40,7 @@ const INTERNAL = /awgm|root_password|api_key|revive|intent|probe|waiting|running
 describe('оживление: строка роутера', () => {
   it('ждёт: «ждёт роутер · проверка 2 мин назад: не отвечает», отмена есть, оживить нельзя', () => {
     const s = reviveState(off({ revive: rv({ last_probe_at: '2026-09-15T09:58:00Z', last_probe_text: 'не отвечает' }) }), fleet())
-    expect(s).toEqual({ tone: 'warn', text: 'ждёт роутер · проверка 2 мин назад: не отвечает', canRevive: false, canCancel: true })
+    expect(s).toEqual({ tone: 'warn', text: 'ждёт роутер · проверка 2 мин назад: не отвечает', canRevive: false, canCancel: true, lastJobId: '' })
   })
 
   it('ждёт, опроса ещё не было -- так и сказано', () => {
@@ -61,25 +61,25 @@ describe('оживление: строка роутера', () => {
   })
 
   it('оживляется: без кнопок', () => {
-    expect(reviveState(off({ revive: rv({ status: 'running' }) }), fleet())).toEqual({ tone: 'sig', text: 'оживляется…', canRevive: false, canCancel: false })
+    expect(reviveState(off({ revive: rv({ status: 'running' }) }), fleet())).toEqual({ tone: 'sig', text: 'оживляется…', canRevive: false, canCancel: false, lastJobId: '' })
   })
 
   it('ожил: зелёная строка, у роутера на связи кнопки нет', () => {
-    expect(reviveState(off({ status: 'online', away: false, revive: rv({ status: 'done' }) }), fleet())).toEqual({ tone: 'ok', text: 'ожил', canRevive: false, canCancel: false })
+    expect(reviveState(off({ status: 'online', away: false, revive: rv({ status: 'done' }) }), fleet())).toEqual({ tone: 'ok', text: 'ожил', canRevive: false, canCancel: false, lastJobId: '' })
   })
 
   it('не вышло: причина словами, можно поставить заново', () => {
     expect(reviveState(off({ revive: rv({ status: 'failed', last_error_text: 'пароль не подошёл' }) }), fleet()))
-      .toEqual({ tone: 'danger', text: 'не вышло: пароль не подошёл', canRevive: true, canCancel: false })
+      .toEqual({ tone: 'danger', text: 'не вышло: пароль не подошёл', canRevive: true, canCancel: false, lastJobId: '' })
     expect(reviveState(off({ revive: rv({ status: 'failed' }) }), fleet()).text).toBe('не вышло: причина не названа')
   })
 
   it('срок истёк: можно поставить заново', () => {
-    expect(reviveState(off({ revive: rv({ status: 'expired' }) }), fleet())).toEqual({ tone: 'warn', text: 'срок истёк', canRevive: true, canCancel: false })
+    expect(reviveState(off({ revive: rv({ status: 'expired' }) }), fleet())).toEqual({ tone: 'warn', text: 'срок истёк', canRevive: true, canCancel: false, lastJobId: '' })
   })
 
   it('отменено или не ставили: строки нет, кнопка -- только у роутера не на связи', () => {
-    expect(reviveState(off({ revive: rv({ status: 'cancelled' }) }), fleet())).toEqual({ tone: 'ok', text: '', canRevive: true, canCancel: false })
+    expect(reviveState(off({ revive: rv({ status: 'cancelled' }) }), fleet())).toEqual({ tone: 'ok', text: '', canRevive: true, canCancel: false, lastJobId: '' })
     expect(reviveState(off(), fleet()).canRevive).toBe(true)
     expect(reviveState(off({ status: 'online', away: false }), fleet()).canRevive).toBe(false)
   })
@@ -178,8 +178,8 @@ describe('оживление: лист', () => {
       confirm_mismatch: 'Имя роутера набрано неверно — оживление не поставлено.',
       revive_disabled: REVIVE_NOT_CONFIGURED,
       no_awgm_url: 'У роутера не записан адрес панели — укажите его.',
-      invalid_awgm_url: 'Нужен внешний адрес панели с https — например, имя KeenDNS. Локальные адреса не подходят.',
-      awgm_url_already_set: 'Адрес панели у роутера уже записан. Поменять его можно в веб-дашборде.',
+      invalid_awgm_url: 'Нужен внешний HTTPS-адрес панели роутера — например, имя KeenDNS. Локальные адреса не подходят.',
+      awgm_url_already_set: 'Адрес панели у роутера уже записан. Поменять его можно в «Настройки» → «Роутер и агент» → «Подключение агента».',
       no_credentials: 'Нужен пароль root роутера.',
       agent_alive: 'Агент на роутере отвечает — оживлять нечего.',
       not_found: 'Роутер не найден — закройте экран и откройте заново.',

@@ -123,6 +123,8 @@ func TestProbe_StatusCodes(t *testing.T) {
 		{http.StatusBadGateway, awgmstate.Offline},
 		{http.StatusServiceUnavailable, awgmstate.Offline},
 		{http.StatusGatewayTimeout, awgmstate.Offline},
+		{http.StatusInternalServerError, awgmstate.Offline},
+		{522, awgmstate.Offline},
 	}
 	for _, c := range cases {
 		srv, hits := panel(t, c.status)
@@ -270,5 +272,20 @@ func TestProbe_StripsUserinfoFromURL(t *testing.T) {
 	h := hits()
 	if len(h) != 1 || h[0].auth != "" {
 		t.Fatalf("userinfo в awgm_url не должен становиться Basic auth: %+v", h)
+	}
+}
+
+func TestProbe_HTMLStubIsOffline(t *testing.T) {
+	for _, code := range []int{http.StatusOK, http.StatusNotFound} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte("<html><body>device offline</body></html>"))
+		}))
+		got := newLocalTestProber(time.Second).Probe(context.Background(), srv.URL)
+		srv.Close()
+		if got != awgmstate.Offline {
+			t.Fatalf("HTML %d: got %q, want %q", code, got, awgmstate.Offline)
+		}
 	}
 }

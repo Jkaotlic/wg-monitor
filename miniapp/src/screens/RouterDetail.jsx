@@ -1,18 +1,18 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { fetchRouter, fetchRouterChecks, fetchIncidentHistory, fetchRouterOperations, silenceIncident, ackIncident, muteIncident, fetchRouterVersions } from '../api.js'
+import { fetchRouter, fetchRouterChecks, fetchRouterOperations, fetchRouterVersions } from '../api.js'
 import { orderChecks } from '../checksOrder.js'
 import { maintenanceNotice } from '../maintenanceNotice.js'
 import { TrafficPath } from '../components/TrafficPath.jsx'
 import { pathState, reserveLine, backupCopy, deadReserveLine, heroCoversReserve, withSnapshotCarrier } from '../trafficPath.js'
 import { currentStatusEvidence } from '../statusEvidence.js'
 import { EvidenceSummary } from '../components/EvidenceSummary.jsx'
-import { incidentStoryView } from '../incidentStory.js'
-import { operationView } from '../operations.js'
+import { IncidentCard, silenceChoices } from '../components/IncidentCard.jsx'
+import { OperationsSection } from '../components/OperationsSection.jsx'
 import { useTunnelFreshness } from '../useTunnelFreshness.js'
 import { serverClockOffset } from '../serverClock.js'
 import { routerTunnelCounts } from '../tunnelDelete.js'
 import { recentRouteSnapshot } from '../routes.js'
-import { whenText, sinceText, untilText } from '../when.js'
+import { whenText } from '../when.js'
 import { errorText } from '../errorText.js'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
 import { routerHeadline } from '../routerHeadline.js'
@@ -25,264 +25,22 @@ import { NavCard } from '../ui/NavCard.jsx'
 import { PanelLine } from '../ui/PanelLine.jsx'
 import { shouldPulse, freshnessLabel, PULSE_MS } from '../pulse.js'
 import { useOnClose } from '../useOnClose.js'
-import { useCommand } from '../useCommand.js'
-import { confirmSheet, localSheet } from '../sheet.js'
 import { AppContext } from '../appContext.js'
 import {
-  ACTION_LABELS,
   checkLabel,
-  tunnelOf,
   checkState as checkStateOf,
   workingTunnelNote,
-  commandOutcomeLabel,
-  incidentCopy,
   legendLabel,
   pingLabel,
   statusLabel,
 } from '../labels.js'
 import { placeText } from '../places.js'
 
-// TTLs the backend accepts (miniapp_actions.go's miniappSilenceTTLs); the
-// button text itself comes from ACTION_LABELS so this card and any other
-// screen that offers the same three durations cannot drift on wording.
-const SILENCE_OPTIONS = [
-  { ttl: '1h', labelKey: 'silence1h' },
-  { ttl: '4h', labelKey: 'silence4h' },
-  { ttl: '24h', labelKey: 'silence24h' },
-]
-
-// Пять вариантов «не беспокоить» -- за одной кнопкой с листом (спека C2):
-// раньше пять кнопок стояли в карточке тревоги рядом с починкой и спорили с
-// ней за внимание. Порядок -- от мягкого к окончательному; «Больше не
-// напоминать» -- опасное, оно одно красное.
-export function silenceChoices() {
-  return [
-    ...SILENCE_OPTIONS.map((o) => ({ value: o.ttl, label: ACTION_LABELS[o.labelKey] })),
-    { value: 'ack', label: ACTION_LABELS.ack },
-    { value: 'mute', label: ACTION_LABELS.mute, danger: true },
-  ]
-}
+export { IncidentCard, silenceChoices }
 
 function formatDateTime(iso) {
   if (!iso) return ''
   return whenText(iso)
-}
-
-function isSuppressed(incident) {
-  return incident.acked || (incident.silenced_until != null && new Date(incident.silenced_until) > new Date())
-}
-
-// One button that owns the whole asynchronous-command lifecycle for a single
-// action: an optional confirm step, dispatch, the bounded poll (useCommand),
-// and a plain-language rendering of whatever it settles on. Two call sites
-// share this -- the restart button on
-// a tunnel_* incident -- so neither has to reimplement the confirm gate or
-// the pending/ok/err/locked/timeout wording.
-//
-// Two independent reasons can require confirmation before dispatch, and both
-// route through the same `confirming` step rather than two separate dialogs:
-//   - `mutatingText` set: this action changes something on the router
-//     (tunnel_restart is the only one reachable from this screen -- see
-//     miniapp_commands.go's allowlist comment). Always confirmed, online or
-//     not, same precedent as the dashboard confirming dns_reset.
-//   - `asleep` true: the router is offline/sleeping right now (computed by
-//     the caller from router.status -- see RouterDetail's own comment on
-//     why that excludes `alert`), so the command will simply sit queued
-//     until it wakes. Read-only actions get this same gate when asleep,
-//     because "the button appears to do nothing for 90 seconds" is exactly
-//     the confusion this task exists to remove -- better to say so up front
-//     and let the caller choose to queue it anyway.
-function CommandButton({ routerID, action, args = {}, label, busyLabel, mutatingText, asleep, wrapClass, btnClass = 'btn btn-primary', onDone, openSheet, sheetTitle }) {
-  const { busy, result, error, run } = useCommand(routerID)
-
-  // Подтверждение и ход выполнения переехали в нижний шит: раньше каждая
-  // кнопка изобретала своё подтверждение прямо внутри карточки, и они
-  // расходились друг с другом. Читающая команда на живом роутере по-прежнему
-  // запускается сразу -- подтверждать нечего.
-  function handleClick() {
-    if ((mutatingText || asleep) && openSheet) {
-      openSheet(
-        confirmSheet({
-          routerID,
-          title: sheetTitle ?? label,
-          body: mutatingText ?? 'Роутер сейчас не на связи. Команда встанет в очередь и выполнится, когда он проснётся.',
-          action,
-          args,
-          buttonLabel: mutatingText ? 'Да, выполнить' : 'Поставить в очередь',
-          danger: Boolean(mutatingText),
-          asleep,
-          onDone,
-        }),
-      )
-      return
-    }
-    run(action, args, { deadlineMs: asleep ? 6 * 60_000 : 90_000 }).then((res) => {
-      if (res?.status === 'ok' && onDone) onDone()
-    })
-  }
-
-  return (
-    <div class={wrapClass}>
-      <button type="button" class={btnClass} disabled={busy} onClick={handleClick}>
-        {busy ? (busyLabel ?? 'Выполняю…') : label}
-      </button>
-      {busy && <p class="state">Ждём ответа от роутера…</p>}
-      {result && (
-        <p class={`state${result.status === 'ok' ? '' : ' state-error'}`}>
-          <Quoted text={commandOutcomeLabel(action, result)} />
-        </p>
-      )}
-      {error && <p class="state state-error">{error}</p>}
-    </div>
-  )
-}
-
-// whySuppressed ставится для той тревоги, которую уже назвала шапка экрана.
-// Повторять её объяснение слово в слово двумя блоками ниже -- это не
-// «подчеркнуть», а заставить прочитать одно и то же дважды и потерять время
-// в тот момент, когда его меньше всего.
-export function IncidentCard({ routerID, incident, onUpdate, asleep, onDone, openSheet, whySuppressed = false, tunnels = [], primary = false, onRepair }) {
-  const [expanded, setExpanded] = useState(false)
-  const [history, setHistory] = useState(null)
-  const [historyTruncated, setHistoryTruncated] = useState(false)
-  const [historyError, setHistoryError] = useState(null)
-
-  function loadHistory() {
-    setHistoryError(null)
-    fetchIncidentHistory(routerID, incident.check_name)
-      .then((data) => {
-        setHistory(incidentStoryView(data))
-        setHistoryTruncated(!!data.truncated)
-      })
-      .catch((err) => setHistoryError(errorText(err)))
-  }
-
-  function toggleHistory() {
-    const next = !expanded
-    setExpanded(next)
-    if (next && history == null) loadHistory()
-  }
-
-  const suppressed = isSuppressed(incident)
-  const { what, why, code } = incidentCopy(incident.check_name, tunnels)
-  const lineName = tunnelOf(incident.check_name, tunnels)?.name || null
-
-  // Лист «Не беспокоить»: выбор уходит на сервер, карточка обновляется его
-  // ответом. Без листа (экран без оболочки) -- вариантов нет вовсе: пять
-  // кнопок в карточке и были тем, от чего уходили.
-  function askSilence() {
-    if (!openSheet) return
-    openSheet(
-      localSheet({
-        title: ACTION_LABELS.silenceGroup,
-        body: `«${what}» — когда напомнить снова? Роутер это не меняет: только уведомления.`,
-        choices: silenceChoices(),
-        perform: (_typed, _values, choice) => {
-          if (choice === 'ack') return ackIncident(routerID, incident.check_name)
-          if (choice === 'mute') return muteIncident(routerID, incident.check_name)
-          return silenceIncident(routerID, incident.check_name, choice)
-        },
-        onDone: (data) => {
-          if (data?.incident) onUpdate(data.incident)
-        },
-      }),
-    )
-  }
-
-  // tunnel_<id> incidents get a restart button; the four plain checks
-  // (external_reach/dns/hydraroute/awg_manager) have no per-router command
-  // that fixes them from here, so they get none.
-  const tunnelID = incident.check_name.startsWith('tunnel_') ? incident.check_name.slice('tunnel_'.length) : null
-
-  return (
-    <li class="card incident-card">
-      <div class="incident-head">
-        <span class="row-title">
-          <Quoted text={what} />
-        </span>
-        {code && <u class="data-row-code">{code}</u>}
-        {incident.hard_since && <span class="incident-since">{sinceText(incident.hard_since)}</span>}
-      </div>
-
-      {why && !whySuppressed && <p class="incident-why">{why}</p>}
-
-      {/* Deliberately OUTSIDE the suppressed/!suppressed split below: silence/
-          ack/mute only control whether this incident nags again, they never
-          touch the router, so a muted tunnel incident must not lose the one
-          button that can actually fix it. */}
-      {/* Главная кнопка экрана -- «Починить» первой тревоги по VPN-туннелю:
-          лайм на всю ширину (v0.50, спека п. 1.2). У второй такой тревоги
-          она контурная -- лайм на экране один. Перезапуск и «Не
-          беспокоить…» -- пара ниже, одной высоты. */}
-      {tunnelID && (
-        <button type="button" class={`btn ${primary ? 'btn-primary' : 'btn-ghost'} btn-wide repair-open`} onClick={() => onRepair?.({ checkName: incident.check_name, lineName: lineName || tunnelID })}>
-          Починить
-        </button>
-      )}
-      {(tunnelID || !suppressed) && (
-        <div class="action-row action-row-pair incident-actions-row">
-          {tunnelID && (
-            <CommandButton
-              routerID={routerID}
-              action="tunnel_restart"
-              args={{ tunnel_id: tunnelID }}
-              label={ACTION_LABELS.restartTunnel}
-              busyLabel="Перезапускаю…"
-              mutatingText={`Перезапустить ${checkLabel(incident.check_name, tunnels)}? Связь через него на несколько секунд прервётся.`}
-              asleep={asleep}
-              wrapClass="restart-block"
-              btnClass="btn btn-ghost"
-              onDone={onDone}
-              openSheet={openSheet}
-              sheetTitle={ACTION_LABELS.restartTunnel}
-            />
-          )}
-          {!suppressed && (
-            <button type="button" class="btn btn-ghost" onClick={askSilence}>
-              {ACTION_LABELS.silenceGroup}…
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Wording mirrors the backend's own confirmation lines (alertaction.go's
-          ApplyAck/ApplySilence): acked and silenced/muted are indistinguishable
-          here, so the silenced branch uses ApplySilence's phrasing. */}
-      {suppressed && (
-        <span class="badge badge-offline incident-quiet">
-          {incident.acked
-            ? 'Вижу проблему — напомним после восстановления'
-            : `Уведомления скрыты до ${untilText(incident.silenced_until)}`}
-        </span>
-      )}
-
-      {/* История -- справка, а не действие: тихая ссылка, не кнопка. */}
-      <button type="button" class="link-quiet incident-history-toggle" onClick={toggleHistory}>
-        {expanded ? 'Скрыть историю' : 'История за 24ч'}
-      </button>
-
-      {expanded && (
-        <div class="incident-history">
-          <ErrorLine text={historyError} onRetry={loadHistory} />
-          {historyError == null && history == null && <p class="state">Загрузка…</p>}
-          {history != null && history.length === 0 && <p class="state">Нет событий за 24ч</p>}
-          {history != null && history.length > 0 && (
-            <>
-              {historyTruncated && <p class="state">показаны только последние события</p>}
-              <ul class="list-reset history-list">
-                {history.map((t, i) => (
-                  <li key={`${t.at}-${t.kind}-${i}`} class={`history-entry history-entry-${t.tone}`}>
-                    <span>{whenText(t.at)} · {t.title}</span>
-                    {t.detail && <small>{t.detail}</small>}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-      )}
-    </li>
-  )
 }
 
 export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab, openLayer, repairOpen = false, otherAlert = null, onOpenRouter, onOpenService, onOpenRoutes, onOpenReplace, isAdmin = false, onOpenDNSReset, onOpenSpace }) {
@@ -616,7 +374,7 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
     <nav class="router-actions" aria-label="Управление VPN">
       {onOpenRoutes && <NavCard title="Маршруты" onClick={onOpenRoutes} />}
       {onOpenReplace && <NavCard quiet title="Перевыпустить туннель" onClick={onOpenReplace} />}
-      <NavCard quiet title="VPN-туннели и резерв" onClick={() => onTab?.('tunnels')} />
+      <NavCard quiet title="Туннели и резерв" onClick={() => onTab?.('tunnels')} />
     </nav>
   )
 
@@ -648,22 +406,7 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
       </section>
     ) : null
 
-  const operationsBlock = operations.length > 0 ? (
-    <section class="section">
-      <h2 class="section-title">Последние действия</h2>
-      <ul class="card list-reset">
-        {operations.map((operation) => {
-          const view = operationView(operation)
-          return (
-            <li key={operation.operation_id} class="row checks-row">
-              <span class="row-title">{view.title}</span>
-              <span class={`checks-status checks-status-${view.tone}`}>{view.status}{view.at ? ` · ${whenText(view.at)}` : ''}</span>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
-  ) : null
+  const operationsBlock = operations.length > 0 ? <OperationsSection operations={operations} /> : null
 
   if (!wide) {
     return (

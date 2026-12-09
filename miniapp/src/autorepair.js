@@ -113,15 +113,21 @@ export function autorepairPolicyBody(values, resp) {
 export function autorepairPolicyRows(resp) {
   if (!resp?.policy) return []
   const canIssue = resp.enabled && !resp.blocked && !resp.rename_pending && !resp.source_off && Boolean(resp.provider)
-  const available = {
+  const active = {
     failover: resp.policy.failover,
     restart: resp.enabled && !resp.blocked && resp.policy.restart,
     reissue: canIssue && resp.policy.reissue,
     failback: resp.policy.failback,
   }
+  const valueFor = (on, canAct) => {
+    if (!on) return 'выключено'
+    return canAct ? 'разрешено' : 'разрешено (сейчас не действует)'
+  }
+  const relocateOn = resp.allow_relocate === true
+  const canRelocate = canIssue && resp.policy.reissue
   return [
-    ...policyActions.map(([name, label]) => ({ label, value: available[name] ? 'разрешено' : 'отключено или недоступно' })),
-    { label: 'Менять локацию', value: canIssue && resp.policy.reissue && resp.allow_relocate ? 'разрешено' : 'отключено или недоступно' },
+    ...policyActions.map(([name, label]) => ({ label, value: valueFor(resp.policy[name] === true, active[name]) })),
+    { label: 'Менять локацию', value: valueFor(relocateOn, canRelocate) },
   ]
 }
 

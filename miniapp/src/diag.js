@@ -229,7 +229,7 @@ function dnsRow(check, clock) {
     const n = f.rkn_suspect
     return {
       answer: 'нет',
-      tone: 'warn',
+      tone: 'danger',
       value: `${n} ${pluralRu(n, 'подмена', 'подмены', 'подмен')} ответа`,
     }
   }

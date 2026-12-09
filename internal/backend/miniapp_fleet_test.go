@@ -618,7 +618,7 @@ func TestMiniappReviveProductionServicePath(t *testing.T) {
 		rec := postMiniappJSON(t, h, revivePath(ownedID), reviveBody("router-owned", map[string]any{"awgm_url": bad}), 999)
 		code, _, msg := decodeDeployError(t, rec)
 		if rec.Code != http.StatusBadRequest || code != "invalid_awgm_url" ||
-			msg != "Нужен внешний адрес панели с https — например, имя KeenDNS. Локальные адреса не подходят." {
+			msg != "Нужен внешний HTTPS-адрес панели роутера — например, имя KeenDNS. Локальные адреса не подходят." {
 			t.Fatalf("адрес %q: %d %q %q", bad, rec.Code, code, msg)
 		}
 		if in, _ := d.Revive().Get(ownedID); in != nil {
@@ -660,7 +660,7 @@ func TestMiniappReviveProductionServicePath(t *testing.T) {
 	// поменять; с тем же -- не конфликт (двойное нажатие).
 	rec = postMiniappJSON(t, h, revivePath(ownedID), reviveBody("router-owned", map[string]any{"awgm_url": "https://other.example.com"}), 999)
 	if code, _, msg := decodeDeployError(t, rec); rec.Code != http.StatusConflict || code != "awgm_url_already_set" ||
-		msg != "Адрес панели у роутера уже записан. Поменять его можно в веб-дашборде." {
+		msg != "Адрес панели у роутера уже записан. Поменять его можно в «Настройки» → «Роутер и агент» → «Подключение агента»." {
 		t.Fatalf("повтор с другим адресом: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := postMiniappJSON(t, h, revivePath(ownedID), body, 999); rec.Code != http.StatusAccepted {

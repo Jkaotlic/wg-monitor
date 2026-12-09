@@ -131,7 +131,7 @@ export function previewText(p) {
   let text = `Сейчас на роутере ${now} ${plural(now, 'строка', 'строки', 'строк')} DNS. Заменим на эталонные: ${p.addCount}.`
   if (p.keep.length > 0) text += ' Свой DNS-сервер не тронем.'
   if (p.skippedCount > 0) {
-    text += ` ${p.skippedCount} ${plural(p.skippedCount, 'строка', 'строки', 'строк')} эталона не ${p.skippedCount === 1 ? 'поместится' : 'поместятся'}: роутер держит не больше 8 DNS-серверов.`
+    text += ` ${p.skippedCount} ${plural(p.skippedCount, 'строка', 'строки', 'строк')} эталона не ${p.skippedCount === 1 ? 'поместится' : 'поместятся'}: роутер держит не больше 8 DoT-серверов (DoH слоты не занимает).`
   }
   return text
 }
@@ -257,7 +257,7 @@ export function dnsOverrideText(result) {
   return String(result?.output ?? '').replace(/^dns_override_active:\s*/, '')
 }
 
-export function doneText(r) {
+export function doneText(r, { additive = false } = {}) {
   if (r.unreachable) return TEXTS.unreachable
   if (r.overrideActive) return r.detail
   if (r.detail) return r.detail
@@ -265,8 +265,10 @@ export function doneText(r) {
     const out = String(r.output ?? '').trim()
     if (/DoT upstream limit/i.test(out)) return 'На роутере уже заняты все 8 слотов защищённого DNS — выберите замену на эталон.'
     if (/already has different DNS settings/i.test(out)) return 'DNS не изменён: на роутере уже настроены другие серверы.'
-    if (/secondary DNS probe failed/i.test(out)) return 'Резервный DNS-сервер не ответил на проверку — настройки не изменены.'
-    return 'Роутер не сбросил DNS: не смог прочитать свои настройки. Ничего не изменилось.'
+    if (/secondary DNS probe failed/i.test(out)) return 'Резервный DNS-сервер Cloudflare (1.0.0.1) не ответил на проверку — настройки не изменены.'
+    return additive
+      ? 'Роутер не добавил резервный DNS: не смог прочитать свои настройки. Ничего не изменилось.'
+      : 'Роутер не сбросил DNS: не смог прочитать свои настройки. Ничего не изменилось.'
   }
   const saved = r.snapshot
     ? `Прежние настройки DNS сохранены на роутере в файле ${r.snapshot} — по нему их можно вернуть руками.`
@@ -275,7 +277,7 @@ export function doneText(r) {
     if (r.rollback === 'restored') return 'План не применён. Прежние DNS-настройки восстановлены и проверены.'
     if (r.rollback === 'restored_dns_unverified') return 'Прежние DNS-настройки восстановлены. Проверка ответа DNS не прошла.'
     if (r.rollback === 'unverified') return `Откат DNS не подтверждён. Проверьте состояние роутера.${saved ? ' ' + saved : ''}`
-    return `Сброс прошёл не целиком: часть команд роутер не принял.${saved ? ' ' + saved : ''}`
+    return `${additive ? 'Добавление резерва прошло не целиком' : 'Сброс прошёл не целиком'}: часть команд роутер не принял.${saved ? ' ' + saved : ''}`
   }
   if (!saved) return 'Готово, но прежние настройки сохранить не удалось — вернуть их будет не по чему.'
   return `Готово. ${saved}`
@@ -363,6 +365,12 @@ export function postconditionRows({ before, after, resetAt = null }) {
 
   const zones = Object.values(d.zones ?? {})
   const hasGoogleRU = zones.some((v) => v === 'yandex_google' || v === 'google')
+  const hasYandexRU = zones.some((v) => v === 'yandex_dot' || v === 'yandex_doh' || v === 'yandex_google')
+  const zonesTitle = hasGoogleRU && hasYandexRU
+    ? 'Русские зоны (Яндекс и Google)'
+    : hasGoogleRU
+      ? 'Русские зоны у Google'
+      : 'Русские зоны у Яндекса'
   let zonesRow
   if (!splitFresh) zonesRow = { value: TEXTS.waiting, tone: 'muted' }
   else if (zones.length === 0 || zones.every((v) => v === 'unknown')) zonesRow = { value: 'неизвестно по всем зонам', tone: 'warn' }
@@ -370,6 +378,6 @@ export function postconditionRows({ before, after, resetAt = null }) {
     const onRU = zones.filter((v) => v === 'yandex_dot' || v === 'yandex_google' || v === 'google').length
     zonesRow = { value: `${onRU} из ${zones.length}`, tone: onRU === zones.length ? 'ok' : 'warn' }
   }
-  rows.push({ key: 'zones', title: hasGoogleRU ? 'Русские зоны (Яндекс и Google)' : 'Русские зоны у Яндекса', ...zonesRow })
+  rows.push({ key: 'zones', title: zonesTitle, ...zonesRow })
   return rows
 }

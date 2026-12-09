@@ -15,7 +15,13 @@ it('shows independent routing permissions even when the repair ladder is off', (
   })
   const fields = autorepairPolicyFields(resp)
   expect(fields.map(({ name }) => name)).toEqual(['failover', 'restart', 'reissue', 'failback', 'relocate_permission'])
-  expect(autorepairPolicyRows(resp).map(({ value }) => value)).toEqual(['разрешено', 'отключено или недоступно', 'отключено или недоступно', 'отключено или недоступно', 'отключено или недоступно'])
+  expect(autorepairPolicyRows(resp).map(({ value }) => value)).toEqual([
+    'разрешено',
+    'разрешено (сейчас не действует)',
+    'разрешено (сейчас не действует)',
+    'выключено',
+    'разрешено (сейчас не действует)',
+  ])
   expect(autorepairPolicyBody({ failover: false, failback: true, relocate_permission: false }, resp)).toEqual({
     policy_only: true,
     policy: { failover: false, restart: true, reissue: true, failback: true },

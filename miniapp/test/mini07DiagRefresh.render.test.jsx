@@ -29,11 +29,11 @@ describe('MINI-07: ошибка обновления вкладки «Прове
     document.body.appendChild(root)
     await act(async () => render(<DiagTab routerID={9} asleep={false} />, root))
     await flush()
-    expect(root.querySelector('h1').textContent).toBe('Проверки')
+    expect(root.querySelector('h1').textContent).toBe('Диагностика')
     mocks.fail = true
     await act(async () => button(root, 'Обновить').click())
     await flush()
-    expect(root.querySelector('h1').textContent).toBe('Проверки')
+    expect(root.querySelector('h1').textContent).toBe('Диагностика')
     expect(root.querySelector('.error-line').textContent).toContain('Не удалось обновить')
     // «Обновить» рядом уже есть -- второй кнопки повтора у строки нет.
     expect(button(root, 'Повторить')).toBeUndefined()
@@ -55,7 +55,7 @@ describe('MINI-07: ошибка обновления вкладки «Прове
     mocks.fail = false
     await act(async () => button(root, 'Повторить').click())
     await flush()
-    expect(root.querySelector('h1').textContent).toBe('Проверки')
+    expect(root.querySelector('h1').textContent).toBe('Диагностика')
     render(null, root)
   })
 })

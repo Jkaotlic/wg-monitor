@@ -62,7 +62,7 @@ func DNSOpen(ctx context.Context, exec ExecFunc, domain string) (status, output 
 	addrs := parseNslookupAddrs(string(out))
 	if err != nil || len(addrs) == 0 {
 		var b strings.Builder
-		fmt.Fprintf(&b, "Имя %s не разрешилось через dns-proxy роутера.\n", domain)
+		fmt.Fprintf(&b, "Имя %s не разрешилось через локальный DNS роутера.\n", domain)
 		if err != nil {
 			fmt.Fprintf(&b, "Ошибка: %v\n", err)
 		}

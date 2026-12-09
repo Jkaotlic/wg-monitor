@@ -83,8 +83,9 @@ func drainAutoRepairIntents(ctx context.Context, d Deps, now time.Time) {
 			retryLater()
 			continue
 		}
+		_, tunnelType := miniappTunnelMetaForCheck(d, intent.UserID, intent.CheckName)
 		req := linkrepair.StartReq{RouterID: intent.UserID, Nickname: user.Nickname, CheckName: intent.CheckName,
-			AgentVersion: intent.AgentVersion, TunnelName: intent.TunnelName, Auto: true,
+			AgentVersion: intent.AgentVersion, TunnelName: intent.TunnelName, TunnelType: tunnelType, Auto: true,
 			IncidentAt: intent.HardSince, TriggerReportAt: intent.ReportAt, LaunchBefore: intent.ExpiresAt}
 		needed, retry := autoRepairNeeded(d, req, now)
 		if retry || ctx.Err() != nil || relayDraining() || repairMaintenanceBusy(d, intent.UserID) {

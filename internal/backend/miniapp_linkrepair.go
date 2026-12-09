@@ -62,14 +62,16 @@ func miniappRepairStartHandler(d Deps) http.HandlerFunc {
 			agentVersion = *u.LastDeployedVersion
 		}
 
+		tunnelName, tunnelType := miniappTunnelMetaForCheck(d, routerID, check)
 		jobID, err := d.LinkRepair.Start(linkrepair.StartReq{
 			RouterID:     routerID,
 			Nickname:     u.Nickname,
 			CheckName:    check,
 			AgentVersion: agentVersion,
-			// Приложение присылает только проверку; имя VPN-туннеля --
+			// Приложение присылает только проверку; имя и тип VPN-туннеля --
 			// из событий роутера, на случай если снимок не придёт.
-			TunnelName: miniappTunnelNameForCheck(d, routerID, check),
+			TunnelName: tunnelName,
+			TunnelType: tunnelType,
 			// Конфиг со своего сервера выпускается от имени нажавшего: право
 			// выпуска сверяется его допуском, а не включившего автопочинку.
 			By: telegramUserID,

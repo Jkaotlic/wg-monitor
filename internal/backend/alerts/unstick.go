@@ -16,7 +16,7 @@ type UnstickSender interface {
 	SendSilentKeyboard(ctx context.Context, routerUserID int64, text, parseMode string, kb *tg.InlineKeyboardMarkup) (int, error)
 }
 
-// UnstickNotifier шлёт владельцу беззвучное «линия зависла — вывел».
+// UnstickNotifier шлёт владельцу беззвучное «VPN-туннель завис — вывел».
 type UnstickNotifier struct{ s UnstickSender }
 
 func NewUnstickNotifier(s UnstickSender) *UnstickNotifier { return &UnstickNotifier{s: s} }
@@ -46,18 +46,18 @@ func FormatUnstickFixed(nickname string, ev wire.UnstickEvent) string {
 	var what string
 	switch ev.To {
 	case "stopped", "disabled", "not_created":
-		what = "была выключена, но не останавливалась — остановил."
+		what = "был выключен, но не останавливался — остановил."
 	case "running":
 		if slices.Contains(ev.Steps, "start") {
-			what = "была включена, но не запустилась — запустил, работает."
+			what = "был включён, но не запустился — запустил, работает."
 		} else {
-			what = "зависла в awg-manager — перезапустил, работает."
+			what = "завис в awg-manager — перезапустил, работает."
 		}
 	default:
-		what = "зависла в awg-manager — вывел из зависания."
+		what = "завис в awg-manager — вывел из зависания."
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "🔧 %s\nЛиния «%s» %s", nickname, name, what)
+	fmt.Fprintf(&b, "🔧 %s\nVPN-туннель «%s» %s", nickname, name, what)
 	if slices.Contains(ev.Steps, "service_restart") {
 		b.WriteString("\nПришлось перезапустить awg-manager целиком.")
 	}

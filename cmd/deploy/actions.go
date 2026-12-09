@@ -574,9 +574,9 @@ func actionUpdateAgent(state *State, secrets *SecretStore, dl *Downloader, nickn
 	if ag.LastDeployedVersion == "" {
 		PrintFail(fmt.Sprintf(
 			"%s ещё ни разу не устанавливался (last_deployed_version пуст в wizard.toml).\n"+
-				"  Это update-flow, он только подменяет бинарь. Для первого install запусти [3] Добавить/установить роутер.",
+				"  Это update-flow, он только подменяет бинарь. Для первого install запусти [3] Роутеры → [1] Добавить новый.",
 			ag.Nickname))
-		return fmt.Errorf("agent %s never deployed — use [3] install-agent first", ag.Nickname)
+		return fmt.Errorf("agent %s never deployed — use [3] -> [1] install-agent first", ag.Nickname)
 	}
 
 	rel, err := dl.GetLatestRelease()

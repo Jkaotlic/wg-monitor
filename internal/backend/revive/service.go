@@ -58,6 +58,7 @@ type IntentView struct {
 	LastErrorText string    `json:"last_error_text"`
 	LastProbeText string    `json:"last_probe_text"`
 	LastProbeAt   time.Time `json:"last_probe_at,omitzero"`
+	LastJobID     string    `json:"last_job_id,omitempty"`
 	// Auto -- поставлено авто-проходом (RequestedBySystem), а не админом.
 	Auto bool `json:"auto"`
 }
@@ -160,6 +161,8 @@ type Service struct {
 	// прошла (SQLite busy и т.п.), а forgetJob по какой-то причине не
 	// дотянулся (сеть/паника) -- без этого intent завис бы до перезапуска.
 	jobs map[int64]jobEntry
+	// lastJobs хранит последний jobID переустановки на роутере (для просмотра шагов в UI).
+	lastJobs map[int64]string
 
 	wg sync.WaitGroup
 
@@ -255,7 +258,7 @@ func New(cfg Config) (*Service, error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return &Service{cfg: cfg, box: box, logger: logger, jobs: map[int64]jobEntry{}, panelURLSafe: panelURLSafe}, nil
+	return &Service{cfg: cfg, box: box, logger: logger, jobs: map[int64]jobEntry{}, lastJobs: map[int64]string{}, panelURLSafe: panelURLSafe}, nil
 }
 
 func (s *Service) Enabled() bool { return s != nil && s.box != nil }
@@ -297,16 +300,25 @@ func (s *Service) Schedule(ctx context.Context, routerID int64, req ScheduleRequ
 		return Intent{}, ErrNoCredentials
 	}
 
-	stored := strings.TrimSpace(derefString(u.AWGMURL))
+	storedRaw := strings.TrimSpace(derefString(u.AWGMURL))
+	storedNorm, storedNormOK := normalizeAWGMURL(storedRaw)
 	asked := strings.TrimSpace(req.AWGMURL)
 	switch {
-	case asked != "" && stored != "":
+	case asked != "" && storedRaw != "":
+		norm, ok := normalizeAWGMURL(asked)
+		if !ok {
+			return Intent{}, ErrInvalidURL
+		}
 		// Тот же адрес -- не конфликт (двойное нажатие, повтор постановки).
-		if norm, ok := normalizeAWGMURL(asked); !ok || norm != stored {
+		same := (storedNormOK && norm == storedNorm) || (!storedNormOK && norm == storedRaw)
+		if !same {
 			return Intent{}, ErrURLAlreadySet
 		}
-	case asked == "" && stored == "":
+		asked = ""
+	case asked == "" && storedRaw == "":
 		return Intent{}, ErrNoAWGMURL
+	case asked == "" && !s.panelURLSafe(storedRaw):
+		return Intent{}, ErrInvalidURL
 	}
 	if asked != "" {
 		norm, ok := normalizeAWGMURL(asked)
@@ -390,6 +402,7 @@ func (s *Service) putLocked(routerID, requestedBy int64, creds Secrets, awgmURL 
 	if err != nil {
 		return Intent{}, err
 	}
+	s.clearLastJob(routerID)
 
 	s.logger.Info("оживление агента поставлено", "router_id", routerID, "expires_at", now.Add(expiry), "requested_by", requestedBy)
 
@@ -467,6 +480,7 @@ func (s *Service) StatusFor(routerID int64) (*IntentView, error) {
 		LastErrorText: in.LastError,
 		LastProbeText: probeText(in.LastProbeState),
 		LastProbeAt:   in.LastProbeAt,
+		LastJobID:     s.lastJob(routerID),
 		Auto:          in.RequestedBy == RequestedBySystem,
 	}, nil
 }
@@ -478,6 +492,26 @@ func (s *Service) agentFresh(u *db.User, now time.Time) bool {
 func (s *Service) setJob(routerID int64, jobID string) {
 	s.jobsMu.Lock()
 	s.jobs[routerID] = jobEntry{id: jobID, since: s.now()}
+	if jobID != "" && jobID != jobLaunching && s.lastJobs != nil {
+		s.lastJobs[routerID] = jobID
+	}
+	s.jobsMu.Unlock()
+}
+
+func (s *Service) lastJob(routerID int64) string {
+	s.jobsMu.Lock()
+	defer s.jobsMu.Unlock()
+	if s.lastJobs == nil {
+		return ""
+	}
+	return s.lastJobs[routerID]
+}
+
+func (s *Service) clearLastJob(routerID int64) {
+	s.jobsMu.Lock()
+	if s.lastJobs != nil {
+		delete(s.lastJobs, routerID)
+	}
 	s.jobsMu.Unlock()
 }
 

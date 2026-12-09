@@ -32,7 +32,7 @@ const PENDING_CODES = new Set(['preview_not_ready', 'analysis_pending'])
 // навигации, не в DOM -- и стирается в момент отправки на проверку. Дальше
 // сервер держит конфиг под токеном предпросмотра; опрос и «Добавить» шлют
 // только токен.
-export function ConfImportScreen({ routerID, asleep, snapshot, onClose, onImported, backLabel = 'VPN-туннели' }) {
+export function ConfImportScreen({ routerID, asleep, snapshot, onClose, onImported, backLabel = 'Туннели' }) {
   const confRef = useRef('')
   const [hasConf, setHasConf] = useState(false)
   const [fileName, setFileName] = useState('')

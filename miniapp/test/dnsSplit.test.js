@@ -109,7 +109,7 @@ describe('dnsSplitView', () => {
     const v = dnsSplitView([check({ zones: { ru: 'yandex_dot' }, route: 'direct' })])
     expect(v.foot).toEqual([
       'Это вывод по настройкам роутера, а не замер трафика.',
-      'Какой адрес видит сам банк, решает маршрут до банка — проверьте его в «Куда пойдёт сайт» на экране маршрутов.',
+      'Какой адрес видит сайт, решает маршрут до него — проверьте его в «Куда пойдёт сайт» во вкладке «Маршруты».',
     ])
   })
 
@@ -183,6 +183,6 @@ describe('dnsSplitView', () => {
     expect(v.engine).toMatchObject({ key: 'hrdns', running: false, tone: 'danger', label: 'HydraRoute DNS · не запущен' })
     const foreign = v.distribution.find((r) => r.key === 'foreign')
     expect(foreign.tone).toBe('warn')
-    expect(foreign.value).toContain('нужен Cloudflare')
+    expect(foreign.value).toContain('нероссийский DNS')
   })
 })

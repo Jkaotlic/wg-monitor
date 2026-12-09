@@ -1278,6 +1278,9 @@ func TestMiniappDNSResetDeniedToOwnerAndOperator(t *testing.T) {
 // только админ; владельцу 404 и на постановке, и на опросе результата.
 func TestMiniappCommandsPackageScheduleAdminOnly(t *testing.T) {
 	d, ownedID, _, ownerID := seedMiniappFleet(t)
+	if err := d.Users().UpdateLastSeenAgentVersion(ownedID, "v0.66.10"); err != nil {
+		t.Fatalf("set agent version: %v", err)
+	}
 	sink := &dashboardActionSink{}
 	h := NewMux(Deps{DB: d, TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999, CommandSink: sink})
 	path := fmt.Sprintf("/v1/miniapp/routers/%d/commands", ownedID)
@@ -1330,5 +1333,15 @@ func TestMiniappCommandsPackageScheduleAdminOnly(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("опрос результата владельцем: код %d", rec.Code)
+	}
+}
+
+func TestSanitizeAgentConfigArgs_RejectsURLWithCredentials(t *testing.T) {
+	rec := httptest.NewRecorder()
+	_, ok := sanitizeAgentConfigArgs(rec, map[string]any{
+		"awgm_base_url": "http://admin:secret@192.168.1.1:8080",
+	})
+	if ok || rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejection when awgm_base_url contains userinfo, ok=%v code=%d", ok, rec.Code)
 	}
 }

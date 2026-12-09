@@ -2707,3 +2707,21 @@ func TestLadder_SourceOffRestartHelps(t *testing.T) {
 		t.Fatalf("state=%s final=%+v", job.State, final)
 	}
 }
+
+func TestLadder_ProxyTunnelSkipsHandshake(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	// Для proxy-туннеля (vless / sing-box) WireGuard handshake всегда false,
+	// достаточно доказанного выхода через туннель.
+	e.cmd.on = map[string]func(*scriptCommander, int){
+		"tunnel_restart": func(c *scriptCommander, _ int) {
+			c.hs = false
+			c.via = exitTunnel
+		},
+	}
+	req := ladderReq()
+	req.TunnelType = "vless"
+	job, final := e.run(t, req)
+	if job.State != provision.StateSuccess || final.Kind != "done" {
+		t.Fatalf("state=%s hint=%q final=%+v", job.State, job.Hint, final)
+	}
+}

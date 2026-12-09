@@ -79,11 +79,12 @@ var miniappActionMinAgentVersion = map[string]string{
 	"awgm_logs":     "v0.47.0",
 	// v0.57: смена порта при блокировке и отчёт о месте. Старый агент ответил
 	// бы «unknown action», а экран обещал бы сервис, которого нет.
-	"porthop_status":  "v0.57.0",
-	"porthop_install": "v0.57.0",
-	"porthop_remove":  "v0.57.0",
-	"porthop_logs":    "v0.57.0",
-	"space_report":    "v0.57.0",
+	"porthop_status":         "v0.57.0",
+	"porthop_install":        "v0.57.0",
+	"porthop_remove":         "v0.57.0",
+	"porthop_logs":           "v0.57.0",
+	"space_report":           "v0.57.0",
+	"opkg_inventory_install": "v0.66.10",
 }
 
 // miniappAdminOnlyActions -- действия, чей радиус router-global: их видит и

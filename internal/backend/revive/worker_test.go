@@ -1021,7 +1021,7 @@ func TestTick_UnsafeStoredPanelURLIsNotProbed(t *testing.T) {
 			if len(n) != 1 || !strings.Contains(n[0].Text, reasonUnsafeAWGMURL) {
 				t.Fatalf("уведомления: %+v", n)
 			}
-			if v, _ := env.svc.StatusFor(env.router); v.LastErrorText != "адрес панели небезопасный (нужен https и внешнее имя) — поменяйте его в веб-дашборде и поставьте оживление заново" {
+			if v, _ := env.svc.StatusFor(env.router); v.LastErrorText != "адрес панели небезопасный (нужен https и внешнее имя) — поменяйте его в «Настройки» → «Роутер и агент» → «Подключение агента» и поставьте оживление заново" {
 				t.Fatalf("текст для экрана: %q", v.LastErrorText)
 			}
 			assertNoFixtureSecret(t, "журнал", env.logs.Bytes())

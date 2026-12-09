@@ -584,35 +584,35 @@ type wizardMaintenanceReq struct {
 }
 
 var wizardCommandAllowlist = map[string]bool{
-	"diag_now":              true,
-	"force_recheck":         true,
-	"check_via_tunnel":      true,
-	"check_direct":          true,
-	"pingcheck_now":         true,
-	"pingcheck_status":      true,
-	"router_doctor":         true,
-	"route_status":          true,
-	"tunnels_status":        true,
-	"route_rebind":          true,
+	"diag_now":               true,
+	"force_recheck":          true,
+	"check_via_tunnel":       true,
+	"check_direct":           true,
+	"pingcheck_now":          true,
+	"pingcheck_status":       true,
+	"router_doctor":          true,
+	"route_status":           true,
+	"tunnels_status":         true,
+	"route_rebind":           true,
 	"opkg_cron_status":       true,
 	"opkg_cron_install":      true,
 	"opkg_inventory_install": true,
 	"opkg_cron_logs":         true,
 	"opkg_cron_remove":       true,
-	"entware_clean_status":  true,
-	"entware_clean_install": true,
-	"entware_clean_run":     true,
-	"entware_clean_logs":    true,
-	"entware_clean_remove":  true,
-	"version_audit":         true,
-	"tunnel_enable":         true,
-	"tunnel_disable":        true,
-	"tunnel_power":          true,
-	"tunnel_restart":        true,
-	"tunnel_delete":         true,
-	"update_backend_url":    true,
-	"agent_config_get":      true,
-	"update_agent_config":   true,
+	"entware_clean_status":   true,
+	"entware_clean_install":  true,
+	"entware_clean_run":      true,
+	"entware_clean_logs":     true,
+	"entware_clean_remove":   true,
+	"version_audit":          true,
+	"tunnel_enable":          true,
+	"tunnel_disable":         true,
+	"tunnel_power":           true,
+	"tunnel_restart":         true,
+	"tunnel_delete":          true,
+	"update_backend_url":     true,
+	"agent_config_get":       true,
+	"update_agent_config":    true,
 	// v0.57: смена порта при блокировке и отчёт о месте на /opt.
 	"porthop_status":  true,
 	"porthop_install": true,
@@ -622,22 +622,22 @@ var wizardCommandAllowlist = map[string]bool{
 }
 
 var dashboardCommandAllowlist = map[string]bool{
-	"opkg_busybox_hold":     true,
-	"diag_now":              true,
-	"force_recheck":         true,
-	"route_status":          true,
-	"tunnels_status":        true,
+	"opkg_busybox_hold":      true,
+	"diag_now":               true,
+	"force_recheck":          true,
+	"route_status":           true,
+	"tunnels_status":         true,
 	"opkg_cron_status":       true,
 	"opkg_cron_install":      true,
 	"opkg_inventory_install": true,
 	"opkg_cron_logs":         true,
 	"opkg_cron_remove":       true,
-	"entware_clean_status":  true,
-	"entware_clean_install": true,
-	"entware_clean_run":     true,
-	"entware_clean_logs":    true,
-	"entware_clean_remove":  true,
-	"version_audit":         true,
+	"entware_clean_status":   true,
+	"entware_clean_install":  true,
+	"entware_clean_run":      true,
+	"entware_clean_logs":     true,
+	"entware_clean_remove":   true,
+	"version_audit":          true,
 	// DNS reset: wipe the dns-proxy DoT/DoH upstream set and re-apply the
 	// reference DNS-over-TLS upstreams on the router (ndmc, no args). Destructive
 	// but router-local and recoverable; the dashboard confirms before dispatch.
@@ -1391,8 +1391,8 @@ func sanitizeAgentConfigArgs(w http.ResponseWriter, args map[string]any) (map[st
 		s = strings.TrimSpace(s)
 		if s != "" {
 			u, err := url.Parse(s)
-			if err != nil || !u.IsAbs() || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-				return reject("awgm_base_url (want absolute http(s) URL)")
+			if err != nil || !u.IsAbs() || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+				return reject("awgm_base_url (want absolute http(s) URL without credentials)")
 			}
 		}
 		out["awgm_base_url"] = s

@@ -238,7 +238,7 @@ describe('checkRows', () => {
       router: ROUTER,
     })
     const dns = rowsByKey(rows).dns
-    expect(dns.tone).toBe('warn')
+    expect(dns.tone).toBe('danger')
     expect(dns.value).toContain('подмен')
   })
 

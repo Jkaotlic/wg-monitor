@@ -44,6 +44,7 @@ import {
 } from '../fleetAdmin.js'
 import {
   FLEET_UPDATE_PHRASE,
+  isAway,
   agentUpdateSheetText,
   agentUpdateErrorText,
   agentUpdateDoneText,
@@ -55,6 +56,7 @@ import {
 } from '../agentUpdate.js'
 import {
   REVIVE_SECRET_NOTE,
+  panelAddressUnsafeForRevive,
   reviveState,
   reviveNotConfiguredLine,
   reviveSheetText,
@@ -74,6 +76,7 @@ import { BATCH, runFleetBatch, batchProgressLine, batchSummary } from '../fleetB
 import { backendDeployOffer, backendDeploySheetText, backendDeployErrorText } from '../backendDeploy.js'
 import { watchdogLine, routerDelayLines } from '../watchdogLine.js'
 import { backupLine, backupKeyLines } from '../backupLine.js'
+import { placeText } from '../places.js'
 import {
   canPickVersion,
   otherVersionSheetText,
@@ -781,6 +784,9 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
                         {notifyError.has(row.id) && <p class="state state-error">{notifyError.get(row.id)}</p>}
                         {(row.versions || row.hint) && <p class="hint">{[row.versions, row.hint].filter(Boolean).join(' · ')}</p>}
                         {reinstallNeedsPanel(row.router) && <p class="hint">{PANEL_ADDRESS_MISSING}</p>}
+                        {fleet?.revive_enabled && isAway(row.router) && panelAddressUnsafeForRevive(row.router) && (
+                          <p class="hint">{`Для оживления нужен внешний HTTPS-адрес панели — поменяйте его в ${placeText('agentConn')}.`}</p>
+                        )}
                         {routerDelayLines(row.router).map((line) => (
                           <p key={line.key} class={`park-update park-delay park-update-${line.tone}`}>
                             {line.text}
@@ -790,7 +796,7 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
                         {rv.text && <p class={`park-update park-update-${rv.tone}`}>оживление: {rv.text}</p>}
                         {blocked && <p class="hint">{blocked}</p>}
                         {saved && <p class="hint">{saved.text}</p>}
-                        {(row.update.canUpdate || row.update.canCancel || rv.canRevive || rv.canCancel || saved?.canForget || canPickVersion(row.router) || reinstallAllowed(row.router) || (reinstallNeedsPanel(row.router) && onOpenConnection)) && (
+                        {(row.update.canUpdate || row.update.canCancel || rv.canRevive || rv.canCancel || rv.lastJobId || saved?.canForget || canPickVersion(row.router) || reinstallAllowed(row.router) || (reinstallNeedsPanel(row.router) && onOpenConnection)) && (
                           <div class="action-row park-actions">
                             {row.update.canUpdate && (
                               <button type="button" class="btn btn-ghost" onClick={() => askUpdate(row.router)}>
@@ -825,6 +831,11 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
                             {rv.canCancel && (
                               <button type="button" class="btn btn-ghost" onClick={() => askReviveCancel(row.router)}>
                                 Отменить оживление
+                              </button>
+                            )}
+                            {rv.lastJobId && openLayer && (
+                              <button type="button" class="btn btn-ghost" onClick={() => openLayer('job', { jobId: rv.lastJobId, title: `Оживление агента на «${row.name}»` })}>
+                                Ход оживления
                               </button>
                             )}
                             {saved?.canForget && (
@@ -862,7 +873,7 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
             <ul class="card list-reset">
               {openLayer && <ListRow title="Свои VPS" sub="список и экран сервера" onClick={() => openLayer('selfhosted', { part: 'vps' })} />}
               {openLayer && <ListRow title="Панели VPN-серверов" sub="панель, настройки, кто может выпускать конфиги" onClick={() => openLayer('selfhosted', { part: 'awg3' })} />}
-              {mode !== 'web' && <ListRow title={linkBusy ? 'Выдаём ссылку…' : 'Открыть в браузере'} sub="ссылка на 12 часов" onClick={linkBusy ? undefined : openInBrowser} />}
+              {mode !== 'web' && <ListRow title={linkBusy ? 'Выдаём ссылку…' : 'Открыть в браузере'} sub="временный вход в браузере (12 ч)" onClick={linkBusy ? undefined : openInBrowser} />}
               {mode === 'web' && (
                 <li class="list-row-item">
                   <a class="row list-row list-row-btn" href="/dashboard/rescue/">

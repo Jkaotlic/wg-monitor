@@ -18,7 +18,7 @@ describe('v0.52: сегмент «Сейчас | Что было»', () => {
   it('сверху сегмент, вид «Сейчас» по умолчанию', async () => {
     const root = await mount(undefined, () => {})
     const tabs = [...root.querySelectorAll('.segment-tab')]
-    expect(tabs.map((t) => t.textContent)).toEqual(['Сейчас', 'Что было'])
+    expect(tabs.map((t) => t.textContent)).toEqual(['Диагностика', 'История'])
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(root.querySelector('.stub-now')).toBeTruthy()
     render(null, root)

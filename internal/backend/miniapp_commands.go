@@ -311,7 +311,7 @@ func miniappCommandHandler(d Deps) http.HandlerFunc {
 		}
 		if miniappOwnerOnlyActions[req.Action] && !miniappIsOwner(d, telegramUserID, routerID) {
 			writeJSONError(w, http.StatusForbidden, "owner_only",
-				"this action changes the device itself and is available to the router's owner only")
+				"this action is available to the router's owner or admin only")
 			return
 		}
 		// Радиус router-global -- круг только админ бота, и отказ приходит

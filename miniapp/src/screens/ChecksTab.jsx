@@ -5,8 +5,8 @@ import { EventsTab } from './EventsTab.jsx'
 // «Проверки» (v0.52): сверху -- «Сейчас | Что было». «Что было» -- прежняя
 // вкладка «Что было» без изменений содержания; ссылка ?tab=events открывает её.
 export const CHECKS_VIEWS = [
-  { id: 'now', title: 'Сейчас' },
-  { id: 'history', title: 'Что было' },
+  { id: 'now', title: 'Диагностика' },
+  { id: 'history', title: 'История' },
 ]
 
 export function ChecksTab({ routerID, routerName, asleep, isAdmin = false, openSheet, view = 'now', onView }) {
@@ -14,7 +14,7 @@ export function ChecksTab({ routerID, routerName, asleep, isAdmin = false, openS
   return (
     <div class="checks-tab">
       <div class="checks-segment">
-        <SegmentTabs label="Проверки" tabs={CHECKS_VIEWS} value={current} onChange={(id) => onView?.(id)} />
+        <SegmentTabs label="Диагностика и история" tabs={CHECKS_VIEWS} value={current} onChange={(id) => onView?.(id)} />
       </div>
       {current === 'history' ? (
         <EventsTab routerID={routerID} routerName={routerName} />

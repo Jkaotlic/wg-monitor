@@ -211,7 +211,7 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
   if (!card) {
     const foreign = tunnelAbsence(snapshot, tunnelID) === 'foreign'
     return (
-      <Overlay title="VPN-туннель" backLabel="VPN-туннели" onBack={onClose}>
+      <Overlay title="VPN-туннель" backLabel="Туннели" onBack={onClose}>
         <div class="screen tunnel-screen">
           <p class="state">{foreign ? TUNNEL_TEXTS.notManaged : TUNNEL_TEXTS.gone}</p>
         </div>
@@ -272,7 +272,7 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
   const tunnelRunning = meta ? Boolean(meta.enabled) && (!meta.status || meta.status === 'running') : true
 
   return (
-    <Overlay title="VPN-туннель" backLabel="VPN-туннели" onBack={onClose}>
+    <Overlay title="VPN-туннель" backLabel="Туннели" onBack={onClose}>
       <div class="screen tunnel-screen">
         <h1 class="screen-title">
           <Quoted text={`«${card.name}»`} />

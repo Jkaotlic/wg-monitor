@@ -219,7 +219,7 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 		return "ok", b.String(), res
 	}
 
-	fmt.Fprintf(&b, "DNS reset → reference DoT\n\n")
+	fmt.Fprintf(&b, "DNS reset → reference DNS (DoT/DoH)\n\n")
 	writeDNSProbes(&b, res.Probes, dead)
 	if len(kept) > 0 {
 		fmt.Fprintf(&b, "оставлено как есть (%d):\n", len(kept))

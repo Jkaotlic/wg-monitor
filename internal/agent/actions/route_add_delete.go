@@ -367,6 +367,9 @@ func buildRouteAddPlan(ctx context.Context, c *awgmgr.Client, req wire.RouteAddR
 	if sb, sberr := c.EffectiveSingboxRouter(ctx); sberr == nil && sb != nil && sb.Active {
 		return wire.RouteAddPlan{}, fmt.Errorf("route_add: router routes via sing-box (deviceMode %q) — NDMS/HR-Neo routes do not take effect here; manage routing in the sing-box config", sb.DeviceMode)
 	}
+	if ar, arerr := c.AWGMRouteStatus(ctx); arerr == nil && ar != nil && ar.IsActive() {
+		return wire.RouteAddPlan{}, fmt.Errorf("route_add: router routes via AWGM Route (firc, mode %q) — NDMS/HR-Neo routes do not take effect here; manage routing via AWGM Route", strings.TrimSpace(ar.Mode))
+	}
 	t, err := resolveRouteEndpoint(ctx, c, req.TunnelID)
 	if err != nil {
 		return wire.RouteAddPlan{}, fmt.Errorf("resolve route target: %w", err)

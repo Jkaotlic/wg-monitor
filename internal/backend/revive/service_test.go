@@ -594,3 +594,38 @@ func TestSchedule_SameStoredAddressIsNotConflict(t *testing.T) {
 		t.Fatalf("тот же адрес: %v", err)
 	}
 }
+
+func TestSchedule_NormalizedStoredMatchAndInvalidAskedURL(t *testing.T) {
+	t.Run("stored with trailing slash matches normalized input", func(t *testing.T) {
+		env := newEnv(t)
+		if _, err := env.db.SQL().Exec(`UPDATE users SET awgm_url = 'https://awg.example.com/' WHERE id = ?`, env.router); err != nil {
+			t.Fatal(err)
+		}
+		req := fixtureRequest()
+		req.AWGMURL = "https://awg.example.com"
+		if _, err := env.svc.Schedule(context.Background(), env.router, req); err != nil {
+			t.Fatalf("ожидали успех для совпадающего нормализованного URL, получили %v", err)
+		}
+	})
+
+	t.Run("invalid asked url returns ErrInvalidURL even when stored exists", func(t *testing.T) {
+		env := newEnv(t)
+		req := fixtureRequest()
+		req.AWGMURL = "http://192.168.1.1"
+		if _, err := env.svc.Schedule(context.Background(), env.router, req); !errors.Is(err, ErrInvalidURL) {
+			t.Fatalf("got %v, want ErrInvalidURL", err)
+		}
+	})
+
+	t.Run("unsafe stored url rejects empty asked url immediately", func(t *testing.T) {
+		env := newEnv(t)
+		if _, err := env.db.SQL().Exec(`UPDATE users SET awgm_url = 'http://192.168.1.1:2222' WHERE id = ?`, env.router); err != nil {
+			t.Fatal(err)
+		}
+		req := fixtureRequest()
+		req.AWGMURL = ""
+		if _, err := env.svc.Schedule(context.Background(), env.router, req); !errors.Is(err, ErrInvalidURL) {
+			t.Fatalf("got %v, want ErrInvalidURL", err)
+		}
+	})
+}

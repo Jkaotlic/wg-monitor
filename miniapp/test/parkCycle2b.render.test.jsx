@@ -141,7 +141,7 @@ describe('Парк: строка «Бэкап» в карточке «Бэкен
     mocks.fleet = { ...FLEET, backup: GOOD }
     const { root } = await mountPark()
     const row = root.querySelector('.park-backend .park-backup')
-    expect(row.querySelector('.park-backup-line').textContent).toMatch(/^Бэкап: 17 сен \d\d:\d\d · малый 4 МБ ушёл в Telegram · полный 190 МБ на диске Pi$/)
+    expect(row.querySelector('.park-backup-line').textContent).toMatch(/^Бэкап: 17 сен \d\d:\d\d · малый 4 МБ ушёл в Telegram · полный 190 МБ на сервере$/)
     expect(row.classList.contains('park-backup-ok')).toBe(true)
     cleanup(root)
   })

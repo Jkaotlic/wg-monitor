@@ -26,6 +26,9 @@ func cmdShowDiscoveredDNS(args []string) {
 		os.Exit(1)
 	}
 	eps := keenetic.ParseDNSEndpoints(rc)
+	if keenetic.HasOpkgDNSOverride(rc) {
+		fmt.Println("Note: opkg dns-override is active (builtin dns-proxy is bypassed by Entware DNS such as hrdns/AdGuardHome/dnscrypt).")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -47,7 +50,7 @@ func cmdShowDiscoveredDNS(args []string) {
 				}
 				fmt.Printf(" via NDMS=%s linux=%s", ep.NDMSName, linux)
 			}
-		case "doh":
+		case "doh", "doq":
 			fmt.Printf("url=%s", ep.URL)
 		}
 		fmt.Println()

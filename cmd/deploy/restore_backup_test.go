@@ -96,8 +96,8 @@ type fakeStreamingRemote struct {
 	streamedSize int64
 }
 
-func (f *fakeStreamingRemote) Run(string) (string, string, int, error)   { return "", "", 1, nil }
-func (f *fakeStreamingRemote) MustRun(string) (string, error)            { return "", nil }
+func (f *fakeStreamingRemote) Run(string) (string, string, int, error) { return "", "", 1, nil }
+func (f *fakeStreamingRemote) MustRun(string) (string, error)          { return "", nil }
 func (f *fakeStreamingRemote) UploadSFTPMode(string, []byte, string) error {
 	return errors.New("byte slice UploadSFTPMode must not be called when reader uploader is implemented")
 }

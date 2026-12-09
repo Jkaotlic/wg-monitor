@@ -23,7 +23,7 @@ export function ReplaceScreen(props) {
   return <RouterReplaceScreen key={props.routerID} {...props} />
 }
 
-function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, onClose, onDone, onOpenCabinet, onOpenTunnel, backLabel = 'VPN-туннели' }) {
+function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, onClose, onDone, onOpenCabinet, onOpenTunnel, backLabel = 'Туннели' }) {
   const [job, setJob] = useState(null)
   const [accounts, setAccounts] = useState(null)
   const [awg3Panels, setAwg3Panels] = useState([])
@@ -257,10 +257,9 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
               {hasPolicy && <DataRow title="Набор правил" value={policyName} />}
               <DataRow title="Правила доменов/IP" value={effectiveRebind ? 'перенести на новый' : 'не трогать'} />
               <p class="card-foot">
-                Шесть шагов: выпустить настройки, поднять новый VPN-туннель рядом, дождаться
-                обмена ключами, перевести правила, проверить адрес выхода и только потом выключить
-                прежний. Не сработает любой шаг — откат вернёт всё как было, а прежний VPN-туннель
-                никуда не денется.
+                {pick.provider === 'conf'
+                  ? 'Семь шагов: подготовить переданный .conf, проверить его на роутере, поднять новый VPN-туннель рядом, дождаться обмена ключами, перевести правила, проверить адрес выхода и только потом выключить прежний. Не сработает любой шаг — откат вернёт всё как было, а прежний VPN-туннель никуда не денется.'
+                  : 'Семь шагов: выпустить настройки, проверить совместимость на роутере, поднять новый VPN-туннель рядом, дождаться обмена ключами, перевести правила, проверить адрес выхода и только потом выключить прежний. Не сработает любой шаг — откат вернёт всё как было, а прежний VPN-туннель никуда не денется.'}
               </p>
             </div>
             {hasPolicy && (

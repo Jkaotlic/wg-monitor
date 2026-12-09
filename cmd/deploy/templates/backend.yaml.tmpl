@@ -63,6 +63,11 @@ retention:
 amnezia_premium:
   secrets_path: /var/lib/wg-monitor/amnezia-premium.json
 
+# Agent revival & encrypted storage key (32 bytes base64). Without key_file,
+# remote agent revival in Park is disabled and cabinet secrets stay unsealed.
+# revive:
+#   key_file: /etc/wg-monitor/revive.key
+
 # HideMy.name access codes are added in the mini app as well.
 # Self-hosted VPN servers (amnezia_selfhosted) are managed by the admin in the
 # mini app. Do not put ssh_password here: a legacy value is copied into

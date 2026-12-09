@@ -221,7 +221,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
       return <RepairScreen key={nav.routerID} routerID={nav.routerID} checkName={params.checkName ?? ''} lineName={params.lineName ?? ''} onClose={close} />
     case 'diag':
       return (
-        <Overlay key={nav.routerID} title="Проверки и события" backLabel="Настройки" onBack={toManage}>
+        <Overlay key={nav.routerID} title="Диагностика и история" backLabel="Настройки" onBack={toManage}>
           <ChecksTab
             routerID={nav.routerID}
             routerName={current?.nickname}

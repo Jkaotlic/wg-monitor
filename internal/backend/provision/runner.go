@@ -409,6 +409,18 @@ func hintFor(step string, relayErr error) string {
 		return fmt.Sprintf("истёк таймаут на шаге «%s» — терминал или роутер не ответили вовремя, попробуй ещё раз", step)
 	}
 
+	if relayErr != nil {
+		msg := strings.ToLower(relayErr.Error())
+		switch {
+		case strings.Contains(msg, ErrCodeSessionActive):
+			return "AWG Manager terminal занят — закрой сессию в web-UI и повтори"
+		case strings.Contains(msg, ErrCodeRootAuthFailed):
+			return HintRootAuthFailed
+		case strings.Contains(msg, ErrCodeAuthFailed):
+			return HintAuthFailed
+		}
+	}
+
 	switch step {
 	case StepTerminalConnected:
 		return terminalConnectHint(relayErr)

@@ -455,32 +455,33 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
             <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(restartSheet({ routerID, name: 'awgmgr', asleep }))}>
               Перезапустить awg-manager
             </button>
-            {settings?.role === 'admin' && (
-              <div class="card settings-card">
-                <p class="hint">Защитите BusyBox перед обновлением Entware.</p>
-                {busyboxHoldAvailable(settings) ? (
-                  <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(busyboxHoldSheet({ routerID, asleep, onResult: setBusyboxResult }))}>
-                    Защитить BusyBox
-                  </button>
-                ) : <p class="hint">Защита появится после обновления агента до v0.66.3.</p>}
-                {busyboxResult && <p class={busyboxResult.status === 'ok' ? 'state' : 'state state-warn'}>{maintenanceOutcomeLabel('opkg_busybox_hold', busyboxResult)}</p>}
-                {entwareRecoveryAvailable(settings) && <>
-                  <p class="hint">После сбоя обновления пропали команды? Восстановление работает и со старым агентом.</p>
-                  <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(entwareRecoverySheet({ routerID, onDone: (resp) => {
-                    if (resp?.job_id && openLayer) openLayer('job', { jobId: resp.job_id, title: jobTitle('entware_recovery', routerName) })
-                    else setRecoveryNote('Восстановление запущено. Итог можно проверить в боте: /entware_recover status <имя роутера>.')
-                  } }))}>Восстановить команды Entware</button>
-                  <button type="button" class="btn btn-ghost btn-wide" disabled={recoveryDownloading} onClick={async () => {
-                    setRecoveryDownloading(true)
-                    try { setRecoveryNote(await downloadEntwareRecoveryScript()) }
-                    catch { setRecoveryNote('Не удалось скачать скрипт. Его можно получить в боте: /entware_recover script.') }
-                    finally { setRecoveryDownloading(false) }
-                  }}>{recoveryDownloading ? 'Скачиваем…' : 'Скачать скрипт для ручного запуска'}</button>
-                  {recoveryNote && <p class="hint" role="status">{recoveryNote}</p>}
-                </>}
-
-              </div>
-            )}
+            <div class="card settings-card">
+              <p class="hint">Перед обновлением пакетов Entware убедитесь, что BusyBox защищён от обновления (защиту включает администратор).</p>
+              {settings?.role === 'admin' && (
+                <>
+                  {busyboxHoldAvailable(settings) ? (
+                    <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(busyboxHoldSheet({ routerID, asleep, onResult: setBusyboxResult }))}>
+                      Защитить BusyBox
+                    </button>
+                  ) : <p class="hint">Защита появится после обновления агента до v0.66.3.</p>}
+                  {busyboxResult && <p class={busyboxResult.status === 'ok' ? 'state' : 'state state-warn'}>{maintenanceOutcomeLabel('opkg_busybox_hold', busyboxResult)}</p>}
+                  {entwareRecoveryAvailable(settings) && <>
+                    <p class="hint">После сбоя обновления пропали команды? Восстановление работает и со старым агентом.</p>
+                    <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(entwareRecoverySheet({ routerID, onDone: (resp) => {
+                      if (resp?.job_id && openLayer) openLayer('job', { jobId: resp.job_id, title: jobTitle('entware_recovery', routerName) })
+                      else setRecoveryNote('Восстановление запущено. Итог можно проверить в боте: /entware_recover status <имя роутера>.')
+                    } }))}>Восстановить команды Entware</button>
+                    <button type="button" class="btn btn-ghost btn-wide" disabled={recoveryDownloading} onClick={async () => {
+                      setRecoveryDownloading(true)
+                      try { setRecoveryNote(await downloadEntwareRecoveryScript()) }
+                      catch { setRecoveryNote('Не удалось скачать скрипт. Его можно получить в боте: /entware_recover script.') }
+                      finally { setRecoveryDownloading(false) }
+                    }}>{recoveryDownloading ? 'Скачиваем…' : 'Скачать скрипт для ручного запуска'}</button>
+                    {recoveryNote && <p class="hint" role="status">{recoveryNote}</p>}
+                  </>}
+                </>
+              )}
+            </div>
             <details class="card settings-card">
               <summary>Выбрать пакеты Entware</summary>
               <div class="field">

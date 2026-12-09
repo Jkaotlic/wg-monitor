@@ -24,15 +24,19 @@ type miniappCheckFacts struct {
 	RKNProbed       *int `json:"rkn_probed,omitempty"`
 	RKNSuspect      *int `json:"rkn_suspect,omitempty"`
 	// hydraroute
-	RoutesHRNeo         *int   `json:"routes_hr_neo,omitempty"`
-	RoutesNDMS          *int   `json:"routes_ndms,omitempty"`
-	RoutesStatic        *int   `json:"routes_static,omitempty"`
-	RoutesClient        *int   `json:"routes_client,omitempty"`
-	ActiveBackend       string `json:"active_backend,omitempty"`
-	SingboxRouterActive bool   `json:"singbox_router_active,omitempty"`
-	AutolistActive      bool   `json:"autolist_active,omitempty"`
-	AWGMRouteActive     bool   `json:"awgm_route_active,omitempty"`
-	AWGMRouteRules      *int   `json:"awgm_route_rules,omitempty"`
+	RoutesHRNeo          *int   `json:"routes_hr_neo,omitempty"`
+	RoutesNDMS           *int   `json:"routes_ndms,omitempty"`
+	RoutesStatic         *int   `json:"routes_static,omitempty"`
+	RoutesClient         *int   `json:"routes_client,omitempty"`
+	ActiveBackend        string `json:"active_backend,omitempty"`
+	SingboxRouterActive  bool   `json:"singbox_router_active,omitempty"`
+	SingboxRouterEnabled bool   `json:"singbox_router_enabled,omitempty"`
+	AutolistActive       bool   `json:"autolist_active,omitempty"`
+	AWGMRouteActive      bool   `json:"awgm_route_active,omitempty"`
+	AWGMRouteEnabled     bool   `json:"awgm_route_enabled,omitempty"`
+	AWGMRouteMode        string `json:"awgm_route_mode,omitempty"`
+	AWGMRouteVersion     string `json:"awgm_route_version,omitempty"`
+	AWGMRouteRules       *int   `json:"awgm_route_rules,omitempty"`
 	// awg_manager
 	Version  string `json:"version,omitempty"`
 	Firmware string `json:"firmware,omitempty"`
@@ -59,15 +63,19 @@ type checkDetails struct {
 	RKNProbed   *int `json:"rkn_probed"`
 	RKNSuspect  *int `json:"rkn_suspect"`
 	// hydraroute (checks/hydraroute.go)
-	RoutesHRNeo         *int   `json:"routes_hrneo"`
-	RoutesNDMS          *int   `json:"routes_ndms"`
-	RoutesStatic        *int   `json:"routes_static"`
-	RoutesClient        *int   `json:"routes_client"`
-	ActiveBackend       string `json:"active_backend"`
-	SingboxRouterActive bool   `json:"singbox_router_active"`
-	AutolistActive      bool   `json:"autolist_active"`
-	AWGMRouteActive     bool   `json:"awgm_route_active"`
-	AWGMRouteRules      *int   `json:"awgm_route_rules"`
+	RoutesHRNeo          *int   `json:"routes_hrneo"`
+	RoutesNDMS           *int   `json:"routes_ndms"`
+	RoutesStatic         *int   `json:"routes_static"`
+	RoutesClient         *int   `json:"routes_client"`
+	ActiveBackend        string `json:"active_backend"`
+	SingboxRouterActive  bool   `json:"singbox_router_active"`
+	SingboxRouterEnabled bool   `json:"singbox_router_enabled"`
+	AutolistActive       bool   `json:"autolist_active"`
+	AWGMRouteActive      bool   `json:"awgm_route_active"`
+	AWGMRouteEnabled     bool   `json:"awgm_route_enabled"`
+	AWGMRouteMode        string `json:"awgm_route_mode"`
+	AWGMRouteVersion     string `json:"awgm_route_version"`
+	AWGMRouteRules       *int   `json:"awgm_route_rules"`
 	// awg_manager (checks/awgmgr_check.go)
 	Version     string `json:"version"`
 	Firmware    string `json:"firmware"`
@@ -110,19 +118,25 @@ func miniappCheckFactsFrom(checkName, detailsJSON string) *miniappCheckFacts {
 			RKNSuspect:      d.RKNSuspect,
 		}
 	case "hydraroute":
-		if d.RoutesHRNeo == nil && d.RoutesNDMS == nil && d.RoutesStatic == nil && d.RoutesClient == nil && !d.AutolistActive && !d.AWGMRouteActive && d.AWGMRouteRules == nil && d.ActiveBackend == "" {
+		if d.RoutesHRNeo == nil && d.RoutesNDMS == nil && d.RoutesStatic == nil && d.RoutesClient == nil &&
+			!d.AutolistActive && !d.SingboxRouterActive && !d.SingboxRouterEnabled &&
+			!d.AWGMRouteActive && !d.AWGMRouteEnabled && d.AWGMRouteRules == nil && d.ActiveBackend == "" {
 			return nil
 		}
 		return &miniappCheckFacts{
-			RoutesHRNeo:         d.RoutesHRNeo,
-			RoutesNDMS:          d.RoutesNDMS,
-			RoutesStatic:        d.RoutesStatic,
-			RoutesClient:        d.RoutesClient,
-			ActiveBackend:       d.ActiveBackend,
-			SingboxRouterActive: d.SingboxRouterActive,
-			AutolistActive:      d.AutolistActive,
-			AWGMRouteActive:     d.AWGMRouteActive,
-			AWGMRouteRules:      d.AWGMRouteRules,
+			RoutesHRNeo:          d.RoutesHRNeo,
+			RoutesNDMS:           d.RoutesNDMS,
+			RoutesStatic:         d.RoutesStatic,
+			RoutesClient:         d.RoutesClient,
+			ActiveBackend:        d.ActiveBackend,
+			SingboxRouterActive:  d.SingboxRouterActive,
+			SingboxRouterEnabled: d.SingboxRouterEnabled,
+			AutolistActive:       d.AutolistActive,
+			AWGMRouteActive:      d.AWGMRouteActive,
+			AWGMRouteEnabled:     d.AWGMRouteEnabled,
+			AWGMRouteMode:        d.AWGMRouteMode,
+			AWGMRouteVersion:     d.AWGMRouteVersion,
+			AWGMRouteRules:       d.AWGMRouteRules,
 		}
 	case "awg_manager":
 		if d.Version == "" && d.Firmware == "" && d.KmodVersion == "" {

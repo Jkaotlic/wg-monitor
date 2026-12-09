@@ -494,9 +494,9 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
 
       {snapshot && !canMutate && openSheet && (
         <p class="admin-note">
-          {snapshot.singbox_router?.enabled
+          {snapshot.singbox_router?.active || snapshot.singbox_router?.enabled
             ? 'Маршрут выбирает sing-box — изменение правил на этом экране недоступно.'
-            : snapshot.awgm_route?.active
+            : snapshot.awgm_route?.active || snapshot.awgm_route?.enabled
               ? 'Маршрут выбирает AWGM Route (firc) — изменение правил на этом экране недоступно.'
               : 'Снимок неполный — менять маршруты по нему нельзя.'}
         </p>

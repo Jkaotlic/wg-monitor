@@ -751,3 +751,34 @@ func TestWatch_SecretPathNeverInLogsOrSnapshot(t *testing.T) {
 		t.Fatalf("snapshot leaks the endpoint path: %+v", s)
 	}
 }
+
+func TestWatch_OpkgDNSOverrideGoesIdleAndNeverMutates(t *testing.T) {
+	var calls []string
+	exec := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if len(args) >= 2 {
+			calls = append(calls, args[1])
+		}
+		return []byte("system\n    hostname Keenetic\n!\nopkg dns-override\ndns-proxy\n    tls upstream 9.9.9.9\n!\n"), nil
+	}
+	p := &fakeProbes{ownErr: errDown, dead: map[string]bool{}}
+	var logs bytes.Buffer
+	w := New(Config{
+		Endpoint: ownEndpoint,
+		Interval: time.Minute,
+	}, Deps{
+		Exec:           exec,
+		ProbeOwn:       p.own,
+		ProbeCandidate: p.candidate,
+		Logger:         slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	w.Tick(context.Background())
+	s := w.Snapshot()
+	if !s.Ready || !s.Idle || s.IdleReason != idleOpkgDNSOverride {
+		t.Fatalf("snapshot = %+v, want ready & idle with reason %q", s, idleOpkgDNSOverride)
+	}
+	for _, cmd := range calls {
+		if strings.HasPrefix(cmd, "dns-proxy") {
+			t.Fatalf("opkg dns-override active, must never mutate dns-proxy: %v", calls)
+		}
+	}
+}

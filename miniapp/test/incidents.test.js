@@ -8,7 +8,7 @@ const inc = (check, from, to, extra = {}) => ({
 describe('incidentLine', () => {
   it('закрытая поломка говорит, что было и сколько длилось', () => {
     const line = incidentLine(inc('external_reach', '2026-09-09T14:20:00Z', '2026-09-09T14:24:00Z'))
-    expect(line.title).toBe('Нет доступа в интернет')
+    expect(line.title).toBe('Сервисы не открываются через обход')
     expect(line.detail).toContain('4 мин')
     expect(line.tone).toBe('warn')
   })

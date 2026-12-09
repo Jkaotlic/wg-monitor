@@ -282,7 +282,7 @@ describe('openAnswer', () => {
   })
 
   it('имя не определилось -- настройка DNS, не маршрут', () => {
-    expect(openAnswer({ status: 'err', output: 'Имя example.com не разрешилось через dns-proxy роутера.' }, 'example.com')).toEqual({
+    expect(openAnswer({ status: 'err', output: 'Имя example.com не разрешилось через локальный DNS роутера.' }, 'example.com')).toEqual({
       title: 'Адрес сайта «example.com» не определился',
       lines: ['Роутер не узнал адрес сайта — дело в настройке DNS, а не в маршруте.'],
       tone: 'warn',

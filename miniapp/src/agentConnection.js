@@ -12,7 +12,7 @@ export const CONNECTION_GROUPS = [
   {
     title: 'Панель awg-manager',
     fields: [
-      { key: 'awgm_url', label: 'Адрес панели', kind: 'text', placeholder: 'https://router.example.com' },
+      { key: 'awgm_url', label: 'Внешний адрес панели (для сервера)', kind: 'text', placeholder: 'https://router.example.com' },
       { key: 'awgm_auth', label: 'Вход в панель', kind: 'select', options: [EMPTY, ...AWGM_AUTH_OPTIONS] },
     ],
   },
@@ -60,7 +60,7 @@ export const CONNECTION_GROUPS = [
 ]
 
 export const CONNECTION_TEXTS = {
-  intro: 'Как сервер добирается до роутера: панель awg-manager, SSH и способ раскатки агента. Паролей здесь нет — сервер их не хранит.',
+  intro: 'Как сервер добирается до роутера (внешний HTTPS-адрес панели awg-manager для оживления и перенаправления, SSH и способ раскатки агента). Паролей здесь нет — сервер их не хранит.',
   keepNote: 'Пустое поле оставляет прежнее значение.',
   loadError: 'Не удалось прочитать подключение агента.',
   saved: 'Сохранено.',

@@ -179,6 +179,9 @@ func TestWakeCheckLabelHydraRouteProvenVsUnproven(t *testing.T) {
 		{"не запущен, правила не прочитаны", wire.Check{Name: "hydraroute", Status: "fail", Details: map[string]any{"installed": true, "running": false, "mechanism_probe_error": "awg-manager: timeout"}}, "HydraRoute Neo не запущен"},
 		{"не запущен, DNS-правила его требуют, статические не прочитались", wire.Check{Name: "hydraroute", Status: "fail", Details: map[string]any{"installed": true, "running": false, "hrneo_required": true, "mechanism_probe_error": "static: timeout"}}, "обход блокировок не работает"},
 		{"не запущен, правила его требуют", wire.Check{Name: "hydraroute", Status: "fail", Details: map[string]any{"installed": true, "running": false, "hrneo_required": true}}, "обход блокировок не работает"},
+		{"awgm_route включен", wire.Check{Name: "hydraroute", Status: "fail", Details: map[string]any{"awgm_route_enabled": true}}, "обход блокировок не работает"},
+		{"entware_space", wire.Check{Name: "entware_space", Status: "fail"}, "место на накопителе заканчивается"},
+		{"awgm_unstick", wire.Check{Name: "awgm_unstick", Status: "fail"}, "зависшие VPN-туннели не поднимаются"},
 	}
 	for _, c := range cases {
 		if got := wakeCheckLabel(c.c); got != c.want {

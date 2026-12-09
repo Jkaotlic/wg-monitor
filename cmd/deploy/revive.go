@@ -63,7 +63,7 @@ func refreshAgentBackendURLOverSSH(s *SSH, state *State, ag *AgentState) error {
 	}
 	current := stepReadOrEmpty(s, "cat /opt/etc/wg-monitor/config.yaml 2>/dev/null")
 	if strings.TrimSpace(current) == "" {
-		return fmt.Errorf("revive: на %s нет /opt/etc/wg-monitor/config.yaml — агент не установлен, запусти [3] install/add-router", ag.Nickname)
+		return fmt.Errorf("revive: на %s нет /opt/etc/wg-monitor/config.yaml — агент не установлен, запусти [3] Роутеры → [1] Добавить новый", ag.Nickname)
 	}
 	updated, changed, err := replaceAgentConfigBackendURL(current, want)
 	if err != nil {

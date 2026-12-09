@@ -692,3 +692,28 @@ func TestLiveRouteSummaries_DeduplicatesRepeatedTargets(t *testing.T) {
 		t.Fatalf("targets = %+v, want одну figma.com", rules[0].Targets)
 	}
 }
+
+func TestBuildRouteAddPlan_RefusesWhenAWGMRouteActive(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+	})
+	mux.HandleFunc("/api/singbox/router/status", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"active":false}}`))
+	})
+	mux.HandleFunc("/api/firc/status", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"enabled":true,"active":true,"mode":"tproxy"}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	_, err := buildRouteAddPlan(context.Background(), awgmgr.New(srv.URL), wire.RouteAddRequest{
+		Kind:     "dns",
+		Name:     "Figma",
+		TunnelID: "awg12",
+		Targets:  []string{"figma.com"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "AWGM Route") {
+		t.Fatalf("expected AWGM Route refusal, got err=%v", err)
+	}
+}

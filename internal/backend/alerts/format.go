@@ -402,11 +402,25 @@ func categorySeverity(checkName string, d map[string]any, ns []NeighborSummary) 
 			return "🟡"
 		}
 	case "hydraroute":
+		awgmRouteOn, _ := boolOrFalse(d, "awgm_route_enabled")
+		awgmRouteActive, _ := boolOrFalse(d, "awgm_route_active")
+		sbOn, _ := boolOrFalse(d, "singbox_router_enabled")
+		sbActive, _ := boolOrFalse(d, "singbox_router_active")
+		if awgmRouteOn || awgmRouteActive || sbOn || sbActive {
+			return "🟡"
+		}
 		installed, _ := boolOrFalse(d, "installed")
 		running, _ := boolOrFalse(d, "running")
 		if installed && !running {
 			return "🟡"
 		}
+	case "entware_space":
+		freePct, hasPct := intOrZero(d, "free_pct")
+		freeKB, hasKB := intOrZero(d, "free_kb")
+		if (hasPct && freePct <= 5) || (hasKB && freeKB < 4096) {
+			return "🔴"
+		}
+		return "🟡"
 	case "external_reach":
 		total, _ := intOrZero(d, "targets_total")
 		failed := mapsSlice(d, "targets_failed")
@@ -468,6 +482,16 @@ func categoryHeadline(checkName string, d map[string]any, ns []NeighborSummary) 
 		}
 		return "Роутер не находит сайты по имени"
 	case "hydraroute":
+		awgmRouteOn, _ := boolOrFalse(d, "awgm_route_enabled")
+		awgmRouteActive, _ := boolOrFalse(d, "awgm_route_active")
+		sbOn, _ := boolOrFalse(d, "singbox_router_enabled")
+		sbActive, _ := boolOrFalse(d, "singbox_router_active")
+		switch {
+		case awgmRouteOn || awgmRouteActive:
+			return "Система маршрутизации AWGM Route даёт сбой"
+		case sbOn || sbActive:
+			return "Маршрутизация sing-box на роутере даёт сбой"
+		}
 		installed, _ := boolOrFalse(d, "installed")
 		running, _ := boolOrFalse(d, "running")
 		switch {
@@ -477,6 +501,8 @@ func categoryHeadline(checkName string, d map[string]any, ns []NeighborSummary) 
 			return hydraRouteExplained + " остановлен"
 		}
 		return hydraRouteExplained + " даёт сбой"
+	case "entware_space":
+		return "Заканчивается место на накопителе роутера"
 	case "awg_manager":
 		return "Панель управления роутера не отвечает"
 	case "awgmgr_api":
@@ -522,8 +548,10 @@ func recoveryHeadline(checkName string, d map[string]any) string {
 		return "Бот снова видит список VPN-туннелей"
 	case "external_reach":
 		return "Внешние сервисы снова доступны"
+	case "entware_space":
+		return "Свободное место на накопителе роутера снова в норме"
 	case "awgm_unstick":
-		return "Зависшие линии снова в порядке"
+		return "Зависшие VPN-туннели снова в порядке"
 	case "resolver_guard":
 		// При восстановлении у диспетчера есть только свежий ok-отчёт, причина
 		// поломки ему неизвестна. Роутер мог уходить на запасные (fallback),
@@ -587,6 +615,8 @@ func writeWhatBroke(b *strings.Builder, checkName string, d map[string]any, ns [
 		b.WriteString(bypassLeakWhatBroke + "\n")
 	case "awgm_unstick":
 		writeUnstickWhatBroke(b, d)
+	case "entware_space":
+		writeEntwareSpaceWhatBroke(b, d)
 	default:
 		writeGenericWhatBroke(b, d)
 	}
@@ -600,10 +630,12 @@ func writeTunnelWhatBroke(b *strings.Builder, d map[string]any) {
 			fmt.Fprintf(b, "  Сервер VPN-туннеля: %s\n", ep)
 		}
 	}
-	if age, ok := intOrZero(d, "handshake_age_sec"); ok {
-		fmt.Fprintf(b, "  Последний обмен ключами: %s назад\n", humanAgeSec(age))
-	} else {
-		b.WriteString("  Данные о последнем обмене ключами отсутствуют\n")
+	if !isProxyTunnelType(strOrEmpty(d, "tunnel_type")) {
+		if age, ok := intOrZero(d, "handshake_age_sec"); ok {
+			fmt.Fprintf(b, "  Последний обмен ключами: %s назад\n", humanAgeSec(age))
+		} else {
+			b.WriteString("  Данные о последнем обмене ключами отсутствуют\n")
+		}
 	}
 	if pc := strOrEmpty(d, "ping_check_status"); pc != "" {
 		fc, _ := intOrZero(d, "ping_check_fail_count")
@@ -743,7 +775,47 @@ func writeDNSWhatBroke(b *strings.Builder, d map[string]any, ns []NeighborSummar
 	}
 }
 
+func isProxyTunnelType(tt string) bool {
+	switch strings.ToLower(strings.TrimSpace(tt)) {
+	case "singbox", "sing-box", "awgm-box", "vless", "vmess", "trojan", "hysteria", "hysteria2", "tuic", "shadowsocks", "ss", "xray", "desync":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeEntwareSpaceWhatBroke(b *strings.Builder, d map[string]any) {
+	freeKB, hasFree := intOrZero(d, "free_kb")
+	totalKB, hasTotal := intOrZero(d, "total_kb")
+	pct, hasPct := intOrZero(d, "free_pct")
+	if hasFree && hasTotal && totalKB > 0 {
+		if hasPct {
+			fmt.Fprintf(b, "  На накопителе Entware свободно %.1f МБ из %.1f МБ (%d%%)\n", float64(freeKB)/1024.0, float64(totalKB)/1024.0, pct)
+			return
+		}
+		fmt.Fprintf(b, "  На накопителе Entware свободно %.1f МБ из %.1f МБ\n", float64(freeKB)/1024.0, float64(totalKB)/1024.0)
+		return
+	}
+	if hasPct {
+		fmt.Fprintf(b, "  На накопителе Entware осталось около %d%% свободного места\n", pct)
+		return
+	}
+	b.WriteString("  На накопителе Entware осталось мало свободного места\n")
+}
+
 func writeHydraRouteWhatBroke(b *strings.Builder, d map[string]any) {
+	awgmRouteOn, _ := boolOrFalse(d, "awgm_route_enabled")
+	awgmRouteActive, _ := boolOrFalse(d, "awgm_route_active")
+	sbOn, _ := boolOrFalse(d, "singbox_router_enabled")
+	sbActive, _ := boolOrFalse(d, "singbox_router_active")
+	if awgmRouteOn || awgmRouteActive {
+		b.WriteString("  Маршрутизация работает через AWGM Route, но проверка сообщила о сбое\n")
+		return
+	}
+	if sbOn || sbActive {
+		b.WriteString("  Маршрутизация работает через sing-box, но проверка сообщила о сбое\n")
+		return
+	}
 	installed, _ := boolOrFalse(d, "installed")
 	running, _ := boolOrFalse(d, "running")
 	switch {
@@ -1051,6 +1123,8 @@ func impactFor(checkName string, d map[string]any, ns []NeighborSummary) string 
 		return "Интернет от этого не пропадает: VPN-туннели работают сами по себе. Но кнопки в приложении — «Починить», перезапуск VPN-туннеля, правка маршрутов — могут не сработать, пока связь с роутером не вернётся."
 	case "external_reach":
 		return "Через этот VPN-туннель сервисы не открываются: дело либо в самом VPN-туннеле, либо в правилах, которые через него ведут."
+	case "entware_space":
+		return "При нехватке места пакеты Entware, журналы и обновления агента не смогут сохраняться на накопитель."
 	case "dns_ru":
 		return dnsRuImpact
 	case "resolver_guard":
@@ -1095,6 +1169,8 @@ func diagnose(checkName string, d map[string]any, ns []NeighborSummary) string {
 		return "Список VPN-туннелей бот читает у панели роутера. Если она не отвечает — либо перезапускается, либо на роутере поменяли доступ к ней."
 	case "external_reach":
 		return diagnoseExternalReach(d, ns)
+	case "entware_space":
+		return "На накопителе закончилось свободное место (обычно из-за старых логов или кэша пакетов)."
 	case "dns_ru":
 		return dnsRuDiagnoseFor(ns)
 	case "resolver_guard":
@@ -1151,28 +1227,6 @@ func diagnoseDNS(d map[string]any, ns []NeighborSummary) string {
 		return fmt.Sprintf("%s идут через %s. Похоже на сбой самого VPN-туннеля или правила, а не поиска имён.", prefix, label)
 	}
 
-	// Если все упавшие endpoint'ы прибиты к одному ndms_name (= один туннель/интерфейс),
-	// а соседи живы — диагноз не про DNS, а про этот туннель.
-	if len(failedIfaces) == 1 && failedCount > 0 {
-		var iface string
-		for k := range failedIfaces {
-			iface = k
-		}
-		if neighborsAlive(ns) && len(ns) > 0 {
-			return fmt.Sprintf(
-				"Все молчащие серверы имён идут через один VPN-туннель — %s. Соседние VPN-туннели живы, значит интернет на месте. Скорее всего испортился именно он.",
-				iface)
-		}
-		if !neighborsAlive(ns) && len(ns) > 0 {
-			return fmt.Sprintf(
-				"Молчащие серверы имён идут через %s, и соседние VPN-туннели тоже не отвечают. Похоже, дело выше — в провайдере или самом роутере.",
-				iface)
-		}
-		return fmt.Sprintf(
-			"Все молчащие серверы имён идут через один VPN-туннель — %s. Похоже на сбой именно этого VPN-туннеля, а не поиска имён.",
-			iface)
-	}
-
 	if failedCount > 0 && failedCount < total {
 		return "Лежит часть серверов, остальные отвечают. Резолв в целом работает — это деградация, не полный отказ."
 	}
@@ -1214,11 +1268,13 @@ func diagnoseTunnel(d map[string]any, ns []NeighborSummary) string {
 	if strOrEmpty(d, "failure_kind") == "interface" {
 		parts = append(parts, "Интерфейс VPN-туннеля остановлен: проверьте его состояние в приложении.")
 	}
-	switch {
-	case !hasAge:
-		parts = append(parts, "Данные о последнем обмене ключами отсутствуют: неизвестно, когда VPN-туннель устанавливал связь.")
-	case age > 180:
-		parts = append(parts, fmt.Sprintf("Обмен ключами устарел (%s назад). Возможны простой VPN-туннеля или потеря связи; один возраст обмена ключами не доказывает отказ передачи данных.", humanAgeSec(age)))
+	if !isProxyTunnelType(strOrEmpty(d, "tunnel_type")) {
+		switch {
+		case !hasAge:
+			parts = append(parts, "Данные о последнем обмене ключами отсутствуют: неизвестно, когда VPN-туннель устанавливал связь.")
+		case age > 180:
+			parts = append(parts, fmt.Sprintf("Обмен ключами устарел (%s назад). Возможны простой VPN-туннеля или потеря связи; один возраст обмена ключами не доказывает отказ передачи данных.", humanAgeSec(age)))
+		}
 	}
 	if pc == "dead" {
 		parts = append(parts, "Настроенная проверка связи сообщает о сбое: её цель не отвечает. Это отдельный сигнал от обмена ключами.")
@@ -1248,6 +1304,16 @@ func diagnoseTunnel(d map[string]any, ns []NeighborSummary) string {
 }
 
 func diagnoseHydraRoute(d map[string]any) string {
+	awgmRouteOn, _ := boolOrFalse(d, "awgm_route_enabled")
+	awgmRouteActive, _ := boolOrFalse(d, "awgm_route_active")
+	sbOn, _ := boolOrFalse(d, "singbox_router_enabled")
+	sbActive, _ := boolOrFalse(d, "singbox_router_active")
+	if awgmRouteOn || awgmRouteActive {
+		return "Роутер настроен на маршрутизацию через AWGM Route, но проверка вернула ошибку — стоит проверить статус правил в панели роутера."
+	}
+	if sbOn || sbActive {
+		return "Роутер настроен на маршрутизацию через sing-box, но проверка вернула ошибку — проверьте правила в панели роутера."
+	}
 	installed, _ := boolOrFalse(d, "installed")
 	running, _ := boolOrFalse(d, "running")
 	switch {
@@ -1287,13 +1353,15 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 	case "hydraroute":
 		return adviseHydraRoute(d)
 	case "awg_manager", "awgmgr_api":
-		return "Само по себе это не мешает интернету. Откройте приложение — там на экране «Проверки» видно, вернулась ли связь с панелью роутера. Если не вернулась за полчаса, перезагрузите роутер."
+		return "Само по себе это не мешает интернету. Откройте приложение — там на экране «Диагностика» видно, вернулась ли связь с панелью роутера. Если не вернулась за полчаса, перезагрузите роутер."
 	case "external_reach":
 		return adviseExternalReach(d, ns)
+	case "entware_space":
+		return "Откройте приложение, раздел «Настройки» → «Роутер и агент», и очистите место на накопителе."
 	case "dns_ru":
 		return dnsRuAdvice
 	case "awgm_unstick":
-		return "Откройте линию в приложении: если конфиг выдан кабинетом — замените его, иначе пересоздайте линию."
+		return "Откройте VPN-туннель в приложении: если конфиг выдан кабинетом — замените его, иначе пересоздайте VPN-туннель."
 	case "bypass_leak":
 		// Про запасной -- только когда он и правда на связи.
 		if spare, ok := liveSpare(ns); ok {
@@ -1303,7 +1371,7 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 	case "resolver_guard":
 		switch {
 		case resolverGuardNoFallback(d):
-			return "Откройте приложение, экран «Проверки»: там видно, есть ли у роутера интернет. Если интернета нет — дело у провайдера. Если есть — напишите тому, кто настраивал DNS-сервер."
+			return "Откройте приложение, экран «Диагностика»: там видно, есть ли у роутера интернет. Если интернета нет — дело у провайдера. Если есть — напишите тому, кто настраивал DNS-сервер."
 		case resolverGuardForeignLeftover(d):
 			// Сторож меняет только текущие настройки и никогда их не сохраняет --
 			// это всё, что агент обещает. Если человек сохранил настройки в
@@ -1316,12 +1384,12 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 	if checkName == "agent_heartbeat" {
 		return routerOfflineAdvice
 	}
-	return "Откройте приложение — на экране «Сейчас» видно, что с роутером происходит."
+	return "Откройте приложение — на экране «Туннели» видно, что с роутером происходит."
 }
 
 func adviseDNS(d map[string]any, ns []NeighborSummary) string {
 	if allReachableDNSSuspect(d) {
-		return "Похоже, провайдер подменяет ответы на запросы имён. Откройте приложение, экран «VPN-туннели» — там видно, через какой VPN-туннель уходят эти запросы; их стоит увести в обход."
+		return "Похоже, провайдер подменяет ответы на запросы имён. Откройте приложение, экран «Туннели» — там видно, через какой VPN-туннель уходят эти запросы; их стоит увести в обход."
 	}
 
 	failed := mapsSlice(d, "endpoints_detail")
@@ -1344,11 +1412,11 @@ func adviseDNS(d map[string]any, ns []NeighborSummary) string {
 		label := humanTunnelLabelByNDMS(iface, ns)
 		name := humanTunnelNameByNDMS(iface, ns)
 		if neighborsAlive(ns) {
-			return fmt.Sprintf("Откройте приложение, экран «VPN-туннели», и найдите VPN-туннель %s — начните с его перезапуска.", label)
+			return fmt.Sprintf("Откройте приложение, экран «Туннели», и найдите VPN-туннель %s — начните с его перезапуска.", label)
 		}
-		return fmt.Sprintf("Откройте приложение, экран «Проверки»: там видно, работает ли интернет напрямую. Если напрямую работает, а через обход нет — дело в VPN-туннеле «%s».", name)
+		return fmt.Sprintf("Откройте приложение, экран «Диагностика»: там видно, работает ли интернет напрямую. Если напрямую работает, а через обход нет — дело в VPN-туннеле «%s».", name)
 	}
-	return "Подождите минуту — сервер имён мог не ответить разово. Если не вернётся, откройте приложение: на экране «Сейчас» видно общую картину."
+	return "Подождите минуту — сервер имён мог не ответить разово. Если не вернётся, откройте приложение: на экране «Туннели» видно общую картину."
 }
 
 func adviseTunnel(d map[string]any, ns []NeighborSummary) string {
@@ -1397,6 +1465,13 @@ func pingCheckIsDisabled(d map[string]any) bool {
 }
 
 func adviseHydraRoute(d map[string]any) string {
+	awgmRouteOn, _ := boolOrFalse(d, "awgm_route_enabled")
+	awgmRouteActive, _ := boolOrFalse(d, "awgm_route_active")
+	sbOn, _ := boolOrFalse(d, "singbox_router_enabled")
+	sbActive, _ := boolOrFalse(d, "singbox_router_active")
+	if awgmRouteOn || awgmRouteActive || sbOn || sbActive {
+		return "Откройте приложение, раздел «Маршруты», или напишите тому, кто настраивал роутер."
+	}
 	installed, _ := boolOrFalse(d, "installed")
 	running, _ := boolOrFalse(d, "running")
 	switch {
@@ -1405,7 +1480,7 @@ func adviseHydraRoute(d map[string]any) string {
 	case !running:
 		return "Умная маршрутизация остановлена. Обычно помогает перезагрузка роутера; если не помогла — напишите тому, кто его настраивал."
 	}
-	return "Откройте приложение, экран «VPN-туннели» — возможно, одно из правил ссылается на VPN-туннель, которого больше нет."
+	return "Откройте приложение, экран «Туннели» — возможно, одно из правил ссылается на VPN-туннель, которого больше нет."
 }
 
 // adviseExternalReach -- совет владельцу, а не оператору старой панели бота:
@@ -1415,12 +1490,12 @@ func adviseExternalReach(d map[string]any, ns []NeighborSummary) string {
 	failed := mapsSlice(d, "targets_failed")
 	total, _ := intOrZero(d, "targets_total")
 	if total > 0 && len(failed) == total && iface != "" {
-		return fmt.Sprintf("VPN-туннель %s не пропускает трафик наружу. Откройте приложение, экран «VPN-туннели», и нажмите «Починить» у этого VPN-туннеля.", iface)
+		return fmt.Sprintf("VPN-туннель %s не пропускает трафик наружу. Откройте приложение, экран «Туннели», и нажмите «Починить» у этого VPN-туннеля.", iface)
 	}
 	if len(ns) > 0 && !neighborsAlive(ns) {
-		return "Откройте приложение, экран «Проверки»: там видно, работает ли интернет напрямую. Если и напрямую наружу не выходит — дело у провайдера."
+		return "Откройте приложение, экран «Диагностика»: там видно, работает ли интернет напрямую. Если и напрямую наружу не выходит — дело у провайдера."
 	}
-	return "Откройте приложение, экран «VPN-туннели» — там видно, через какой VPN-туннель идёт трафик до этих сервисов."
+	return "Откройте приложение, экран «Туннели» — там видно, через какой VPN-туннель идёт трафик до этих сервисов."
 }
 
 // neighborsAlive returns true when at least one neighbor is in alive/ok status.
@@ -1556,6 +1631,8 @@ func checkCategory(name string) string {
 		return "bypass_leak"
 	case name == "awgm_unstick":
 		return "awgm_unstick"
+	case name == "entware_space":
+		return "entware_space"
 	}
 	return "generic"
 }
@@ -1835,23 +1912,23 @@ func unstickHeadline(d map[string]any) string {
 	ts := unstickTunnels(d)
 	switch len(ts) {
 	case 0:
-		return "Линия не поднимается"
+		return "VPN-туннель не поднимается"
 	case 1:
-		return fmt.Sprintf("Линия «%s» не поднимается", ts[0].name)
+		return fmt.Sprintf("VPN-туннель «%s» не поднимается", ts[0].name)
 	}
-	return "Несколько линий не поднимаются"
+	return "Несколько VPN-туннелей не поднимаются"
 }
 
 func writeUnstickWhatBroke(b *strings.Builder, d map[string]any) {
 	for _, u := range unstickTunnels(d) {
 		if u.flapping {
-			fmt.Fprintf(b, "«%s»: зависает снова и снова — за час выводил её %d %s, больше не трогаю. Похоже на сервер или конфиг.\n",
+			fmt.Fprintf(b, "«%s»: зависает снова и снова — за час выводил его %d %s, больше не трогаю. Похоже на сервер или конфиг.\n",
 				u.name, u.fixes, pluralTimes(u.fixes))
 			continue
 		}
-		tried := "перезапуск линии не помог"
+		tried := "перезапуск VPN-туннеля не помог"
 		if u.service {
-			tried = "перезапуск линии и awg-manager не помогли"
+			tried = "перезапуск VPN-туннеля и awg-manager не помогли"
 		}
 		fmt.Fprintf(b, "«%s»: %s.", u.name, tried)
 		if u.details != "" {

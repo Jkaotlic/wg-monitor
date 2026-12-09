@@ -12,9 +12,9 @@ import (
 
 func TestFormatUnstickFixed(t *testing.T) {
 	const (
-		restarted = "зависла в awg-manager — перезапустил, работает"
-		started   = "была включена, но не запустилась — запустил, работает"
-		stopped   = "была выключена, но не останавливалась — остановил"
+		restarted = "завис в awg-manager — перезапустил, работает"
+		started   = "был включён, но не запустился — запустил, работает"
+		stopped   = "был выключен, но не останавливался — остановил"
 	)
 	cases := []struct {
 		from  string
@@ -32,7 +32,7 @@ func TestFormatUnstickFixed(t *testing.T) {
 		{"starting", []string{"stop"}, "stopped", stopped},
 		{"broken", []string{"stop"}, "disabled", stopped},
 		{"broken", []string{"stop"}, "not_created", stopped},
-		{"broken", []string{"restart"}, "weird", "зависла в awg-manager — вывел из зависания"},
+		{"broken", []string{"restart"}, "weird", "завис в awg-manager — вывел из зависания"},
 	}
 	for _, c := range cases {
 		got := FormatUnstickFixed("home", wire.UnstickEvent{TunnelID: "nwg0", TunnelName: "Франкфурт", From: c.from, Steps: c.steps, To: c.to, Result: wire.UnstickFixed})

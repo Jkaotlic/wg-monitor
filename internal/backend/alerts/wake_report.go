@@ -116,6 +116,13 @@ func wakeCheckLabel(c wire.Check) string {
 		if unverified, _ := boolOrFalse(c.Details, "unverified"); unverified {
 			return wakeName("hydraroute") + " не удалось проверить"
 		}
+		awgmRouteOn, _ := boolOrFalse(c.Details, "awgm_route_enabled")
+		awgmRouteActive, _ := boolOrFalse(c.Details, "awgm_route_active")
+		sbOn, _ := boolOrFalse(c.Details, "singbox_router_enabled")
+		sbActive, _ := boolOrFalse(c.Details, "singbox_router_active")
+		if awgmRouteOn || awgmRouteActive || sbOn || sbActive {
+			return wakeName("hydraroute") + " не работает"
+		}
 		installed, read := boolOrFalse(c.Details, "installed")
 		if !read {
 			return wakeName("hydraroute") + " не удалось проверить"
@@ -140,6 +147,12 @@ func wakeCheckLabel(c wire.Check) string {
 			return "запасные DNS-серверы не снялись" // отвечает ли свой -- не знаем
 		}
 		return wakeName("resolver_guard") + " не отвечает"
+	case "entware_space":
+		return wakeName("entware_space") + " заканчивается"
+	case "awgm_unstick":
+		return wakeName("awgm_unstick") + " не поднимаются"
+	case "bypass_leak":
+		return "VPN-туннель не меняет адрес"
 	default:
 		return c.Name
 	}

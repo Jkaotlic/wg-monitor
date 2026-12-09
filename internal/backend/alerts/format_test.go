@@ -1218,7 +1218,10 @@ func assertSaysVPNTunnel(t *testing.T, what, got string) {
 	if strings.Contains(strings.ToLower(got), "лини") {
 		t.Errorf("%s: «линия» в тексте для владельца:\n%s", what, got)
 	}
-	if bareTunnelRe.MatchString(got) {
+	// Имя вкладки в приложении — «Туннели»; во всех остальных местах
+	// владелец должен видеть полную форму «VPN-туннель».
+	clean := strings.ReplaceAll(got, "«Туннели»", "")
+	if bareTunnelRe.MatchString(clean) {
 		t.Errorf("%s: голое «туннель» без «VPN-»:\n%s", what, got)
 	}
 }
@@ -1414,7 +1417,7 @@ func TestFormatHard_AwgmUnstickGaveUp(t *testing.T) {
 	}
 	got := FormatHard(HardArgs{Nickname: "home", CheckName: "awgm_unstick", ConsecFails: 3,
 		HardSince: time.Date(2026, 10, 9, 12, 5, 0, 0, time.UTC), Check: wire.Check{Name: "awgm_unstick", Status: "fail", Details: d}})
-	for _, want := range []string{"Линия «Франкфурт» не поднимается", "перезапуск линии и awg-manager не помогли",
+	for _, want := range []string{"VPN-туннель «Франкфурт» не поднимается", "перезапуск VPN-туннеля и awg-manager не помогли",
 		"awg-manager пишет: «Не запустился — перезапустите туннель»"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
@@ -1431,12 +1434,12 @@ func TestFormatHard_AwgmUnstickGaveUp(t *testing.T) {
 		map[string]any{"tunnel_id": "b", "name": "B", "status": "needs_start", "steps": []any{"start"}},
 	}}
 	got2 := FormatHard(HardArgs{Nickname: "home", CheckName: "awgm_unstick", Check: wire.Check{Name: "awgm_unstick", Status: "fail", Details: d2}})
-	if !strings.Contains(got2, "Несколько линий не поднимаются") || strings.Contains(got2, "пишет") ||
+	if !strings.Contains(got2, "Несколько VPN-туннелей не поднимаются") || strings.Contains(got2, "пишет") ||
 		!strings.Contains(got2, "«A»") || !strings.Contains(got2, "«B»") {
 		t.Errorf("two tunnels:\n%s", got2)
 	}
 	// ступени 2 не было (лимит раз в час) -- не врём, что её делали
-	if !strings.Contains(got2, "перезапуск линии не помог") {
+	if !strings.Contains(got2, "перезапуск VPN-туннеля не помог") {
 		t.Errorf("steps without service:\n%s", got2)
 	}
 }
@@ -1445,7 +1448,7 @@ func TestFormatRecovery_AwgmUnstick(t *testing.T) {
 	got := FormatRecovery(RecoveryArgs{Nickname: "home", CheckName: "awgm_unstick",
 		HardSince: time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC), RecoveredAt: time.Date(2026, 10, 9, 13, 0, 0, 0, time.UTC),
 		Check: wire.Check{Name: "awgm_unstick", Status: "ok", Details: map[string]any{"active": ""}}})
-	if !strings.Contains(got, "Зависшие линии снова в порядке") {
+	if !strings.Contains(got, "Зависшие VPN-туннели снова в порядке") {
 		t.Errorf("recovery:\n%s", got)
 	}
 }
@@ -1453,7 +1456,7 @@ func TestFormatRecovery_AwgmUnstick(t *testing.T) {
 func TestFormatHard_AwgmUnstickNoTunnels(t *testing.T) {
 	got := FormatHard(HardArgs{Nickname: "home", CheckName: "awgm_unstick",
 		Check: wire.Check{Name: "awgm_unstick", Status: "fail", Details: map[string]any{"reason": "gave_up", "tunnels": []any{}}}})
-	if !strings.Contains(got, "Линия не поднимается") || strings.Contains(got, "Несколько") {
+	if !strings.Contains(got, "VPN-туннель не поднимается") || strings.Contains(got, "Несколько") {
 		t.Errorf("no tunnels:\n%s", got)
 	}
 }
@@ -1464,8 +1467,8 @@ func TestFormatHard_AwgmUnstickFlapping(t *testing.T) {
 		"steps": []any{}, "flapping": true, "fixes": float64(3),
 	}}}
 	got := FormatHard(HardArgs{Nickname: "home", CheckName: "awgm_unstick", Check: wire.Check{Name: "awgm_unstick", Status: "fail", Details: d}})
-	for _, want := range []string{"Линия «Франкфурт» не поднимается",
-		"«Франкфурт»: зависает снова и снова — за час выводил её 3 раза, больше не трогаю. Похоже на сервер или конфиг."} {
+	for _, want := range []string{"VPN-туннель «Франкфурт» не поднимается",
+		"«Франкфурт»: зависает снова и снова — за час выводил его 3 раза, больше не трогаю. Похоже на сервер или конфиг."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -1485,5 +1488,46 @@ func TestPluralTimes(t *testing.T) {
 		if got := pluralTimes(n); got != want {
 			t.Errorf("%d: %q", n, got)
 		}
+	}
+}
+
+func TestFormatHard_EntwareSpaceAndProxyTunnelAndAWGMRoute(t *testing.T) {
+	space := FormatHard(HardArgs{
+		Nickname:  "home",
+		CheckName: "entware_space",
+		Check: wire.Check{
+			Name:    "entware_space",
+			Status:  "fail",
+			Details: map[string]any{"free_kb": 8192, "total_kb": 102400, "free_pct": 8, "low": true},
+		},
+	})
+	if !strings.Contains(space, "Заканчивается место на накопителе роутера") || !strings.Contains(space, "8.0 МБ") {
+		t.Fatalf("unexpected entware_space alert:\n%s", space)
+	}
+
+	proxy := FormatHard(HardArgs{
+		Nickname:  "home",
+		CheckName: "tunnel_sb0",
+		Check: wire.Check{
+			Name:    "tunnel_sb0",
+			Status:  "fail",
+			Details: map[string]any{"tunnel_name": "VLESS", "tunnel_type": "vless"},
+		},
+	})
+	if strings.Contains(proxy, "обмен ключами") {
+		t.Fatalf("proxy tunnel alert must not mention handshake:\n%s", proxy)
+	}
+
+	ar := FormatHard(HardArgs{
+		Nickname:  "home",
+		CheckName: "hydraroute",
+		Check: wire.Check{
+			Name:    "hydraroute",
+			Status:  "fail",
+			Details: map[string]any{"awgm_route_enabled": true, "awgm_route_active": false},
+		},
+	})
+	if !strings.Contains(ar, "AWGM Route") || strings.Contains(ar, "не установлен") {
+		t.Fatalf("hydraroute with awgm_route_enabled must name AWGM Route, not missing HydraRoute:\n%s", ar)
 	}
 }

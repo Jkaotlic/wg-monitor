@@ -171,16 +171,18 @@ export function RepairScreen({ routerID, checkName, lineName, onClose }) {
 
         {/* Текст идёт за состоянием: «пока чиню» на законченной починке --
             неправда, а экран, который врёт в мелочи, не верят и в крупном. */}
-        <div class="repair-calm">
-          <p class="repair-calm-title">
-            {running ? 'Пока чиню, интернет работает' : 'Интернет работал всё это время'}
-          </p>
-          <p class="repair-calm-text">
-            {running
-              ? 'Банки, госуслуги и обычные сайты идут напрямую и починки не ждут.'
-              : 'Банки, госуслуги и обычные сайты идут напрямую — их починка не касалась.'}
-          </p>
-        </div>
+        {!view.idle && !view.loading && (
+          <div class="repair-calm">
+            <p class="repair-calm-title">
+              {running ? 'Пока чиню, интернет работает' : 'Интернет работал всё это время'}
+            </p>
+            <p class="repair-calm-text">
+              {running
+                ? 'Банки, госуслуги и обычные сайты идут напрямую и починки не ждут.'
+                : 'Банки, госуслуги и обычные сайты идут напрямую — их починка не касалась.'}
+            </p>
+          </div>
+        )}
 
         {error ? <p class="repair-error">{error}</p> : null}
         {pollError ? <p class="repair-error">Не удалось узнать ход починки: {pollError}</p> : null}

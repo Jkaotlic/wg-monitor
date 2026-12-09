@@ -99,7 +99,7 @@ describe('«Сброс DNS»', () => {
     // Результат сброса доезжает до экрана любым исходом, а не только «ok».
     await act(async () => sheet.onResult({ status: 'partial', output: RESET }))
     await flush()
-    expect(root.textContent).toContain('Сброс прошёл не целиком')
+    expect(root.textContent).toContain('Добавление резерва прошло не целиком')
     expect(root.textContent).toContain('/opt/etc/wg-monitor/dns-before-1757600000.txt')
     // Второй сброс -- только после нового предпросмотра.
     expect(button(root, 'Добавить резервный DNS').disabled).toBe(true)

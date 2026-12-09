@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'preact/hooks'
-import { fetchTimeline } from '../api.js'
+import { fetchTimeline, fetchRouterOperations } from '../api.js'
 import { groupByDay } from '../events.js'
 import { incidentLine, groupIncidentsByDay, feedRows, dayTitle } from '../incidents.js'
+import { OperationsSection } from '../components/OperationsSection.jsx'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
 import { Quoted } from '../ui/Q.jsx'
 
@@ -23,6 +24,7 @@ function time(ts) {
 // час под заголовком «7 дней».
 export function EventsTab({ routerID, routerName }) {
   const [data, setData] = useState(null)
+  const [operations, setOperations] = useState([])
   const [error, setError] = useState(null)
   const [raw, setRaw] = useState(false)
   const [retrySeq, setRetrySeq] = useState(0)
@@ -45,6 +47,23 @@ export function EventsTab({ routerID, routerName }) {
     }
   }, [routerID, raw, retrySeq])
 
+  useEffect(() => {
+    if (raw) {
+      setOperations([])
+      return undefined
+    }
+    let current = true
+    setOperations([])
+    fetchRouterOperations(routerID)
+      .then((ops) => {
+        if (current) setOperations(ops?.operations ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [routerID, raw, retrySeq])
+
   if (error) {
     return (
       <div class="screen">
@@ -56,7 +75,7 @@ export function EventsTab({ routerID, routerName }) {
 
   return (
     <div class="screen">
-      <h1 class="screen-title">Что было</h1>
+      <h1 class="screen-title">История</h1>
       <p class="router-lastseen">
         <Quoted text={routerName ? `Роутер «${routerName}» · ${DAYS} дней` : `За ${DAYS} дней`} />
       </p>
@@ -80,17 +99,19 @@ export function EventsTab({ routerID, routerName }) {
         </button>
       </div>
 
-      {raw ? <RawFeed data={data} /> : <IncidentFeed data={data} />}
+      {raw ? <RawFeed data={data} /> : <IncidentFeed data={data} operations={operations} />}
     </div>
   )
 }
 
-function IncidentFeed({ data }) {
+function IncidentFeed({ data, operations = [] }) {
   const incidents = data.incidents ?? []
   const groups = groupIncidentsByDay(incidents, DAYS)
 
   return (
     <>
+      <OperationsSection operations={operations} />
+
       {data.truncated && (
         <p class="state">
           Событий за неделю оказалось больше, чем мы читаем за раз, — часть самого старого
@@ -141,7 +162,18 @@ function RawFeed({ data }) {
   const events = data.events ?? []
   const groups = groupByDay(events)
 
-  if (events.length === 0) return <p class="state">За неделю событий не записано.</p>
+  if (events.length === 0) {
+    return (
+      <>
+        {data.truncated && (
+          <p class="hint">
+            Запрошенное окно оказалось слишком большим — часть самых старых записей сюда не попала.
+          </p>
+        )}
+        <p class="state">За неделю событий не записано.</p>
+      </>
+    )
+  }
 
   return (
     <>

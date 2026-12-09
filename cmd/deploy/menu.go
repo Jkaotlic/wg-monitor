@@ -267,15 +267,15 @@ func mainMenuItems(_ bool, state *State) []menuItem {
 		{Key: "2", Title: "Проверить / обновить", Help: updateHelp},
 		{Key: "3", Title: "Роутеры", Help: "когда нажимать: добавить, переустановить, re-enroll или удалить агент на роутере"},
 		{Key: "4", Title: "Переезд на новый VPS", Help: "когда нажимать: backend уже новый, надо перепривязать старые роутеры через AWG Manager"},
-		{Key: "5", Title: "Doctor", Help: "когда нажимать: что-то не работает или нужно быстро проверить VPS и всех агентов"},
+		{Key: "5", Title: "Диагностика (Doctor)", Help: "когда нажимать: что-то не работает или нужно быстро проверить VPS и всех агентов"},
 		{Key: "6", Title: "Синхронизация с VPS", Help: "когда нажимать: wizard.toml пустой/старый, надо подтянуть список роутеров с backend"},
-		{Key: "7", Title: "Backups", Help: "when to use: encrypted nightly backups, password, secrets vault, restore"},
+		{Key: "7", Title: "Резервные копии", Help: "когда нажимать: шифрованные ночные бэкапы, пароль, хранилище секретов и восстановление"},
 		{Key: "8", Title: "Сервис", Help: "когда нажимать: ручная правка wizard.toml, known_hosts, legacy recovery"},
 	}
 	items = append(items[:7], append([]menuItem{{
 		Key:   "8",
-		Title: "Restore / Disaster Recovery",
-		Help:  "when to use: TG backup archive restore to current VPS or bootstrap a new VPS",
+		Title: "Восстановление (Disaster Recovery)",
+		Help:  "когда нажимать: восстановить архив бэкапа из Telegram на текущий или новый VPS",
 	}}, items[7:]...)...)
 	items[8].Key = "9"
 	return items
@@ -298,7 +298,7 @@ func routerMenuItems() []menuItem {
 		{Key: "2", Title: "Re-enroll / переустановить", Help: "когда нажимать: потерян token, переезд, сломан агент; выдаст новый token и заново выполнит bootstrap"},
 		{Key: "3", Title: "Удалить агента", Help: "когда нажимать: нужно снести wg-monitor с роутера или убрать ошибочную установку"},
 		{Key: "4", Title: "Показать роутеры", Help: "когда нажимать: быстро посмотреть, кого wizard знает локально"},
-		{Key: "5", Title: "Оживить (redeploy + backend URL)", Help: "когда нажимать: роутер офлайн после смены домена backend; по SSH чинит backend.url, накатывает свежий агент и рестартует"},
+		{Key: "5", Title: "Оживить (redeploy + backend URL)", Help: "когда нажимать: роутер офлайн после смены домена backend; по SSH (или через внешний HTTPS-адрес AWG Manager в приложении) чинит backend.url, накатывает свежий агент и рестартует"},
 	}
 }
 

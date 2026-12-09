@@ -56,6 +56,7 @@ type miniappFleetRevive struct {
 	// Пустая строка -- опроса ещё не было. Экран считает «N мин назад» от
 	// generated_at этого же ответа, а не от своих часов.
 	LastProbeAt string `json:"last_probe_at"`
+	LastJobID   string `json:"last_job_id,omitempty"`
 	// Auto -- поставлено авто-проходом по сохранённому паролю (v0.45), а не
 	// админом. Отмена та же.
 	Auto bool `json:"auto"`
@@ -127,7 +128,8 @@ type miniappFleetRouter struct {
 	// panelAddress, что у ссылки panel_url). Сводке парка самого адреса не
 	// нужно (TestMiniappFleetNeverLeaksRouterSecrets): листу оживления надо
 	// только решить, спрашивать ли его (bronya).
-	PanelAddressKnown bool `json:"panel_address_known"`
+	PanelAddressKnown      bool `json:"panel_address_known"`
+	PanelAddressReviveSafe bool `json:"panel_address_revive_safe"`
 	// Revive -- оживление агента; null, когда его не ставили. Без omitempty.
 	Revive *miniappFleetRevive `json:"revive"`
 	// RootPasswordSaved -- для роутера сохранён пароль root (v0.45). Только
@@ -309,6 +311,7 @@ func miniappFleetHandler(d Deps) http.HandlerFunc {
 			if i, ok := usersByID[a.ID]; ok {
 				row.Away, _, _ = miniappWakeWindow(d, &users[i], "self_update", now)
 				_, row.PanelAddressKnown = panelAddress(users[i].AWGMURL)
+				_, row.PanelAddressReviveSafe = revive.NormalizePanelURL(stringValue(users[i].AWGMURL))
 			}
 			for _, inc := range a.ActiveIncidents {
 				row.Incidents = append(row.Incidents, inc.CheckName)
@@ -456,6 +459,7 @@ func miniappFleetReviveFrom(v *revive.IntentView) *miniappFleetRevive {
 		Attempts:      v.Attempts,
 		LastErrorText: v.LastErrorText,
 		LastProbeText: v.LastProbeText,
+		LastJobID:     v.LastJobID,
 		Auto:          v.Auto,
 	}
 	if !v.LastProbeAt.IsZero() {

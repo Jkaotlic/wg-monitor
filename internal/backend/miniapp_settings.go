@@ -27,11 +27,12 @@ type miniappSettingsResp struct {
 	SilenceAfterSec int `json:"silence_after_sec"`
 	// OfflineAfterSec заполняется только у мобильных: у статичного «молчит» и
 	// «выключен» -- одно и то же событие, и второе число там было бы копией.
-	OfflineAfterSec  int    `json:"offline_after_sec,omitempty"`
-	AlertAfterFails  int    `json:"alert_after_fails"`
-	RecoveryAfterOKs int    `json:"recovery_after_oks"`
-	AgentVersion     string `json:"agent_version,omitempty"`
-	Mobile           bool   `json:"mobile,omitempty"`
+	OfflineAfterSec      int    `json:"offline_after_sec,omitempty"`
+	AlertAfterFails      int    `json:"alert_after_fails"`
+	NoisyAlertAfterFails int    `json:"noisy_alert_after_fails,omitempty"`
+	RecoveryAfterOKs     int    `json:"recovery_after_oks"`
+	AgentVersion         string `json:"agent_version,omitempty"`
+	Mobile               bool   `json:"mobile,omitempty"`
 	// Role -- кем этот человек приходится роутеру: "owner", "operator" или
 	// "admin". Экран рисует по ней кнопки, которых серверу иначе пришлось бы
 	// отказывать -- обслуживание (включая установку прошивки) открыто всем
@@ -94,11 +95,14 @@ func miniappRouterSettingsHandler(d Deps) http.HandlerFunc {
 			resp.OfflineAfterSec = int(policy.MobileOfflineAfter / time.Second)
 			// У мобильного порог тревоги свой: 4G-линия моргает сама по себе,
 			// и общий счёт провалов дал бы тревогу на каждом переезде.
-			if d.MobileFailThreshold > 0 {
+			if d.MobileFailThreshold > resp.AlertAfterFails {
 				resp.AlertAfterFails = d.MobileFailThreshold
 			}
 		} else {
 			resp.SilenceAfterSec = int(policy.StaticStaleAfter / time.Second)
+		}
+		if d.AlertPolicy.NoisyFailThreshold > resp.AlertAfterFails {
+			resp.NoisyAlertAfterFails = d.AlertPolicy.NoisyFailThreshold
 		}
 		if u.LastDeployedVersion != nil {
 			resp.AgentVersion = *u.LastDeployedVersion

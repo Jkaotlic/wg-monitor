@@ -492,7 +492,7 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 			}
 			cur.UserID, cur.TunnelID, cur.Policy = routerID, tid, req.Policy
 			if err := repo.Put(cur); err != nil {
-				writeJSONError(w, http.StatusInternalServerError, "settings not saved", "Не удалось сохранить правила автопочинки.")
+				writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "Не удалось сохранить правила автопочинки.")
 				return
 			}
 		} else if !req.Enabled {

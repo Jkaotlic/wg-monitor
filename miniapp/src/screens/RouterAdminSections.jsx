@@ -75,8 +75,7 @@ export function AdminRepairSections({ isAdmin = false, onOpenDNSReset, onOpenPac
             Открыть эталонный DNS
           </button>
           <p class="hint">
-            Заменить DNS-серверы роутера эталонными — сначала роутер проверит, что они отвечают, а экран
-            покажет, что изменится.
+            Добавить резервный или заменить встроенные DNS-серверы роутера эталонными (если включён HydraRoute DNS или сторонний DNS в Entware, настройки правятся там).
           </p>
         </Section>
       )}
@@ -96,7 +95,7 @@ export function AdminSettingsSections({ routerID, isAdmin = false, openSheet, on
             Открыть настройки агента
           </button>
           <p class="hint">
-            Как часто роутер отчитывается, адрес и логин его панели, что агенту разрешено делать
+            Как часто роутер отчитывается, локальный адрес панели для агента и её логин, что агенту разрешено делать
             с устройством. Изменение перезапускает агента.
           </p>
         </Section>
@@ -110,8 +109,8 @@ export function AdminSettingsSections({ routerID, isAdmin = false, openSheet, on
             Открыть подключение агента
           </button>
           <p class="hint">
-            Адрес панели awg-manager, SSH, способ раскатки и MAC роутера — как сервер добирается
-            до этого роутера.
+            Внешний HTTPS-адрес панели awg-manager, SSH, способ раскатки и MAC роутера — как сервер добирается
+            до этого роутера при оживлении и обслуживании.
           </p>
         </Section>
       )}

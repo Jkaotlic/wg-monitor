@@ -231,7 +231,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
             {mode === 'catalog' && (
               <>
                 {catalog.busy && <p class="state">Читаем каталог роутера…</p>}
-                {catalog.error && <ErrorLine text={catalog.error} busy={catalog.busy} onRetry={openCatalog} />}
+                {catalog.error && <ErrorLine text={catalog.error} busy={catalog.busy} onRetry={loadCatalog} />}
                 {catalog.result && catalog.result.status !== 'ok' && (
                   <p class="state state-error">{agentReplyText(catalog.result, 'Роутер не отдал каталог — попробуйте ещё раз через минуту.')}</p>
                 )}

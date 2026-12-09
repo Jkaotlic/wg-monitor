@@ -47,6 +47,13 @@ export function thresholdRows(settings) {
       value: checksCount(settings.alert_after_fails),
     })
   }
+  if (settings.noisy_alert_after_fails) {
+    rows.push({
+      key: 'noisy_alert',
+      title: 'Тревога по шумным проверкам (DNS)',
+      value: checksCount(settings.noisy_alert_after_fails),
+    })
+  }
   if (settings.recovery_after_oks) {
     rows.push({
       key: 'recovery',
@@ -164,6 +171,7 @@ export function pingRows(tunnels) {
     return {
       key: t.tunnel_id,
       tunnelID: t.tunnel_id,
+      tunnelType: t.tunnel_type || '',
       title: t.name || t.tunnel_id,
       code: t.tunnel_id,
       value,

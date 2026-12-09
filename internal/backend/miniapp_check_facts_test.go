@@ -404,4 +404,12 @@ func TestMiniappCheckFactsFrom_HydraClientRoutesAndAutolist(t *testing.T) {
 	if ar == nil || !ar.AWGMRouteActive || ar.AWGMRouteRules == nil || *ar.AWGMRouteRules != 12 {
 		t.Fatalf("expected awgm_route_active=true and awgm_route_rules=12, got %+v", ar)
 	}
+	sbOnly := miniappCheckFactsFrom("hydraroute", `{"singbox_router_active":true}`)
+	if sbOnly == nil || !sbOnly.SingboxRouterActive {
+		t.Fatalf("expected non-nil facts when only singbox_router_active=true, got %+v", sbOnly)
+	}
+	arEnabled := miniappCheckFactsFrom("hydraroute", `{"awgm_route_enabled":true,"awgm_route_mode":"tproxy","awgm_route_version":"1.2.3","singbox_router_enabled":true}`)
+	if arEnabled == nil || !arEnabled.AWGMRouteEnabled || arEnabled.AWGMRouteMode != "tproxy" || arEnabled.AWGMRouteVersion != "1.2.3" || !arEnabled.SingboxRouterEnabled {
+		t.Fatalf("expected awgm_route_enabled/mode/version and singbox_router_enabled, got %+v", arEnabled)
+	}
 }

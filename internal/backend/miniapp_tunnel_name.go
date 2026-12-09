@@ -14,10 +14,31 @@ import (
 // видит экран VPN-туннелей. Чужого роутера и незнакомой проверки здесь нет:
 // подставить чужое имя хуже, чем идентификатор. Не нашлось -- пустая строка.
 func miniappTunnelNameForCheck(d Deps, routerID int64, check string) string {
+	name, _ := miniappTunnelMetaForCheck(d, routerID, check)
+	return name
+}
+
+// miniappTunnelMetaForCheck returns the human tunnel name and type for
+// tunnel_<id> from the router's recent events.
+func miniappTunnelMetaForCheck(d Deps, routerID int64, check string) (string, string) {
 	if !strings.HasPrefix(check, miniappTunnelPrefix) {
-		return ""
+		return "", ""
 	}
-	return miniappTunnelNames(d, routerID)[check]
+	if d.DB == nil {
+		return "", ""
+	}
+	row, ok, err := d.DB.Events().LatestEvent(routerID, check)
+	if err != nil || !ok {
+		return "", ""
+	}
+	if time.Since(row.TS) > miniappEventsWindow {
+		return "", ""
+	}
+	tu, ok := miniappTunnelFromEvent(row)
+	if !ok {
+		return "", ""
+	}
+	return strings.TrimSpace(tu.Name), strings.TrimSpace(tu.TunnelType)
 }
 
 // miniappTunnelNames -- имена VPN-туннелей роутера по имени проверки, одним

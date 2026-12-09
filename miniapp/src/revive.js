@@ -60,10 +60,15 @@ export function reviveState(router, fleet) {
   return s
 }
 
+export function panelAddressUnsafeForRevive(router) {
+  return router?.panel_address_known === true && router?.panel_address_revive_safe === false
+}
+
 function reviveStateBare(router, fleet) {
   const r = router?.revive ?? null
   const on = enabled(fleet)
-  const canStart = on && isAway(router)
+  const canStart = on && isAway(router) && !panelAddressUnsafeForRevive(router)
+  const lastJobId = trimmed(r?.last_job_id)
   switch (r?.status) {
     case 'waiting': {
       const ago = probeAgo(r, fleet?.generated_at)
@@ -74,21 +79,21 @@ function reviveStateBare(router, fleet) {
         const last = trimmed(r.last_error_text)
         text += ` · ${tries} ${pluralRu(tries, 'попытка', 'попытки', 'попыток')}${last ? `, прошлая: ${last}` : ''}`
       }
-      return { tone: 'warn', text, canRevive: false, canCancel: on }
+      return { tone: 'warn', text, canRevive: false, canCancel: on, lastJobId }
     }
     case 'running':
       // Установка уже идёт на роутере: отмена посреди неё оставила бы роутер
       // без агента вовсе, поэтому кнопки нет.
-      return { tone: 'sig', text: 'оживляется…', canRevive: false, canCancel: false }
+      return { tone: 'sig', text: 'оживляется…', canRevive: false, canCancel: false, lastJobId }
     case 'done':
-      return { tone: 'ok', text: 'ожил', canRevive: canStart, canCancel: false }
+      return { tone: 'ok', text: 'ожил', canRevive: canStart, canCancel: false, lastJobId }
     case 'failed':
-      return { tone: 'danger', text: `не вышло: ${trimmed(r.last_error_text) || 'причина не названа'}`, canRevive: canStart, canCancel: false }
+      return { tone: 'danger', text: `не вышло: ${trimmed(r.last_error_text) || 'причина не названа'}`, canRevive: canStart, canCancel: false, lastJobId }
     case 'expired':
-      return { tone: 'warn', text: 'срок истёк', canRevive: canStart, canCancel: false }
+      return { tone: 'warn', text: 'срок истёк', canRevive: canStart, canCancel: false, lastJobId }
     default:
       // Нет намерения или его отменили: говорить нечего.
-      return { tone: 'ok', text: '', canRevive: canStart, canCancel: false }
+      return { tone: 'ok', text: '', canRevive: canStart, canCancel: false, lastJobId }
   }
 }
 
@@ -158,8 +163,8 @@ const ERROR_TEXT = {
   confirm_mismatch: 'Имя роутера набрано неверно — оживление не поставлено.',
   revive_disabled: REVIVE_NOT_CONFIGURED,
   no_awgm_url: 'У роутера не записан адрес панели — укажите его.',
-  invalid_awgm_url: 'Нужен внешний адрес панели с https — например, имя KeenDNS. Локальные адреса не подходят.',
-  awgm_url_already_set: 'Адрес панели у роутера уже записан. Поменять его можно в веб-дашборде.',
+  invalid_awgm_url: 'Нужен внешний HTTPS-адрес панели роутера — например, имя KeenDNS. Локальные адреса не подходят.',
+  awgm_url_already_set: `Адрес панели у роутера уже записан. Поменять его можно в ${placeText('agentConn')}.`,
   no_credentials: 'Нужен пароль root роутера.',
   agent_alive: 'Агент на роутере отвечает — оживлять нечего.',
   not_found: 'Роутер не найден — закройте экран и откройте заново.',

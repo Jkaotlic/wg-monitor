@@ -71,7 +71,7 @@ export function CabinetIssue({ routerID, asleep, pending, perms, openSheet, onIs
           res.status === 'ok'
             ? `Конфиг выпущен и импортирован как «${name}». Он появится в списке VPN-туннелей.`
             : res.status === 'partial'
-              ? firstAgentLine(res.output) || `Конфиг импортирован как «${name}», но в политику HydraRoute сам не встал — проверьте «Маршруты».`
+              ? firstAgentLine(res.output) || `Конфиг импортирован как «${name}», но в правила HydraRoute Neo сам не встал — проверьте «Маршруты».`
               : agentReplyText(res, 'Роутер не принял конфиг — попробуйте ещё раз через минуту.'),
         )
         if (imported) onIssued?.()
@@ -80,13 +80,13 @@ export function CabinetIssue({ routerID, asleep, pending, perms, openSheet, onIs
       }
       setPhase('done')
       setPollLost(true)
-      setOutcome('Конфиг выпущен, но роутер пока не подтвердил импорт. Откройте экран VPN-туннелей позже.')
+      setOutcome('Конфиг выпущен, но роутер пока не подтвердил импорт. Откройте вкладку «Туннели» позже.')
     } catch (err) {
       if (!alive.current) return
       if (queued) {
         setPhase('done')
         setPollLost(true)
-        setOutcome('Конфиг выпущен, но ответ о проверке потерялся — загляните в «VPN-туннели» позже.')
+        setOutcome('Конфиг выпущен, но ответ о проверке потерялся — загляните во вкладку «Туннели» позже.')
         return
       }
       const failure = issueFailure(err, perms, pending.provider)

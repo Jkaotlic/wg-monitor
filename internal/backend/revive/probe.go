@@ -18,7 +18,7 @@ import (
 )
 
 // ProbeTimeout -- сколько ждём ответа панели за один опрос.
-const ProbeTimeout = 10 * time.Second
+const ProbeTimeout = 15 * time.Second
 
 // Исходы опроса, которые не являются состоянием панели (awgmstate.*) и
 // нужны воркеру (Task 5+), чтобы не путать их с молчанием роутера.
@@ -136,8 +136,11 @@ func (p *Prober) Probe(ctx context.Context, awgmURL string) string {
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	switch resp.StatusCode {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	if resp.StatusCode >= 500 {
+		return awgmstate.Offline
+	}
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound) && strings.Contains(ct, "text/html") {
 		return awgmstate.Offline
 	}
 	return awgmstate.Reachable

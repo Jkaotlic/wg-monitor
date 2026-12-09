@@ -219,11 +219,12 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
         action: 'dns_reset',
         args: { dry_run: false, mode, plan_id: prepared.id },
         buttonLabel: applyLabel,
+        commandLabel: additive ? 'добавление резервного DNS' : 'сброс DNS',
         danger: true,
         asleep,
         confirmPhrase: routerName || '',
         onResult: (res) => {
-          const parsedReset = parseReset(res)
+          const parsedReset = { ...parseReset(res), additive }
           setReset(parsedReset)
           const seq = ++resetSeq.current
           const snapMs = snapshotResetAt(parsedReset.snapshot)
@@ -273,7 +274,7 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
               </Section>
             )}
             <Section title="Что изменится">
-              <p class="hint">{additive ? 'Роутер проверит резервный DNS и сохранит все действующие серверы.' : T.intro}</p>
+              <p class="hint">{additive ? 'Роутер проверит резервный DNS Cloudflare (1.0.0.1) и сохранит все действующие серверы.' : T.intro}</p>
               <button type="button" class="btn btn-ghost btn-wide" disabled={preview.busy} onClick={askPreview}>
                 {preview.busy ? 'Спрашиваем роутер…' : T.previewButton}
               </button>
@@ -321,8 +322,8 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
             </Section>
 
             {reset && (
-              <Section title="После сброса">
-                <p class={`state${reset.status === 'ok' && reset.snapshot ? '' : ' state-error'}`}>{doneText(reset)}</p>
+              <Section title={reset.additive ? 'После добавления резерва' : 'После сброса'}>
+                <p class={`state${reset.status === 'ok' && reset.snapshot ? '' : ' state-error'}`}>{doneText(reset, { additive: Boolean(reset.additive) })}</p>
                 {(reset.status !== 'err' || reset.unreachable) && <ProbeList probes={reset.probes} />}
                 {reset.status !== 'err' && (
                   <div class="card card-rows">

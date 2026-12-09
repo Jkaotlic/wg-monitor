@@ -144,7 +144,7 @@ func (d *routerDoctor) warnMultipleDefaults(ctx context.Context, defaults []awgm
 	if activeLabel != "" {
 		msg += "; живой: " + activeLabel
 	}
-	msg += ". Сними default с лишних (🎛 Туннели), иначе проверка выхода и привязка правил могут смотреть не на тот туннель"
+	msg += ". Сними default с лишних (вкладка «Туннели»), иначе проверка выхода и привязка правил могут смотреть не на тот туннель"
 	d.warn("default route conflict", msg)
 }
 

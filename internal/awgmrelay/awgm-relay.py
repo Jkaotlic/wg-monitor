@@ -250,6 +250,12 @@ def ensure_terminal(op, cfg):
         request(op, cfg, "POST", "/api/terminal/install")
     if not data.get("running"):
         request(op, cfg, "POST", "/api/terminal/start")
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
+            env = request(op, cfg, "GET", "/api/terminal/status")
+            if (env.get("data") or {}).get("running"):
+                return
+            getattr(time, "sleep", lambda _: None)(0.5)
 
 def ws_target(cfg):
     parsed = urllib.parse.urlparse(base_url(cfg))
@@ -331,6 +337,25 @@ def ws_connect(cfg, jar):
     raw.settimeout(1.0)
     return raw
 
+def ws_connect_with_retry(cfg, jar, attempts=3):
+    last_err = None
+    for idx in range(max(1, attempts)):
+        try:
+            return ws_connect(cfg, jar)
+        except RelayError as e:
+            msg = str(e)
+            if _AWGM_AUTH_HTTP.match(msg) or "public destination" in msg or "TLS certificate" in msg or "public AWG Manager" in msg:
+                raise
+            last_err = e
+        except (OSError, ssl.SSLError) as e:
+            if isinstance(e, ssl.SSLCertVerificationError):
+                raise
+            last_err = e
+        if idx + 1 < attempts:
+            getattr(time, "sleep", lambda _: None)(1.0)
+    raise last_err
+
+
 def ws_send(sock, opcode, payload):
     if isinstance(payload, str):
         payload = payload.encode("utf-8")
@@ -397,6 +422,24 @@ def ws_recv(sock):
 
 def send_input(sock, text):
     ws_send(sock, 0x2, b"0" + text.encode("utf-8"))
+
+def send_input_chunked(sock, text, chunk_size=1024):
+    if len(text) <= chunk_size:
+        send_input(sock, text)
+        return
+    buf = ""
+    for line in text.splitlines(keepends=True):
+        if len(buf) + len(line) > chunk_size and buf:
+            send_input(sock, buf)
+            buf = ""
+            getattr(time, "sleep", lambda _: None)(0.02)
+        while len(line) > chunk_size:
+            send_input(sock, line[:chunk_size])
+            line = line[chunk_size:]
+            getattr(time, "sleep", lambda _: None)(0.02)
+        buf += line
+    if buf:
+        send_input(sock, buf)
 
 def send_resize(sock, cols=120, rows=40):
     ws_send(sock, 0x2, b"1" + json.dumps({"columns": cols, "rows": rows}, separators=(",", ":")).encode("ascii"))
@@ -890,7 +933,6 @@ def run_deferred_bootstrap(cfg, cfg_path):
     arch = (data.get("goArch") or "").strip()
     if not arch:
         raise RelayError("AWG Manager system_info did not report goArch")
-    print("__WG_STEP__ arch_detected " + normalize_arch(arch))
     two_phase = deferred_agent_needs_two_phase(agent)
     if two_phase:
         raw_token = new_deferred_agent_raw_token()
@@ -910,10 +952,11 @@ def run_deferred_bootstrap(cfg, cfg_path):
     sock = None
     bootstrap_started_at = time.time()
     try:
-        sock = ws_connect(cfg, jar)
+        sock = ws_connect_with_retry(cfg, jar)
         ws_send(sock, 0x1, '{"AuthToken":""}')
         send_resize(sock)
         login_terminal(sock, cfg)
+        print("__WG_STEP__ arch_detected " + normalize_arch(arch), flush=True)
         run_bootstrap(sock, {**cfg, "bootstrap_script": script})
         if two_phase:
             commit_existing_agent_token_hash(nick, raw_token)
@@ -978,7 +1021,6 @@ def run_install_bootstrap(cfg):
     if not raw_arch:
         raise RelayError("AWG Manager system_info did not report goArch")
     arch = normalize_arch(raw_arch)
-    print("__WG_STEP__ arch_detected " + arch)
     asset = "wg-monitor-agent-linux-" + arch
     expected_sha = (checksums.get(asset) or "").strip()
     if not expected_sha:
@@ -988,10 +1030,11 @@ def run_install_bootstrap(cfg):
     ensure_terminal(op, cfg)
     sock = None
     try:
-        sock = ws_connect(cfg, jar)
+        sock = ws_connect_with_retry(cfg, jar)
         ws_send(sock, 0x1, '{"AuthToken":""}')
         send_resize(sock)
         login_terminal(sock, cfg)
+        print("__WG_STEP__ arch_detected " + arch, flush=True)
         run_bootstrap(sock, {**cfg, "bootstrap_script": script})
     finally:
         if sock is not None:
@@ -1032,15 +1075,26 @@ def login_terminal(sock, cfg):
     mark = 0  # вывод до последнего нашего ввода уже разобран
     sent_user = False
     sent_password = False
-    deadline = time.time() + 8
+    idle_timeouts = 0
+    nudged = False
+    deadline = time.time() + 20
     while time.time() < deadline:
         try:
             text = ws_recv(sock)
         except socket.timeout:
+            idle_timeouts += 1
             if not sent_user and not sent_password:
-                print("__WG_STEP__ terminal_connected")
-                return out
+                # KeenDNS cloud relay can take >1s for the initial login banner.
+                # Only nudge with an empty newline after repeated silence, never on the first 1s timeout.
+                if idle_timeouts >= 4 and not nudged:
+                    nudged = True
+                    send_input(sock, "\n")
+                elif idle_timeouts >= 8:
+                    out = append_shell_output(out, confirm_shell(sock))
+                    print("__WG_STEP__ terminal_connected", flush=True)
+                    return out
             continue
+        idle_timeouts = 0
         out = append_shell_output(out, text)
         recent = out[mark:]
         if sent_password and login_refused(recent):
@@ -1067,15 +1121,16 @@ def login_terminal(sock, cfg):
             sent_password = True
             mark = len(out)
         elif action == "shell":
-            print("__WG_STEP__ terminal_connected")
+            print("__WG_STEP__ terminal_connected", flush=True)
             return out
     if sent_user or sent_password:
         # Вход начат, но приглашение оболочки не опознано. Прежде тут молча
         # возвращались и слали скрипт вслепую; теперь спрашиваем оболочку
         # безобидной командой и шлём скрипт, только если она ответила.
         out = append_shell_output(out, confirm_shell(sock))
-        print("__WG_STEP__ terminal_connected")
-    return out
+        print("__WG_STEP__ terminal_connected", flush=True)
+        return out
+    raise RelayError("awgm terminal did not present login or shell prompt")
 
 def confirm_shell(sock):
     send_input(sock, SHELL_PROBE_COMMAND)
@@ -1100,8 +1155,15 @@ def run_bootstrap(sock, cfg):
     max_marker_line = len(MARKER) + 4
     payload = (
         "rc=0\n(\n"
+        "PATH=\"/opt/sbin:/opt/bin:${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}\"\n"
+        "export PATH\n"
         "umask 077\n"
-        "bootstrap=$(mktemp /tmp/wg-monitor-bootstrap.XXXXXX) || exit 1\n"
+        "if command -v mktemp >/dev/null 2>&1; then\n"
+        "  bootstrap=$(mktemp /tmp/wg-monitor-bootstrap.XXXXXX) || exit 1\n"
+        "else\n"
+        "  bootstrap=\"/tmp/wg-monitor-bootstrap.$$\"\n"
+        "  (set -C; : > \"$bootstrap\") 2>/dev/null || exit 1\n"
+        "fi\n"
         "trap 'rm -f \"$bootstrap\"' EXIT\n"
         "trap 'exit 1' HUP INT TERM\n"
         "chmod 600 \"$bootstrap\" || exit 1\n"
@@ -1112,7 +1174,7 @@ def run_bootstrap(sock, cfg):
         + ") || rc=$?\n"
         + "printf '__WG_MONITOR_''DONE__%d\\n' \"$rc\"\n"
     )
-    send_input(sock, payload)
+    send_input_chunked(sock, payload)
     pending = ""
     output_bytes = 0
     deadline = time.time() + 900
@@ -1274,7 +1336,7 @@ def main():
             print(JSON_MARKER + json.dumps(env, separators=(",", ":")))
             return
         ensure_terminal(op, cfg)
-        sock = ws_connect(cfg, jar)
+        sock = ws_connect_with_retry(cfg, jar)
         ws_send(sock, 0x1, '{"AuthToken":""}')
         send_resize(sock)
         login_terminal(sock, cfg)

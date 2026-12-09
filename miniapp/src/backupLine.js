@@ -83,8 +83,8 @@ export function backupLine(fleet, opts = {}) {
     if (running(s)) return `${label} бэкап сейчас делается`
     return [label === 'малый' ? 'малый' : 'полный', sizeText(s.size_bytes), where].filter(Boolean).join(' ')
   }
-  parts.push(kind('малый', small, small.telegram === 'ok' ? 'ушёл в Telegram' : 'на диске Pi'))
-  parts.push(full.last_run_at ? kind('полный', full, full.offsite === 'ok' ? 'на сервер' : 'на диске Pi') : 'полный ещё не делался')
+  parts.push(kind('малый', small, small.telegram === 'ok' ? 'ушёл в Telegram' : 'на сервере'))
+  parts.push(full.last_run_at ? kind('полный', full, full.offsite === 'ok' ? 'во внешнем хранилище' : 'на сервере') : 'полный ещё не делался')
   if (verify.last_run_at && verify.ok) {
     const day = whenText(verify.last_run_at, opts).replace(/,? \d{2}:\d{2}$/, '')
     if (day) parts.push(`проверка восстановления ${day}`)

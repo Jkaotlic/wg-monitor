@@ -20,7 +20,12 @@ import (
 )
 
 // ndmcTimeout bounds one ndmc call: a hung ndmc must not stall the loop.
-const ndmcTimeout = 15 * time.Second
+const (
+	ndmcTimeout         = 15 * time.Second
+	idleOpkgDNSOverride = "opkg dns-override"
+)
+
+var errOpkgDNSOverride = errors.New("opkg dns-override active")
 
 // SwitchTimeout bounds the ndmc sequence of one switch. The sequence runs on
 // a context detached from the loop's: a shutdown must not cut a switch
@@ -274,6 +279,14 @@ func (w *Watcher) Tick(ctx context.Context) {
 //     proves — and acts only if it proves none.
 func (w *Watcher) init(ctx context.Context) bool {
 	lines, err := w.readUpstreams(ctx)
+	if errors.Is(err, errOpkgDNSOverride) {
+		p, _ := w.load()
+		w.saved = p
+		w.ready = true
+		w.goIdle(p.LastSwitch, idleOpkgDNSOverride)
+		w.log.Info("dns watchdog: opkg dns-override is active — router manages DNS via Entware (hrdns/AdGuardHome/dnscrypt), leaving dns-proxy untouched")
+		return true
+	}
 	if err != nil {
 		w.log.Warn("dns watchdog: cannot read running-config — mode unknown, not acting", "err", err)
 		return false
@@ -356,6 +369,11 @@ func (w *Watcher) refreshOwnRecord(p persisted) persisted {
 func (w *Watcher) reconcile(ctx context.Context) bool {
 	p := w.saved
 	lines, err := w.readUpstreams(ctx)
+	if errors.Is(err, errOpkgDNSOverride) {
+		w.goIdle(p.LastSwitch, idleOpkgDNSOverride)
+		w.log.Info("dns watchdog: opkg dns-override is active — skipping reconcile")
+		return false
+	}
 	if err != nil {
 		w.log.Warn("dns watchdog: unproven mode — running-config unreadable, retrying next tick", "pending", p.Pending, "err", err)
 		return false
@@ -441,6 +459,11 @@ func (w *Watcher) cleanupStep(ctx context.Context, probeOK bool) {
 	sctx, cancel := switchContext(ctx)
 	defer cancel()
 	lines, err := w.readUpstreams(sctx)
+	if errors.Is(err, errOpkgDNSOverride) {
+		w.goIdle(w.saved.LastSwitch, idleOpkgDNSOverride)
+		w.log.Info("dns watchdog: opkg dns-override is active — leaving dns-proxy untouched")
+		return
+	}
 	if err != nil {
 		w.log.Warn("dns watchdog: cleanup — running-config unreadable, retrying next tick", "err", err)
 		return
@@ -475,6 +498,10 @@ func (w *Watcher) cleanupStep(ctx context.Context, probeOK bool) {
 // recheckIdle leaves idle once the own-resolver line appears.
 func (w *Watcher) recheckIdle(ctx context.Context) bool {
 	lines, err := w.readUpstreams(ctx)
+	if errors.Is(err, errOpkgDNSOverride) {
+		w.log.Debug("dns watchdog: still idle — opkg dns-override active")
+		return false
+	}
 	if err != nil {
 		w.log.Warn("dns watchdog: cannot read running-config", "err", err)
 		return false
@@ -515,6 +542,11 @@ func (w *Watcher) logNoSwitch(st State, d Decision, probeErr error, now time.Tim
 func (w *Watcher) toFallback(ctx context.Context, prev State, now time.Time, probeErr error) {
 	hold := observe(prev, false) // the state if the switch does not happen
 	lines, err := w.readUpstreams(ctx)
+	if errors.Is(err, errOpkgDNSOverride) {
+		w.goIdle(prev.LastSwitch, idleOpkgDNSOverride)
+		w.log.Info("dns watchdog: opkg dns-override became active — leaving dns-proxy untouched, idle")
+		return
+	}
 	if err != nil {
 		w.st = hold
 		w.log.Error("dns watchdog: own resolver down, but running-config is unreadable — switch postponed",
@@ -650,6 +682,11 @@ func (w *Watcher) toFallback(ctx context.Context, prev State, now time.Time, pro
 func (w *Watcher) toPrimary(ctx context.Context, prev State, now time.Time) {
 	hold := observe(prev, true)
 	lines, err := w.readUpstreams(ctx)
+	if errors.Is(err, errOpkgDNSOverride) {
+		w.goIdle(prev.LastSwitch, idleOpkgDNSOverride)
+		w.log.Info("dns watchdog: opkg dns-override became active — leaving dns-proxy untouched, idle")
+		return
+	}
 	if err != nil {
 		w.st = hold
 		w.log.Error("dns watchdog: own resolver answers again, but running-config is unreadable — return postponed", "err", err)
@@ -859,6 +896,9 @@ func (w *Watcher) readUpstreams(ctx context.Context) ([]string, error) {
 	// в idle и стирал запись о запасных строках.
 	if strings.TrimSpace(string(out)) == "" {
 		return nil, errors.New("show running-config: empty output")
+	}
+	if keenetic.HasOpkgDNSOverride(string(out)) {
+		return nil, errOpkgDNSOverride
 	}
 	return actions.ParseDNSProxyUpstreams(string(out)), nil
 }

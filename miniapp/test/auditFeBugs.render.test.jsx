@@ -319,6 +319,35 @@ describe('FE-MED-01 behavioral fixes across screens & hooks', () => {
     root.remove()
   })
 
+  it('RouteAddScreen retries catalog loading via loadCatalog instead of reverting to step 1', async () => {
+    mocks.pollHandlers.push(
+      () => Promise.reject(new ApiError(500, 'err', '500')),
+      () => Promise.resolve({ status: 'ok', output: JSON.stringify({ templates: [{ id: 'yt', name: 'YouTube', dns: ['youtube.com'] }], skipped: 0 }) }),
+    )
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    await act(async () => {
+      render(
+        <RouteAddScreen
+          routerID={7}
+          asleep={false}
+          snapshot={{ tunnels: [{ id: 'nwg1', name: 'de', type: 'managed', enabled: true, status: 'running' }], hr_neo: { installed: true, running: true } }}
+          openSheet={() => {}}
+          onClose={() => {}}
+        />,
+        root,
+      )
+    })
+    await act(async () => { root.querySelector('.list-row')?.click() })
+    await flush()
+    expect(btn(root, 'Повторить')).toBeTruthy()
+    await act(async () => btn(root, 'Повторить').click())
+    await flush()
+    expect(root.textContent).toContain('YouTube')
+    render(null, root)
+    root.remove()
+  })
+
   it('RouteAddScreen shows explicit parse error if route_add_plan output is broken JSON', async () => {
     mocks.pollHandlers.push(
       () => Promise.resolve({ status: 'ok', output: JSON.stringify({ templates: [{ id: 'yt', name: 'YouTube', dns: ['youtube.com'] }], skipped: 0 }) }),

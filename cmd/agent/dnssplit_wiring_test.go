@@ -202,3 +202,39 @@ func TestReadActiveDNSViaDetectsHRDNSOnOverride(t *testing.T) {
 		t.Fatalf("eps = %+v, want 1.1.1.1 from hrdns.conf", eps)
 	}
 }
+
+type failingCmdRunner struct{ err error }
+
+func (f failingCmdRunner) Run(context.Context, string, ...string) (string, error) {
+	return "", f.err
+}
+
+func TestReadActiveDNSVia_OverrideOtherReturnsNoDNSProxyAndErrorKeepsEngine(t *testing.T) {
+	hd := &hrdns.Detector{
+		ConfigPath: "/nonexistent/hrdns.conf",
+		InitScript: "/nonexistent/S99hrdns",
+		BinaryPath: "/nonexistent/hrdns",
+		IsRunning:  func() bool { return false },
+	}
+	eps, eng, err := readActiveDNSVia(context.Background(), stubCmdRunner{
+		out: "opkg dns-override\ndns-proxy\n    tls upstream 9.9.9.9\n!\n",
+	}, hd)
+	if err != nil {
+		t.Fatalf("readActiveDNSVia: %v", err)
+	}
+	if eng.Engine != "override_other" {
+		t.Fatalf("eng = %+v, want override_other", eng)
+	}
+	if len(eps) != 0 {
+		t.Fatalf("eps = %+v, want nil/empty under override_other", eps)
+	}
+
+	// Ошибка ndmc не должна сбрасывать прошлый движок (override_other) на keenetic.
+	_, errEng, rerr := readActiveDNSVia(context.Background(), failingCmdRunner{err: context.DeadlineExceeded}, hd)
+	if rerr == nil {
+		t.Fatal("expected error from failing ndmc")
+	}
+	if errEng.Engine != "override_other" {
+		t.Fatalf("engine after ndmc error = %+v, want preserved override_other", errEng)
+	}
+}

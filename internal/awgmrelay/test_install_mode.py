@@ -226,17 +226,96 @@ class LoginTerminalStepMarkerTest(unittest.TestCase):
         self.assertIn("__WG_STEP__ terminal_connected", buf.getvalue())
         self.assertIn("root@Keenetic:~# ", out)
 
-    def test_prints_terminal_connected_on_immediate_timeout_fast_path(self):
+    def test_terminal_connected_confirmed_on_timeout_via_shell_probe(self):
         relay = load_relay()
+        sent = []
+        queue = []
 
-        def raise_timeout(sock):
+        def fake_recv(sock):
+            if queue:
+                return queue.pop(0)
             raise socket.timeout()
-        relay.ws_recv = raise_timeout
 
+        def fake_send(sock, text):
+            sent.append(text)
+            if "WG_SHELL" in text:
+                queue.append("__WG_SHELL_OK__\n")
+
+        clock = [0.0]
+        def fake_time():
+            clock[0] += 0.5
+            return clock[0]
+
+        relay.ws_recv = fake_recv
+        relay.send_input = fake_send
+        relay.time = types.SimpleNamespace(time=fake_time)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            relay.login_terminal(object(), {})
+            out = relay.login_terminal(object(), {})
         self.assertIn("__WG_STEP__ terminal_connected", buf.getvalue())
+        self.assertIn("__WG_SHELL_OK__", out)
+        self.assertEqual(sent[0], "\n")
+
+    def test_slow_keendns_banner_after_timeouts_still_logs_in(self):
+        relay = load_relay()
+        sent = []
+        frames = [socket.timeout(), socket.timeout(), "Keenetic login: ", "Password: ", "\nroot@Keenetic:~# "]
+
+        def fake_recv(sock):
+            item = frames.pop(0) if frames else socket.timeout()
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        relay.ws_recv = fake_recv
+        relay.send_input = lambda sock, text: sent.append(text)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            relay.login_terminal(object(), {"terminal_user": "root", "terminal_password": "secret"})
+        self.assertEqual(sent, ["root\n", "secret\n"])
+        self.assertIn("__WG_STEP__ terminal_connected", buf.getvalue())
+
+    def test_run_bootstrap_exports_opt_path_and_chunks_large_payload(self):
+        relay = load_relay()
+        sent = []
+        relay.send_input = lambda sock, text: sent.append(text)
+        relay.ws_recv = lambda sock: "__WG_MONITOR_DONE__0\n"
+        large_script = "\n".join(f"echo line-{i:04d}-xxxxxxxxxx" for i in range(120))
+        with contextlib.redirect_stdout(io.StringIO()):
+            relay.run_bootstrap(object(), {"bootstrap_script": large_script})
+        self.assertGreater(len(sent), 1)
+        joined = "".join(sent)
+        self.assertIn('PATH="/opt/sbin:/opt/bin:', joined)
+        self.assertLess(joined.index('PATH="/opt/sbin:/opt/bin:'), joined.index("mktemp /tmp/wg-monitor-bootstrap"))
+        for chunk in sent:
+            self.assertLessEqual(len(chunk), 1024)
+
+    def test_terminal_connected_printed_before_arch_detected(self):
+        relay = load_relay()
+        relay.opener = lambda cfg: (object(), object())
+        relay.login_if_needed = lambda op, cfg: None
+        relay.request = lambda op, cfg, method, api_path, body=None: {"data": {"goArch": "arm64"}} if api_path == "/api/system/info" else {"data": {}}
+        relay.ensure_terminal = lambda op, cfg: None
+        relay.ws_connect = lambda cfg, jar: MagicMock()
+        relay.ws_send = lambda sock, opcode, payload: None
+        relay.send_resize = lambda sock, cols=120, rows=40: None
+        relay.ws_recv = lambda sock: "root@Keenetic:~# "
+        relay.run_bootstrap = lambda sock, cfg: None
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            relay.run_install_bootstrap({
+                "mode": "bootstrap_install",
+                "base_url": "https://awg.example",
+                "nickname": "r1",
+                "target_version": "v0.70.1",
+                "backend_url": "https://wgmon.example",
+                "raw_token": "tok",
+                "release_base": "https://wgmon.example/v1/releases/download",
+                "init_script": "#!/bin/sh\ntrue",
+                "checksums": {"wg-monitor-agent-linux-arm64": "aa11"},
+            })
+        out = buf.getvalue()
+        self.assertLess(out.index("__WG_STEP__ terminal_connected"), out.index("__WG_STEP__ arch_detected arm64"))
 
 
 class DownloadResolveIPTest(unittest.TestCase):
