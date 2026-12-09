@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+{{.PathExport}}
 
 NICKNAME={{.NicknameQ}}
 VERSION={{.VersionQ}}
@@ -29,18 +30,7 @@ if [ -f "$CONFIG" ]; then
     fi
 fi
 
-fetch() {
-    url=$1
-    dst=$2
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$dst"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q "$url" -O "$dst"
-    else
-        echo "curl/wget not found"
-        exit 12
-    fi
-}
+{{.FetchScript}}
 
 echo "Installing wg-monitor $VERSION for $NICKNAME"
 fetch "$DOWNLOAD_URL" "$TMP_BIN"

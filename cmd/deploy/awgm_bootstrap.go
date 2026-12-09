@@ -19,6 +19,8 @@ type AWGMBootstrapParams struct {
 }
 
 type awgmBootstrapTemplateParams struct {
+	PathExport    string
+	FetchScript   string
 	NicknameQ     string
 	VersionQ      string
 	DownloadURLQ  string
@@ -48,6 +50,8 @@ func RenderAWGMBootstrapScript(p AWGMBootstrapParams) (string, error) {
 	}
 	config := strings.TrimRight(string(agentYAML), "\n")
 	raw, err := renderTemplate("awgm-bootstrap.sh.tmpl", awgmBootstrapTemplateParams{
+		PathExport:    installtmpl.EntwarePathExport,
+		FetchScript:   installtmpl.FetchScript,
 		NicknameQ:     shellQuote(p.Nickname),
 		VersionQ:      shellQuote(p.Version),
 		DownloadURLQ:  shellQuote(p.DownloadURL),
@@ -73,7 +77,7 @@ func awgmBootstrapStartBlock(start bool) string {
 }
 
 func RenderAWGMStartScript(nickname string) string {
-	return "#!/bin/sh\nset -eu\nINIT=/opt/etc/init.d/S99wg-monitor\n" +
+	return "#!/bin/sh\nset -eu\n" + installtmpl.EntwarePathExport + "\nINIT=/opt/etc/init.d/S99wg-monitor\n" +
 		awgmServiceStartBlock("wg-monitor service started for "+shellQuote(nickname)) + "\n"
 }
 

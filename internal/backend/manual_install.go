@@ -66,6 +66,7 @@ func buildManualInstallCommand(backendURL, nickname, rawToken, version string, s
 	}, "\n")
 	return strings.Join([]string{
 		"set -eu",
+		installtmpl.EntwarePathExport,
 		"NICKNAME=" + shellSingleQuote(nickname),
 		"BASE=" + shellSingleQuote(base+"/v1/releases/download/"+tag),
 		`case "$(uname -m)" in`,
@@ -84,11 +85,7 @@ func buildManualInstallCommand(backendURL, nickname, rawToken, version string, s
 		`  exit 11`,
 		`fi`,
 		`mkdir -p /opt/etc/wg-monitor /opt/var/wg-monitor /opt/var/run /opt/tmp /opt/bin /opt/etc/init.d`,
-		`fetch() {`,
-		`  if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"`,
-		`  elif command -v wget >/dev/null 2>&1; then wget -q "$1" -O "$2"`,
-		`  else echo "wg-monitor: нет ни curl, ни wget"; exit 12; fi`,
-		`}`,
+		installtmpl.FetchScript,
 		`case "$ARCH" in`,
 		`  arm64) WANT=` + shellSingleQuote(wantArm64) + ` ;;`,
 		`  mipsle) WANT=` + shellSingleQuote(wantMipsle) + ` ;;`,

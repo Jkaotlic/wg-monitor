@@ -573,39 +573,111 @@ def normalize_arch(arch):
         return "mipsle"
     raise RelayError("unsupported arch: " + arch + " (supported: aarch64/arm64, mips/mipsel/mipsle)")
 
-# PLAIN_FETCH is the default binary-download helper: whatever downloader the
-# router has, fetch $url to $dst. Used when no download_resolve_ip is pinned.
-PLAIN_FETCH = """fetch() {
-    url=$1
-    dst=$2
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$url" -o "$dst"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q "$url" -O "$dst"
-    else
-        echo "curl/wget not found"
-        exit 12
-    fi
-}"""
+FETCH_HELPERS = """wget_lacks_https() {
+    case "$1" in
+        *"not an http or ftp url"*|*"HTTPS support not compiled in"*|*"Unsupported scheme"*|*"SSL support not compiled in"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
-# RESOLVE_FETCH pins the download host to a fixed IP so a router whose DNS
-# cannot resolve the backend still fetches the binary during repair. curl gets
-# --resolve (host:port:ip); busybox wget (no --resolve) gets a temporary
-# /etc/hosts entry that is removed afterwards, best-effort if /etc/hosts is
-# read-only. TLS stays validated against RESOLVE_HOST — no -k, no IP-in-URL.
-# The three %s are sh-quoted host, ip, port. echo (not printf) so the template
-# carries no bare % for the outer format. set -eu safe: wget rc is captured in
-# an if-condition, and cleanup runs before the non-zero exit.
-RESOLVE_FETCH = """RESOLVE_HOST=%s
-RESOLVE_IP=%s
-RESOLVE_PORT=%s
+install_https_downloader() {
+    command -v opkg >/dev/null 2>&1 || return 1
+    echo "Installing HTTPS downloader via opkg..."
+    opkg update >/dev/null 2>&1 || true
+    if opkg install curl; then
+        hash -r 2>/dev/null || true
+        if command -v curl >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    if opkg install wget-ssl; then
+        hash -r 2>/dev/null || true
+        if command -v wget-ssl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    return 1
+}
 
 fetch() {
     url=$1
     dst=$2
+    if fetch_once "$url" "$dst"; then
+        return 0
+    else
+        _rc=$?
+    fi
+    _need_https=0
+    if [ "$_rc" -eq 127 ]; then
+        _need_https=1
+    elif wget_lacks_https "$_werr"; then
+        case "$url" in
+            https://*) _need_https=1 ;;
+        esac
+    fi
+    if [ "$_need_https" -eq 1 ]; then
+        rm -f "$dst"
+        if install_https_downloader; then
+            if fetch_once "$url" "$dst"; then
+                return 0
+            else
+                _rc=$?
+            fi
+            if [ "$_rc" -eq 127 ] || wget_lacks_https "$_werr"; then
+                [ -z "$_werr" ] || echo "$_werr" >&2
+                echo "HTTPS downloader (curl/wget-ssl) unavailable" >&2
+                exit 12
+            fi
+            [ -z "$_werr" ] || echo "$_werr" >&2
+            exit "$_rc"
+        fi
+        [ -z "$_werr" ] || echo "$_werr" >&2
+        echo "HTTPS downloader (curl/wget-ssl) unavailable" >&2
+        exit 12
+    fi
+    [ -z "$_werr" ] || echo "$_werr" >&2
+    exit "$_rc"
+}"""
+
+# PLAIN_FETCH is the default binary-download helper: whatever downloader the
+# router has, fetch $url to $dst. Used when no download_resolve_ip is pinned.
+PLAIN_FETCH = """fetch_once() {
+    url=$1
+    dst=$2
+    _werr=
     if command -v curl >/dev/null 2>&1; then
-        curl --resolve "$RESOLVE_HOST:$RESOLVE_PORT:$RESOLVE_IP" -fsSL "$url" -o "$dst"
+        if _werr=$(curl -fsSL "$url" -o "$dst" 2>&1); then return 0; else return $?; fi
+    elif command -v wget-ssl >/dev/null 2>&1; then
+        if _werr=$(wget-ssl -q "$url" -O "$dst" 2>&1); then return 0; else return $?; fi
     elif command -v wget >/dev/null 2>&1; then
+        if _werr=$(wget -q "$url" -O "$dst" 2>&1); then return 0; else return $?; fi
+    else
+        return 127
+    fi
+}
+
+""" + FETCH_HELPERS
+
+# RESOLVE_FETCH pins the download host to a fixed IP so a router whose DNS
+# cannot resolve the backend still fetches the binary during repair. curl gets
+# --resolve (host:port:ip); busybox wget / wget-ssl (no --resolve) gets a
+# temporary /etc/hosts entry that is removed afterwards, best-effort if
+# /etc/hosts is read-only. TLS stays validated against RESOLVE_HOST — no -k,
+# no IP-in-URL. The three %s are sh-quoted host, ip, port. echo (not printf)
+# so the template carries no bare % for the outer format. set -eu safe: wget rc
+# is captured in an if-condition, and cleanup runs before returning.
+RESOLVE_FETCH = """RESOLVE_HOST=%s
+RESOLVE_IP=%s
+RESOLVE_PORT=%s
+
+fetch_once() {
+    url=$1
+    dst=$2
+    _werr=
+    if command -v curl >/dev/null 2>&1; then
+        if _werr=$(curl --resolve "$RESOLVE_HOST:$RESOLVE_PORT:$RESOLVE_IP" -fsSL "$url" -o "$dst" 2>&1); then return 0; else return $?; fi
+    elif command -v wget-ssl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then
+        if command -v wget-ssl >/dev/null 2>&1; then _wget=wget-ssl; else _wget=wget; fi
         _hosts_line="$RESOLVE_IP $RESOLVE_HOST"
         _hosts_added=
         if ! grep -qxF "$_hosts_line" /etc/hosts 2>/dev/null; then
@@ -613,16 +685,17 @@ fetch() {
                 _hosts_added=1
             fi
         fi
-        if wget -q "$url" -O "$dst"; then _rc=0; else _rc=$?; fi
+        if _werr=$("$_wget" -q "$url" -O "$dst" 2>&1); then _rc=0; else _rc=$?; fi
         if [ -n "$_hosts_added" ]; then
             grep -vxF "$_hosts_line" /etc/hosts > /etc/hosts.wgtmp 2>/dev/null && mv /etc/hosts.wgtmp /etc/hosts 2>/dev/null || rm -f /etc/hosts.wgtmp 2>/dev/null
         fi
-        [ "$_rc" -eq 0 ] || exit "$_rc"
+        return "$_rc"
     else
-        echo "curl/wget not found"
-        exit 12
+        return 127
     fi
-}"""
+}
+
+""" + FETCH_HELPERS
 
 def build_fetch_block(cfg, download_url):
     resolve_ip = (cfg.get("download_resolve_ip") or "").strip()
@@ -652,6 +725,8 @@ def build_deferred_bootstrap_script(cfg, backend_url, raw_token, arch, defer_sta
         start_block = '"$INIT" restart || "$INIT" start\necho __WG_STEP__ service_started\necho "wg-monitor bootstrap complete for $NICKNAME"'
     return """#!/bin/sh
 set -eu
+PATH="/opt/sbin:/opt/bin:${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+export PATH
 
 NICKNAME=%s
 VERSION=%s
@@ -738,6 +813,8 @@ mv "$TMP_BIN" "$BIN"
 def build_deferred_start_script(nickname):
     return """#!/bin/sh
 set -eu
+PATH="/opt/sbin:/opt/bin:${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+export PATH
 NICKNAME=%s
 INIT=/opt/etc/init.d/S99wg-monitor
 "$INIT" restart || "$INIT" start

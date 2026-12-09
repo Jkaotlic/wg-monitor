@@ -78,7 +78,7 @@ func TestRenderAWGMBootstrapScriptContainsInstallPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderAWGMBootstrapScript: %v", err)
 	}
-	for _, want := range []string{"/opt/etc/wg-monitor/config.yaml", "/opt/bin/wg-monitor", "/opt/etc/init.d/S99wg-monitor", "agent:", `nickname: "testkeen"`} {
+	for _, want := range []string{"/opt/etc/wg-monitor/config.yaml", "/opt/bin/wg-monitor", "/opt/etc/init.d/S99wg-monitor", "agent:", `nickname: "testkeen"`, `PATH="/opt/sbin:/opt/bin:`, "install_https_downloader"} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("script missing %q:\n%s", want, script)
 		}
@@ -127,6 +127,7 @@ func TestRenderAWGMBootstrapScriptCanDeferServiceStart(t *testing.T) {
 func TestRenderAWGMStartScriptRestartsService(t *testing.T) {
 	script := RenderAWGMStartScript("client-g")
 	for _, want := range []string{
+		`PATH="/opt/sbin:/opt/bin:`,
 		`INIT=/opt/etc/init.d/S99wg-monitor`,
 		`"$INIT" restart || "$INIT" start`,
 		`wg-monitor service started for`,

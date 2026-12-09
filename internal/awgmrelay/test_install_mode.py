@@ -276,6 +276,171 @@ class DownloadResolveIPTest(unittest.TestCase):
         self.assertNotIn("curl -k", s)
         self.assertNotIn("--insecure", s)
 
+    def test_start_script_exports_entware_path(self):
+        relay = load_relay()
+        s = relay.build_deferred_start_script("client-c")
+        self.assertIn('PATH="/opt/sbin:/opt/bin:${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"', s)
+        self.assertIn("export PATH", s)
+
+
+class BootstrapHTTPSFallbackTest(unittest.TestCase):
+    """End-to-end shell execution tests verifying Entware PATH precedence and
+    BusyBox wget (no HTTPS) fallback via opkg install curl/wget-ssl."""
+
+    def _setup_isolated_env(self, root):
+        opt = root / "opt"
+        opt_bin = opt / "bin"
+        opt_sbin = opt / "sbin"
+        sys_bin = root / "sysbin"
+        for d in (opt_bin, opt_sbin, sys_bin):
+            d.mkdir(parents=True, exist_ok=True)
+        for tool in ("mkdir", "sed", "head", "sha256sum", "awk", "mktemp", "chmod", "cat", "mv", "rm", "date", "grep", "echo", "printf", "touch"):
+            resolved = shutil.which(tool)
+            if resolved:
+                os.symlink(resolved, sys_bin / tool)
+        return opt, opt_bin, sys_bin
+
+    def _run_bootstrap(self, script, root, opt, sys_bin, env_extra=None):
+        patched = script.replace("/opt", str(opt))
+        # Preserve /opt path inside agent.yaml state.path only if needed; here it's harmless either way.
+        env = {
+            "PATH": str(sys_bin),
+            "TEST_ROOT": str(root),
+            "TEST_OPT_BIN": str(opt / "bin"),
+        }
+        if env_extra:
+            env.update(env_extra)
+        sh_bin = shutil.which("sh") or "/bin/sh"
+        return subprocess.run(
+            [sh_bin, "-c", patched],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum unavailable")
+    def test_entware_curl_beats_firmware_busybox_wget(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            opt, opt_bin, sys_bin = self._setup_isolated_env(root)
+            (sys_bin / "wget").write_text("#!/bin/sh\necho 'wget: not an http or ftp url' >&2\nexit 1\n")
+            (sys_bin / "wget").chmod(0o700)
+            (opt_bin / "curl").write_text('#!/bin/sh\nprintf mock-binary > "$4"\n')
+            (opt_bin / "curl").chmod(0o700)
+
+            relay = load_relay()
+            script = relay.build_deferred_bootstrap_script({
+                "nickname": "vvarg",
+                "target_version": "v0.69.1",
+                "release_base": "https://wgmon.example/v1/releases/download",
+                "expected_sha": hashlib.sha256(b"mock-binary").hexdigest(),
+                "init_script": "#!/bin/sh\ntouch \"$TEST_ROOT/started\"",
+            }, "https://wgmon.example", "tok", "mipsle", defer_start=True)
+
+            res = self._run_bootstrap(script, root, opt, sys_bin)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertTrue((opt / "bin/wg-monitor").is_file())
+            self.assertIn("__WG_STEP__ checksum_ok", res.stdout)
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum unavailable")
+    def test_busybox_wget_falls_back_to_opkg_curl(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            opt, opt_bin, sys_bin = self._setup_isolated_env(root)
+            (sys_bin / "wget").write_text('#!/bin/sh\necho "wget: not an http or ftp url: $2" >&2\nexit 1\n')
+            (sys_bin / "wget").chmod(0o700)
+            (opt_bin / "opkg").write_text(
+                '#!/bin/sh\n'
+                'case "$1:$2" in\n'
+                '  update:*) exit 1 ;;\n'
+                '  install:curl)\n'
+                '    printf \'#!/bin/sh\\nprintf mock-binary > "$4"\\n\' > "$TEST_OPT_BIN/curl"\n'
+                '    chmod 700 "$TEST_OPT_BIN/curl"\n'
+                '    exit 0 ;;\n'
+                '  *) exit 1 ;;\n'
+                'esac\n'
+            )
+            (opt_bin / "opkg").chmod(0o700)
+
+            relay = load_relay()
+            script = relay.build_deferred_bootstrap_script({
+                "nickname": "vvarg",
+                "target_version": "v0.69.1",
+                "release_base": "https://wgmon.example/v1/releases/download",
+                "expected_sha": hashlib.sha256(b"mock-binary").hexdigest(),
+                "init_script": "#!/bin/sh\ntrue",
+            }, "https://wgmon.example", "tok", "mipsle", defer_start=True)
+
+            res = self._run_bootstrap(script, root, opt, sys_bin)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("Installing HTTPS downloader via opkg...", res.stdout)
+            self.assertIn("__WG_STEP__ checksum_ok", res.stdout)
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum unavailable")
+    def test_resolve_ip_busybox_wget_falls_back_to_opkg_curl_resolve(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            opt, opt_bin, sys_bin = self._setup_isolated_env(root)
+            hosts = root / "hosts"
+            hosts.write_text("127.0.0.1 localhost\n")
+            (sys_bin / "wget").write_text('#!/bin/sh\necho "wget: not an http or ftp url: $2" >&2\nexit 1\n')
+            (sys_bin / "wget").chmod(0o700)
+            (opt_bin / "opkg").write_text(
+                '#!/bin/sh\n'
+                'case "$1:$2" in\n'
+                '  update:*) exit 0 ;;\n'
+                '  install:curl)\n'
+                '    cat > "$TEST_OPT_BIN/curl" <<\'EOF\'\n'
+                '#!/bin/sh\n'
+                'echo "$*" > "$TEST_ROOT/curl-args"\n'
+                'printf mock-binary > "$6"\n'
+                'EOF\n'
+                '    chmod 700 "$TEST_OPT_BIN/curl"\n'
+                '    exit 0 ;;\n'
+                '  *) exit 1 ;;\n'
+                'esac\n'
+            )
+            (opt_bin / "opkg").chmod(0o700)
+
+            relay = load_relay()
+            script = relay.build_deferred_bootstrap_script({
+                "nickname": "vvarg",
+                "target_version": "v0.69.1",
+                "release_base": "https://wgmon.example/v1/releases/download",
+                "download_resolve_ip": "203.0.113.207",
+                "expected_sha": hashlib.sha256(b"mock-binary").hexdigest(),
+                "init_script": "#!/bin/sh\ntrue",
+            }, "https://wgmon.example", "tok", "mipsle", defer_start=True)
+            script = script.replace("/etc/hosts", str(hosts))
+
+            res = self._run_bootstrap(script, root, opt, sys_bin)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("--resolve wgmon.example:443:203.0.113.207", (root / "curl-args").read_text())
+            self.assertEqual(hosts.read_text(), "127.0.0.1 localhost\n")
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum unavailable")
+    def test_busybox_wget_without_opkg_exits_12(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            opt, _, sys_bin = self._setup_isolated_env(root)
+            (sys_bin / "wget").write_text('#!/bin/sh\necho "wget: not an http or ftp url: $2" >&2\nexit 1\n')
+            (sys_bin / "wget").chmod(0o700)
+
+            relay = load_relay()
+            script = relay.build_deferred_bootstrap_script({
+                "nickname": "vvarg",
+                "target_version": "v0.69.1",
+                "release_base": "https://wgmon.example/v1/releases/download",
+                "expected_sha": "ab" * 32,
+                "init_script": "#!/bin/sh\ntrue",
+            }, "https://wgmon.example", "tok", "mipsle", defer_start=True)
+
+            res = self._run_bootstrap(script, root, opt, sys_bin)
+            self.assertEqual(res.returncode, 12, res.stderr + res.stdout)
+            self.assertIn("not an http or ftp url", res.stderr)
+            self.assertIn("HTTPS downloader (curl/wget-ssl) unavailable", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

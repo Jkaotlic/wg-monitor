@@ -108,6 +108,8 @@ func TestBuildManualInstallCommand(t *testing.T) {
 		"arm64) WANT='" + manualInstallSums["wg-monitor-agent-linux-arm64"] + "' ;;",
 		"mipsle) WANT='" + manualInstallSums["wg-monitor-agent-linux-mipsle"] + "' ;;",
 		"sha256sum",
+		`PATH="/opt/sbin:/opt/bin:`,
+		"install_https_downloader",
 		"<<'WG_MONITOR_AGENT_CONFIG'",
 		installtmpl.InitScript(),
 		`"$INIT" restart || "$INIT" start`,
