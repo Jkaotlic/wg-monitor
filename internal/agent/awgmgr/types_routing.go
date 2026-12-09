@@ -199,3 +199,21 @@ type AutolistStatus struct {
 type autolistStatusEnvelope struct {
 	AutolistStatus AutolistStatus `json:"autolistStatus"`
 }
+
+// AWGMRouteStatus mirrors /api/firc/status and /api/awgm-route/status .data
+// introduced in awg-manager v2.21.4+ (AWGM Route / firc).
+type AWGMRouteStatus struct {
+	Installed bool     `json:"installed"`
+	Enabled   bool     `json:"enabled"`
+	Active    bool     `json:"active"`
+	Running   bool     `json:"running"`
+	Mode      string   `json:"mode,omitempty"`
+	Version   string   `json:"version,omitempty"`
+	RuleCount int      `json:"ruleCount,omitempty"`
+	Policies  []string `json:"policies,omitempty"`
+}
+
+// IsActive reports whether AWGM Route (firc) is actively routing traffic.
+func (s *AWGMRouteStatus) IsActive() bool {
+	return s != nil && (s.Active || s.Running)
+}

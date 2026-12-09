@@ -331,7 +331,8 @@ func (f *fakeAWGM) serve(w http.ResponseWriter, r *http.Request) {
 		out = envelope(f.dnsRoutesLocked())
 	case "GET /api/static-routes/list":
 		out = envelope([]any{})
-	case "GET /api/client-routes", "GET /api/singbox/router/status", "GET /api/autolist/status":
+	case "GET /api/client-routes", "GET /api/singbox/router/status", "GET /api/autolist/status",
+		"GET /api/firc/status", "GET /api/awgm-route/status":
 		// Эндпоинты awg-manager 2.21.x+: сборка 2.19.9 отвечает 404.
 		status, out = http.StatusNotFound, map[string]any{"success": false, "message": "not found"}
 	case "GET /api/monitoring/matrix":

@@ -501,6 +501,9 @@ func evalTunnel(tu awgmgr.Tunnel, pc awgmgr.PingCheckTunnel, rc routeCounts, sta
 		"rx_bytes":             tu.RxBytes,
 		"tx_bytes":             tu.TxBytes,
 	}
+	if tu.Type != "" {
+		details["tunnel_type"] = tu.Type
+	}
 	if t := tu.LastHandshake.Time(); t != nil {
 		details["last_handshake"] = t.UTC().Format(time.RFC3339)
 		details["handshake_age_sec"] = int(time.Since(*t).Seconds())
@@ -792,7 +795,7 @@ func matrixTargetDown(matrix *awgmgr.MonitoringMatrix, tunnels []awgmgr.Tunnel, 
 		return false
 	}
 	for _, tu := range tunnels {
-		if !tu.Enabled {
+		if !tu.Enabled || !tunnelExpectsHandshake(tu) {
 			continue
 		}
 		if t := tu.LastHandshake.Time(); t != nil && now.Sub(*t) >= -maxHandshakeFutureSkew && now.Sub(*t) <= maxAge {
@@ -814,12 +817,14 @@ func tunnelFailReasons(tu awgmgr.Tunnel, pc awgmgr.PingCheckTunnel, maxAge time.
 	if tu.HasAddressConflict {
 		reasons = append(reasons, "address conflict on interface")
 	}
-	if t := tu.LastHandshake.Time(); t == nil {
-		reasons = append(reasons, "no handshake ever")
-	} else if age := time.Since(*t); age < -maxHandshakeFutureSkew {
-		reasons = append(reasons, fmt.Sprintf("handshake timestamp in future (%ds)", int((-age).Seconds())))
-	} else if age > maxAge {
-		reasons = append(reasons, fmt.Sprintf("handshake stale (%ds > %ds)", int(age.Seconds()), int(maxAge.Seconds())))
+	if tunnelExpectsHandshake(tu) {
+		if t := tu.LastHandshake.Time(); t == nil {
+			reasons = append(reasons, "no handshake ever")
+		} else if age := time.Since(*t); age < -maxHandshakeFutureSkew {
+			reasons = append(reasons, fmt.Sprintf("handshake timestamp in future (%ds)", int((-age).Seconds())))
+		} else if age > maxAge {
+			reasons = append(reasons, fmt.Sprintf("handshake stale (%ds > %ds)", int(age.Seconds()), int(maxAge.Seconds())))
+		}
 	}
 	if pc.TunnelID != "" {
 		if isPingCheckFailureStatus(pc.Status) {

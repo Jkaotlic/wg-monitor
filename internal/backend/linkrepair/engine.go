@@ -780,8 +780,8 @@ func (d Deps) tryIssue(ctx context.Context, jobID, step string, req StartReq, sc
 		return false, nil, false
 	}
 	backend := issued.Backend
-	if backend == "" {
-		backend = "nativewg"
+	if backend == "" || backend == "nativewg" {
+		backend = wire.SelectAWGImportBackend(issued.Conf, "")
 	}
 	d.step(jobID, step, provision.StepActive, "кладу конфиг в VPN-туннель «"+names.broken+"»")
 	if _, err := d.command(ctx, req.RouterID, "tunnel_import", map[string]any{

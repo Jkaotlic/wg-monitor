@@ -162,5 +162,24 @@ func awgmText(s string) string {
 // tunnelTypeChecked -- тот же фильтр, что у выпуска проверок: чужие типы
 // (не awg/wg) проверка пропускает, спрашивать о них незачем.
 func tunnelTypeChecked(tu awgmgr.Tunnel) bool {
-	return tu.Type == "" || tu.Type == "awg" || tu.Type == "wg"
+	switch strings.ToLower(strings.TrimSpace(tu.Type)) {
+	case "", "awg", "wg",
+		"singbox", "sing-box", "awgm-box",
+		"vless", "vmess", "trojan", "hysteria", "hysteria2", "tuic", "shadowsocks", "ss", "xray",
+		"desync":
+		return true
+	default:
+		return false
+	}
+}
+
+// tunnelExpectsHandshake reports whether the tunnel type uses WireGuard handshakes
+// (WG/AWG). Proxy/sing-box/desync tunnels do not emit WireGuard handshakes.
+func tunnelExpectsHandshake(tu awgmgr.Tunnel) bool {
+	switch strings.ToLower(strings.TrimSpace(tu.Type)) {
+	case "", "awg", "wg":
+		return true
+	default:
+		return false
+	}
 }

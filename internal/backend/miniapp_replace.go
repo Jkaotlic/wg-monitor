@@ -13,6 +13,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/provision"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/replace"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/selfhostedamnezia"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // Мастер замены конфига со стороны HTTP: запустить и посмотреть, как идёт.
@@ -169,7 +170,7 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 				if err != nil {
 					return replace.Issued{}, err
 				}
-				return replace.Issued{TunnelName: tunnelName, Conf: rc.Conf, Backend: "nativewg"}, nil
+				return replace.Issued{TunnelName: tunnelName, Conf: rc.Conf, Backend: wire.SelectAWGImportBackend(rc.Conf, "")}, nil
 			}
 		case "selfhosted":
 			if !miniappIsAdmin(telegramUserID, d.TelegramAdminUserID) {
@@ -198,7 +199,7 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 				return replace.Issued{
 					TunnelName: selfhostedamnezia.TunnelName(inst.ID, nickname),
 					Conf:       issued.Config,
-					Backend:    "nativewg",
+					Backend:    wire.SelectAWGImportBackend(issued.Config, ""),
 				}, nil
 			}
 		case "conf":
@@ -223,7 +224,7 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 			startReq.OptionID = tName
 			startReq.SkipOrigin = true
 			startReq.IssueFunc = func(context.Context) (replace.Issued, error) {
-				return replace.Issued{TunnelName: tName, Conf: confCopy, Backend: "nativewg"}, nil
+				return replace.Issued{TunnelName: tName, Conf: confCopy, Backend: wire.SelectAWGImportBackend(confCopy, "")}, nil
 			}
 		default:
 			if startReq.OptionID == "" {

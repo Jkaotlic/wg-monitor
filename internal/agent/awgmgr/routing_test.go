@@ -521,3 +521,79 @@ func TestListClientRoutesAndAutolistStatus_With404Fallback(t *testing.T) {
 		t.Fatalf("unexpected autolist status: (%+v, %v)", al, err)
 	}
 }
+
+func TestAWGMRouteStatus_EndpointsAndFallback(t *testing.T) {
+	mode := "404"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "404":
+			http.NotFound(w, r)
+		case "405":
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		case "500":
+			http.Error(w, "boom", http.StatusInternalServerError)
+		case "fallback":
+			if r.URL.Path == "/api/firc/status" {
+				http.NotFound(w, r)
+				return
+			}
+			if r.URL.Path == "/api/awgm-route/status" {
+				_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"enabled":true,"running":true,"mode":"firc","version":"1.0","ruleCount":7}}`))
+				return
+			}
+			http.NotFound(w, r)
+		case "fallback405":
+			if r.URL.Path == "/api/firc/status" {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if r.URL.Path == "/api/awgm-route/status" {
+				_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"enabled":true,"running":true,"mode":"firc","version":"1.1","ruleCount":8}}`))
+				return
+			}
+			http.NotFound(w, r)
+		case "firc":
+			if r.URL.Path == "/api/firc/status" {
+				_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"enabled":true,"active":true,"mode":"firc","version":"2.1","ruleCount":14}}`))
+				return
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	got, err := c.AWGMRouteStatus(context.Background())
+	if err != nil || got != nil {
+		t.Fatalf("expected (nil, nil) on 404, got (%+v, %v)", got, err)
+	}
+
+	mode = "405"
+	got, err = c.AWGMRouteStatus(context.Background())
+	if err != nil || got != nil {
+		t.Fatalf("expected (nil, nil) on 405, got (%+v, %v)", got, err)
+	}
+
+	mode = "500"
+	if _, err := c.AWGMRouteStatus(context.Background()); err == nil {
+		t.Fatal("expected error on 500")
+	}
+
+	mode = "fallback"
+	got, err = c.AWGMRouteStatus(context.Background())
+	if err != nil || !got.IsActive() || got.RuleCount != 7 || got.Version != "1.0" {
+		t.Fatalf("unexpected fallback result: (%+v, %v)", got, err)
+	}
+
+	mode = "fallback405"
+	got, err = c.AWGMRouteStatus(context.Background())
+	if err != nil || !got.IsActive() || got.RuleCount != 8 || got.Version != "1.1" {
+		t.Fatalf("unexpected fallback405 result: (%+v, %v)", got, err)
+	}
+
+	mode = "firc"
+	got, err = c.AWGMRouteStatus(context.Background())
+	if err != nil || !got.IsActive() || got.RuleCount != 14 || got.Mode != "firc" {
+		t.Fatalf("unexpected firc result: (%+v, %v)", got, err)
+	}
+}

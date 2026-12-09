@@ -229,7 +229,11 @@ func miniappVPNIssueHandler(d Deps) http.HandlerFunc {
 			writeMiniappCabinetError(w, http.StatusBadGateway, "cabinet_failed")
 			return
 		}
-		cmdID, err := miniappEnqueueTunnelImport(d, u.ID, issued.Conf, issued.TunnelName, issued.Backend)
+		importBackend := issued.Backend
+		if importBackend == "" || importBackend == "nativewg" {
+			importBackend = wire.SelectAWGImportBackend(issued.Conf, "")
+		}
+		cmdID, err := miniappEnqueueTunnelImport(d, u.ID, issued.Conf, issued.TunnelName, importBackend)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, errCodeInternal, err.Error())
 			return
@@ -280,7 +284,7 @@ func miniappVPNIssueSelfHosted(d Deps, w http.ResponseWriter, r *http.Request, t
 		return
 	}
 	tunnelName := selfhostedamnezia.TunnelName(inst.ID, u.Nickname)
-	cmdID, err := miniappEnqueueTunnelImport(d, u.ID, issued.Config, tunnelName, "nativewg")
+	cmdID, err := miniappEnqueueTunnelImport(d, u.ID, issued.Config, tunnelName, wire.SelectAWGImportBackend(issued.Config, ""))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, errCodeInternal, err.Error())
 		return
@@ -331,7 +335,7 @@ func miniappVPNIssueAwg3(d Deps, w http.ResponseWriter, r *http.Request, tgUser,
 		return
 	}
 	tunnelName := awg3panel.TunnelName(instID, iface)
-	cmdID, err := miniappEnqueueTunnelImport(d, u.ID, rc.Conf, tunnelName, "nativewg")
+	cmdID, err := miniappEnqueueTunnelImport(d, u.ID, rc.Conf, tunnelName, wire.SelectAWGImportBackend(rc.Conf, ""))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, errCodeInternal, err.Error())
 		return

@@ -19,29 +19,37 @@ import (
 // или старая панель) -- это не ошибка. err != nil: роутер примет конфиг с
 // ошибками. detail -- описание для шага на экране.
 func (d Deps) AnalyzeConf(ctx context.Context, routerID int64, conf []byte) (detail string, skipped bool, err error) {
+	detail, _, skipped, err = d.AnalyzeConfVersion(ctx, routerID, conf)
+	return detail, skipped, err
+}
+
+// AnalyzeConfVersion спрашивает роутер (awg-manager 2.18.x+), примет ли модуль
+// конфиг, и возвращает detected version (например, "2.0" или "3.0").
+func (d Deps) AnalyzeConfVersion(ctx context.Context, routerID int64, conf []byte) (detail, version string, skipped bool, err error) {
 	const skippedText = "проверку конфига этот роутер пока не умеет — пропускаю"
 	res, cerr := d.command(ctx, routerID, "tunnel_analyze", map[string]any{
 		"conf": base64.StdEncoding.EncodeToString(conf),
 	})
 	if cerr != nil {
-		return skippedText, true, nil
+		return skippedText, "", true, nil
 	}
 	var out struct {
 		Supported bool           `json:"supported"`
+		Version   string         `json:"version"`
 		Errors    []analyzeIssue `json:"errors"`
 		Warnings  []analyzeIssue `json:"warnings"`
 	}
 	if json.Unmarshal([]byte(res.Output), &out) != nil || !out.Supported {
-		return skippedText, true, nil
+		return skippedText, "", true, nil
 	}
 	if len(out.Errors) > 0 {
 		msgs := joinIssues(out.Errors)
-		return "роутер не примет этот конфиг: " + msgs, false, errors.New("роутер не примет выпущенный конфиг: " + msgs)
+		return "роутер не примет этот конфиг: " + msgs, out.Version, false, errors.New("роутер не примет выпущенный конфиг: " + msgs)
 	}
 	if len(out.Warnings) > 0 {
-		return "конфиг подходит, но есть замечания: " + joinIssues(out.Warnings), false, nil
+		return "конфиг подходит, но есть замечания: " + joinIssues(out.Warnings), out.Version, false, nil
 	}
-	return "конфиг подходит модулю роутера", false, nil
+	return "конфиг подходит модулю роутера", out.Version, false, nil
 }
 
 // analyzeIssue — ошибка или замечание анализа. Message awg-manager пишет

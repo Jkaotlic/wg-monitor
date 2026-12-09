@@ -1241,3 +1241,47 @@ func TestTallyRouteCounts_NormalizesStaticAndClientRouteAliases(t *testing.T) {
 		t.Fatalf("expected Wireguard0 normalized onto nwg0 (Static=1 Client=0), got %+v", got["nwg0"])
 	}
 }
+
+func TestTunnelsCheck_SingboxDesyncAndOpenVPN(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+				{"id":"sb1","name":"VLESS NL","type":"vless","interfaceName":"sb1","enabled":true,"status":"running"},
+				{"id":"sb2","name":"Singbox DE","type":"sing-box","interfaceName":"sb2","enabled":true,"status":"stopped"},
+				{"id":"ds1","name":"YouTube Desync","type":"desync","interfaceName":"ds1","enabled":true,"status":"running","pingCheck":{"alive":false,"status":"dead"}},
+				{"id":"ds2","name":"YT OK","type":"desync","interfaceName":"ds2","enabled":true,"status":"running"},
+				{"id":"ovpn1","name":"Legacy OVPN","type":"openvpn","interfaceName":"tun0","enabled":true,"status":"running"}
+			]}}`))
+		case "/api/dns-routes/list", "/api/static-routes/list", "/api/client-routes":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	out := TunnelsCheck{Client: awgmgr.New(srv.URL)}.Run(context.Background(), Deps{})
+	byName := make(map[string]wire.Check, len(out))
+	for _, c := range out {
+		byName[c.Name] = c
+	}
+
+	if c, ok := byName["tunnel_sb1"]; !ok || c.Status != "ok" {
+		t.Fatalf("vless running without handshake should be ok, got %+v (present=%v)", c, ok)
+	} else if c.Details["tunnel_type"] != "vless" {
+		t.Fatalf("tunnel_type detail = %v, want vless", c.Details["tunnel_type"])
+	}
+	if c, ok := byName["tunnel_ds2"]; !ok || c.Status != "ok" {
+		t.Fatalf("desync running without handshake should be ok, got %+v (present=%v)", c, ok)
+	}
+	if c, ok := byName["tunnel_sb2"]; !ok || c.Status != "fail" {
+		t.Fatalf("sing-box stopped should fail, got %+v (present=%v)", c, ok)
+	}
+	if c, ok := byName["tunnel_ds1"]; !ok || c.Status != "fail" {
+		t.Fatalf("desync with dead pingCheck should fail, got %+v (present=%v)", c, ok)
+	}
+	if _, ok := byName["tunnel_ovpn1"]; ok {
+		t.Fatal("openvpn tunnel should remain excluded from TunnelsCheck")
+	}
+}

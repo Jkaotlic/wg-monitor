@@ -206,7 +206,7 @@ func (s *Service) Revoke(ctx context.Context, id, publicKey string) (Client, Ins
 	if entry.PublicKey == "" {
 		entry.PublicKey = publicKey
 	}
-	if _, err := runner.Run(ctx, []string{"wg", "set", cfg.Interface, "peer", publicKey, "remove"}, nil); err != nil {
+	if err := runWGSet(ctx, runner, "set", cfg.Interface, "peer", publicKey, "remove"); err != nil {
 		return fail(err)
 	}
 	// Дальше подключение уже снято с интерфейса: сбой -- «частичный».

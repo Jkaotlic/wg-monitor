@@ -11,10 +11,12 @@ import (
 
 // revokeRunner -- контейнер в памяти с журналом вызовов wg.
 type revokeRunner struct {
-	mu    sync.Mutex
-	files map[string][]byte
-	wg    [][]string
-	wgErr error
+	mu        sync.Mutex
+	files     map[string][]byte
+	wg        [][]string
+	awg       [][]string
+	wgErr     error
+	wgOnlyErr error
 	// failWrite -- путь файла, запись которого падает (пока не очищен).
 	failWrite string
 }
@@ -52,6 +54,12 @@ func (r *revokeRunner) Run(_ context.Context, args []string, stdin []byte) ([]by
 		delete(r.files, args[2])
 	case len(args) >= 1 && args[0] == "wg":
 		r.wg = append(r.wg, args)
+		if r.wgOnlyErr != nil {
+			return nil, r.wgOnlyErr
+		}
+		return nil, r.wgErr
+	case len(args) >= 1 && args[0] == "awg":
+		r.awg = append(r.awg, args)
 		return nil, r.wgErr
 	}
 	return nil, nil
@@ -225,5 +233,20 @@ func TestRevokePartialFailuresAreCompletedByRetry(t *testing.T) {
 				t.Fatal("повтор задел чужое подключение")
 			}
 		})
+	}
+}
+
+func TestRevokeFallsBackToAWGSetWhenWGFails(t *testing.T) {
+	r := newRevokeRunner()
+	r.wgOnlyErr = errors.New("sh: wg: not found")
+	s := revokeService(t, r)
+	if _, _, err := s.Revoke(context.Background(), "home", pubA); err != nil {
+		t.Fatalf("Revoke с fallback на awg: %v", err)
+	}
+	if len(r.wg) != 1 || len(r.awg) != 1 {
+		t.Fatalf("ожидали вызовы wg и awg, получили wg=%v awg=%v", r.wg, r.awg)
+	}
+	if r.awg[0][0] != "awg" || r.awg[0][1] != "set" || r.awg[0][4] != pubA {
+		t.Fatalf("неожиданная команда awg: %v", r.awg[0])
 	}
 }

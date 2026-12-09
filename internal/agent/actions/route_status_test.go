@@ -500,3 +500,39 @@ func TestRouteStatus_ReportsHRNeoPolicyInterfacesWithoutCreditingSingleTunnel(t 
 		t.Fatalf("bad policy interfaces: %+v", p.Interfaces)
 	}
 }
+
+func TestRouteStatus_IncludesAWGMRoute(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, _ *http.Request) {
+		http.NotFound(w, nil)
+	})
+	mux.HandleFunc("/api/tunnels/all", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[],"external":[],"system":[]}}`))
+	})
+	mux.HandleFunc("/api/routing/tunnels", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/firc/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"enabled":true,"active":true,"mode":"firc","version":"1.2.0","ruleCount":15}}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	out, err := RouteStatus(context.Background(), awgmgr.New(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap wire.RouteSnapshot
+	if err := json.Unmarshal([]byte(out), &snap); err != nil {
+		t.Fatalf("output not JSON: %v\n%s", err, out)
+	}
+	if snap.AWGMRoute == nil || !snap.AWGMRoute.Enabled || !snap.AWGMRoute.Active || snap.AWGMRoute.RuleCount != 15 || snap.AWGMRoute.Version != "1.2.0" {
+		t.Fatalf("unexpected AWGMRoute in snapshot: %+v", snap.AWGMRoute)
+	}
+}

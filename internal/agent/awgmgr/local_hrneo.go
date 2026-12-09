@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -264,16 +265,16 @@ func parseHRNeoDomainConf(path string) ([]DNSRoute, error) {
 		if seenIDs[baseID] > 1 {
 			id = fmt.Sprintf("%s#%d", baseID, seenIDs[baseID])
 		}
-		out = append(out, DNSRoute{
-			ID:           id,
-			Name:         name,
-			Domains:      domains,
-			Enabled:      true,
-			Backend:      "hydraroute",
-			HRRouteMode:  "policy",
-			HRPolicyName: target,
-			ReadOnly:     true,
-		})
+		route := DNSRoute{
+			ID:       id,
+			Name:     name,
+			Domains:  domains,
+			Enabled:  true,
+			Backend:  "hydraroute",
+			ReadOnly: true,
+		}
+		applyHRNeoTarget(&route, target)
+		out = append(out, route)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -375,8 +376,12 @@ func mergeHRNeoIPGroups(rules []DNSRoute, ipGroups []hrNeoIPGroup) []DNSRoute {
 	usedIDs := make(map[string]int, len(rules))
 	for i, r := range rules {
 		usedIDs[r.ID]++
-		if r.Name != "" && r.HRPolicyName != "" {
-			k := ruleKey{name: strings.ToLower(r.Name), target: strings.ToLower(r.HRPolicyName)}
+		tgt := r.HRPolicyName
+		if tgt == "" && len(r.Routes) > 0 {
+			tgt = r.Routes[0].Interface
+		}
+		if r.Name != "" && tgt != "" {
+			k := ruleKey{name: strings.ToLower(r.Name), target: strings.ToLower(tgt)}
 			if _, exists := byKey[k]; !exists {
 				byKey[k] = i
 			}
@@ -403,16 +408,33 @@ func mergeHRNeoIPGroups(rules []DNSRoute, ipGroups []hrNeoIPGroup) []DNSRoute {
 		if usedIDs[baseID] > 1 {
 			id = fmt.Sprintf("%s#%d", baseID, usedIDs[baseID])
 		}
-		rules = append(rules, DNSRoute{
-			ID:           id,
-			Name:         name,
-			Subnets:      append([]string(nil), g.entries...),
-			Enabled:      true,
-			Backend:      "hydraroute",
-			HRRouteMode:  "policy",
-			HRPolicyName: g.target,
-			ReadOnly:     true,
-		})
+		route := DNSRoute{
+			ID:       id,
+			Name:     name,
+			Subnets:  append([]string(nil), g.entries...),
+			Enabled:  true,
+			Backend:  "hydraroute",
+			ReadOnly: true,
+		}
+		applyHRNeoTarget(&route, g.target)
+		rules = append(rules, route)
 	}
 	return rules
+}
+
+var directIfaceRe = regexp.MustCompile(`(?i)^(nwg\d+|opkgtun\d+|wireguard\d+|wg\d+|awg\d+|tun\d+|isp|ppp\d+|pppoe\d+|openvpn\d+|sstp\d+|l2tp\d+|pptp\d+|proxy\d+|singbox\d+|awgmbox\d+)$`)
+
+func looksLikeDirectInterface(target string) bool {
+	return directIfaceRe.MatchString(strings.TrimSpace(target))
+}
+
+func applyHRNeoTarget(r *DNSRoute, target string) {
+	if looksLikeDirectInterface(target) {
+		r.HRRouteMode = "interface"
+		r.HRPolicyName = ""
+		r.Routes = []DNSRouteEntry{{Interface: target, TunnelID: target}}
+		return
+	}
+	r.HRRouteMode = "policy"
+	r.HRPolicyName = target
 }

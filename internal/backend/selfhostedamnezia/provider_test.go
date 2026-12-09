@@ -2,6 +2,7 @@ package selfhostedamnezia
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -14,10 +15,14 @@ import (
 type fakeRunner struct {
 	files map[string][]byte
 	calls [][]string
+	wgErr error
 }
 
 func (r *fakeRunner) Run(_ context.Context, args []string, stdin []byte) ([]byte, error) {
 	r.calls = append(r.calls, append([]string{}, args...))
+	if len(args) >= 1 && args[0] == "wg" && r.wgErr != nil {
+		return nil, r.wgErr
+	}
 	if len(args) >= 2 && args[0] == "cat" {
 		return append([]byte{}, r.files[args[1]]...), nil
 	}
@@ -363,5 +368,60 @@ func TestAllocateAddressReusesFreedHost(t *testing.T) {
 	}
 	if got != netip.MustParseAddr("10.8.1.3") {
 		t.Fatalf("allocateAddress = %s, want 10.8.1.3", got)
+	}
+}
+
+func TestIssueWithRunnerPreservesAWG2AndAWG3FieldsAndFallsBackToAWG(t *testing.T) {
+	r := &fakeRunner{
+		wgErr: errors.New("sh: wg: not found"),
+		files: map[string][]byte{
+			"/opt/amnezia/awg/awg0.conf": []byte(`[Interface]
+PrivateKey = server-private
+Address = 10.8.1.0/24
+ListenPort = 47567
+Jc = 6
+Jmin = 10
+Jmax = 50
+S1 = 59
+S2 = 135
+S3 = 29
+S4 = 7
+H1 = 1778706634-1861635010
+H2 = 2112724985-2122087405
+H3 = 2137253343-2142792754
+H4 = 2144447197-2144999433
+i1 = <b 0x1122>
+I2 = <c><t>
+I5 = <r 8>
+HeaderProtectionKey = hpkey123
+RandomTrailers = 16-32
+ContentPaddingAddition = 64
+`),
+			"/opt/amnezia/awg/clientsTable":                    []byte(`[]`),
+			"/opt/amnezia/awg/wireguard_server_public_key.key": []byte("server-public\n"),
+			"/opt/amnezia/awg/wireguard_psk.key":               []byte("server-psk\n"),
+		},
+	}
+	cfg := Config{Enabled: true, EndpointHost: "vpn.example.com", EndpointPort: 47567}
+
+	issued, err := IssueWithRunner(context.Background(), cfg, r, "awg3-router", time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(issued.Config)
+	for _, want := range []string{
+		"I1 = <b 0x1122>",
+		"I2 = <c><t>",
+		"I5 = <r 8>",
+		"HeaderProtectionKey = hpkey123",
+		"RandomTrailers = 16-32",
+		"ContentPaddingAddition = 64",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Fatalf("client conf missing %q:\n%s", want, conf)
+		}
+	}
+	if !hasCall(r.calls, "awg", "set", "awg0", "peer") {
+		t.Fatalf("awg set fallback call missing: %+v", r.calls)
 	}
 }

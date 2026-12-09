@@ -302,6 +302,26 @@ func (c *Client) AutolistStatus(ctx context.Context) (*AutolistStatus, error) {
 	return &st, nil
 }
 
+// AWGMRouteStatus probes /api/firc/status and falls back to /api/awgm-route/status,
+// returning (nil, nil) on older awg-manager builds that do not implement AWGM Route.
+func (c *Client) AWGMRouteStatus(ctx context.Context) (*AWGMRouteStatus, error) {
+	for _, path := range []string{"/api/firc/status", "/api/awgm-route/status"} {
+		var env Envelope[AWGMRouteStatus]
+		err := c.get(ctx, path, &env)
+		if err != nil {
+			if IsEndpointMissing(err) || strings.Contains(err.Error(), "HTTP 405") {
+				continue
+			}
+			return nil, err
+		}
+		if !env.Success {
+			return nil, fmt.Errorf("awgmgr %s: success=false", path)
+		}
+		return &env.Data, nil
+	}
+	return nil, nil
+}
+
 // HydraRouteControl posts {"action":"<action>"} to /api/system/hydraroute-control,
 // falling back to LocalHRNeo when awg-manager (2.21.x+) removed the endpoint.
 func (c *Client) HydraRouteControl(ctx context.Context, action string) error {

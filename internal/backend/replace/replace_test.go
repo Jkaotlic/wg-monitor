@@ -891,3 +891,34 @@ func assertRebindPreflightRollback(t *testing.T, marker, hint string) {
 		t.Fatalf("expected only the new tunnel to be powered off, got %v", powered)
 	}
 }
+
+func TestReplace_AWG3ConfigUsesKernelBackend(t *testing.T) {
+	cmd := &fakeCommander{replies: map[string]wire.CommandResult{
+		"tunnel_import":        {Status: "ok", Output: "created (id=awg21)"},
+		"route_policy_promote": {Status: "ok", Output: "ok"},
+		"tunnel_power":         {Status: "ok", Output: "ok"},
+		"check_via_tunnel":     {Status: "ok", Output: "Exit IP: 203.0.113.19"},
+		"check_direct":         {Status: "ok", Output: "Exit IP: 203.0.113.7"},
+	}}
+	cab := fakeCabinet{conf: []byte("[Interface]\nPrivateKey = k\nHeaderProtectionKey = hpkey\n")}
+	d := deps(t, cmd, cab, &fakeOrigin{}, &noteLog{})
+	id, err := d.Start(startReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitJob(t, d, id)
+	if job.State != provision.StateSuccess {
+		t.Fatalf("state=%s hint=%s", job.State, job.Hint)
+	}
+	cmd.mu.Lock()
+	defer cmd.mu.Unlock()
+	for _, c := range cmd.sent {
+		if c.Action == "tunnel_import" {
+			if c.Args["backend"] != "kernel" {
+				t.Fatalf("backend = %v, want kernel", c.Args["backend"])
+			}
+			return
+		}
+	}
+	t.Fatal("tunnel_import command was not sent")
+}

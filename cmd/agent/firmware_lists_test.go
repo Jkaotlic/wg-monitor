@@ -63,4 +63,21 @@ func TestBuildRunner_WiresDNSProbe(t *testing.T) {
 	if r.DNSProbe == nil {
 		t.Fatal("DNSProbe не подключён")
 	}
+	if r.FirmwareSiteRules == nil {
+		t.Fatal("FirmwareSiteRules не подключён")
+	}
+	t.Cleanup(func() {
+		firmwareSiteGroups.Store(-1)
+		setFirmwareSiteRules(nil)
+	})
+	noteRunningConfig("object-group fqdn work\n    include example.com\n!\ndns-proxy route object-group work Wireguard0\n")
+	if rules := r.FirmwareSiteRules(); len(rules) != 1 || rules[0].GroupName != "work" {
+		t.Fatalf("FirmwareSiteRules = %+v", rules)
+	}
+	if _, err := readDNSEndpointsVia(context.Background(), failingNDMC{}); err == nil {
+		t.Fatal("ждали ошибку чтения")
+	}
+	if rules := r.FirmwareSiteRules(); rules != nil {
+		t.Fatalf("после ошибки правила не сбросились: %+v", rules)
+	}
 }

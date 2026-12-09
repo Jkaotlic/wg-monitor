@@ -59,6 +59,7 @@ import (
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
 	"github.com/Jkaotlic/wg-monitor/internal/agent/dnswatchcfg"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -130,6 +131,8 @@ type Runner struct {
 	// (object-group fqdn) видно в running-config, который агент и так читает
 	// для проверок DNS; значение от последнего такого чтения. Отрицательное значение или nil означает, что данных нет.
 	FirmwareSiteGroups func() int
+	// FirmwareSiteRules -- разобранные из running-config правила прошивки KeeneticOS 5.x (object-group fqdn + dns-proxy route).
+	FirmwareSiteRules func() []keenetic.FirmwareSiteRule
 	// Version is the agent's own currently-running version (main.Version at
 	// process start — the same value reported as AgentVersion in
 	// heartbeats). self_update's downgrade guard refuses an older target
@@ -1083,7 +1086,11 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		if r.FirmwareSiteGroups != nil {
 			fw = r.FirmwareSiteGroups()
 		}
-		out, err := RouteLookup(ctx, r.AwgClient, target.Value, fw)
+		var fwRules []keenetic.FirmwareSiteRule
+		if r.FirmwareSiteRules != nil {
+			fwRules = r.FirmwareSiteRules()
+		}
+		out, err := RouteLookupWithFirmware(ctx, r.AwgClient, target.Value, fw, fwRules)
 		if err != nil {
 			return "err", err.Error(), payload
 		}

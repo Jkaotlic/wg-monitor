@@ -273,3 +273,42 @@ func TestCountFQDNGroups(t *testing.T) {
 		t.Fatalf("CRLF: %d", got)
 	}
 }
+
+func TestParseFQDNGroupsAndDNSProxyRoutes(t *testing.T) {
+	cfg := `
+!
+object-group fqdn BlockedSites
+    include "YouTube.COM."
+    domain discord.com
+    no include ignored.example.com
+!
+object-group fqdn LocalOnly
+    include intranet.local
+!
+dns-proxy route object-group BlockedSites Wireguard0
+ip policy PolicyWork
+    dns-proxy route object-group LocalOnly ISP
+!
+`
+	groups := ParseFQDNGroups(cfg)
+	if len(groups) != 2 {
+		t.Fatalf("groups = %+v, want 2", groups)
+	}
+	if groups[0].Name != "BlockedSites" || len(groups[0].Domains) != 2 || groups[0].Domains[0] != "youtube.com" || groups[0].Domains[1] != "discord.com" {
+		t.Fatalf("group[0] = %+v", groups[0])
+	}
+	routes := ParseDNSProxyRoutes(cfg)
+	if len(routes) != 2 {
+		t.Fatalf("routes = %+v, want 2", routes)
+	}
+	if routes[0].Group != "BlockedSites" || routes[0].Interface != "Wireguard0" || routes[0].Policy != "" {
+		t.Fatalf("route[0] = %+v", routes[0])
+	}
+	if routes[1].Group != "LocalOnly" || routes[1].Interface != "ISP" || routes[1].Policy != "PolicyWork" {
+		t.Fatalf("route[1] = %+v", routes[1])
+	}
+	rules := ParseFirmwareSiteRules(cfg)
+	if len(rules) != 2 || rules[0].GroupName != "BlockedSites" || rules[0].Interface != "Wireguard0" || rules[1].Policy != "PolicyWork" {
+		t.Fatalf("rules = %+v", rules)
+	}
+}

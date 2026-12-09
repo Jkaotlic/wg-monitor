@@ -574,6 +574,22 @@ func TestMiniappVPNIssueAwg3Refusals(t *testing.T) {
 	}
 }
 
+func TestMiniappVPNIssueAwg3SelectsKernelBackendForAWG3Config(t *testing.T) {
+	env := newCabinetEnv(t)
+	env.awg3.routerConf = awg3panel.RouterConfig{
+		Conf:   []byte("[Interface]\nPrivateKey = k\nHeaderProtectionKey = hpkey\n"),
+		PeerID: "p1",
+	}
+	rec := env.do(t, cabAdmin, http.MethodPost, "/v1/miniapp/routers/{id}/vpn/issue", `{"provider":"awg3panel","instance_id":"main","iface":"awg1"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+	cmd := env.sink.enqueued[0]
+	if cmd.Args["backend"] != "kernel" {
+		t.Fatalf("backend = %v, want kernel", cmd.Args["backend"])
+	}
+}
+
 // awg3panel НЕ попадает в miniappVPNProviders (автопочинка его не трогает),
 // а в ручном мастере замены (POST /replace) проверяет допуск miniappCanIssueAwg3.
 func TestAwg3IsNotAReplaceOrRepairProvider(t *testing.T) {

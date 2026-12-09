@@ -470,6 +470,7 @@ func buildRunner(cfg *agent.Config, configPath string, awgClient *awgmgr.Client,
 		OwnResolverEndpoint:  cfg.DNSWatchdog.Endpoint,
 		DNSChanged:           dnsChangedHook(singleChecks, multiChecks),
 		FirmwareSiteGroups:   func() int { return int(firmwareSiteGroups.Load()) },
+		FirmwareSiteRules:    getFirmwareSiteRules,
 		// v0.57: сброс DNS пробует эталон той же пробой, что сторож DNS.
 		DNSProbe: dnswatch.ProbeLine,
 		DNSPostcheck: func(ctx context.Context, domain string) error {
@@ -539,7 +540,7 @@ func buildDNSSplitCheck(awgClient *awgmgr.Client) *checks.DNSSplit {
 		Endpoints:  readDNSEndpoints,
 		Resolve:    resolveVia,
 		RouteLookup: dnsSplitRouteLookup(func(ctx context.Context, host string) (string, error) {
-			return actions.RouteLookup(ctx, awgClient, host, int(firmwareSiteGroups.Load()))
+			return actions.RouteLookupWithFirmware(ctx, awgClient, host, int(firmwareSiteGroups.Load()), getFirmwareSiteRules())
 		}),
 		PerProbeTimeout: 2 * time.Second,
 		MinInterval:     dnsSplitInterval,
@@ -549,16 +550,41 @@ func buildDNSSplitCheck(awgClient *awgmgr.Client) *checks.DNSSplit {
 // firmwareSiteGroups -- число собственных списков сайтов прошивки по
 // последнему чтению running-config. Своего чтения у него нет: значение
 // записывает то же чтение, что кормит проверки DNS.
-var firmwareSiteGroups atomic.Int64
+var (
+	firmwareSiteGroups atomic.Int64
+	firmwareSiteRules  atomic.Pointer[[]keenetic.FirmwareSiteRule]
+)
 
 func init() {
 	firmwareSiteGroups.Store(-1) // No successful running-config read yet.
 }
 
-// noteRunningConfig запоминает признак списков прошивки из уже прочитанного
-// конфига. Содержимое списков не разбирается.
+func setFirmwareSiteRules(rules []keenetic.FirmwareSiteRule) {
+	if rules == nil {
+		firmwareSiteRules.Store(nil)
+		return
+	}
+	copyRules := append([]keenetic.FirmwareSiteRule(nil), rules...)
+	firmwareSiteRules.Store(&copyRules)
+}
+
+func getFirmwareSiteRules() []keenetic.FirmwareSiteRule {
+	p := firmwareSiteRules.Load()
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+// noteRunningConfig запоминает признак списков прошивки и правила object-group fqdn
+// из уже прочитанного конфига.
 func noteRunningConfig(rc string) {
 	firmwareSiteGroups.Store(int64(keenetic.CountFQDNGroups(rc)))
+	rules := keenetic.ParseFirmwareSiteRules(rc)
+	if rules == nil {
+		rules = []keenetic.FirmwareSiteRule{}
+	}
+	setFirmwareSiteRules(rules)
 }
 
 // readDNSEndpoints читает апстримы DNS из running-config роутера.
@@ -575,6 +601,7 @@ func readDNSEndpointsVia(ctx context.Context, r keenetic.CmdRunner) ([]keenetic.
 	rc, err := keenetic.NDMC{Runner: r}.Show(ctx, "running-config")
 	if err != nil {
 		firmwareSiteGroups.Store(-1)
+		setFirmwareSiteRules(nil)
 		return nil, err
 	}
 	noteRunningConfig(rc)

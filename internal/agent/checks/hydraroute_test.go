@@ -432,3 +432,34 @@ func TestHydraRouteCheck_ClientRoutesAutolistAndLocalHRNeo(t *testing.T) {
 		t.Fatalf("expected routes_client=1 and autolist_active=true, got %+v", got.Details)
 	}
 }
+
+func TestHydraRouteCheck_AWGMRoute(t *testing.T) {
+	var fircResp string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"running":false}}`))
+	})
+	mux.HandleFunc("/api/firc/status", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(fircResp))
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"r1","backend":"hydraroute","enabled":true}]}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	fircResp = `{"success":true,"data":{"installed":true,"enabled":true,"active":true,"mode":"firc","version":"1.5","ruleCount":9}}`
+	got := (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "ok" || got.Details["ignored_awgm_route"] != true || got.Details["awgm_route_active"] != true || got.Details["awgm_route_rules"] != 9 {
+		t.Fatalf("active AWGM Route should yield OK + ignored_awgm_route, got %+v", got)
+	}
+
+	fircResp = `{"success":true,"data":{"installed":true,"enabled":true,"active":false,"running":false,"mode":"firc"}}`
+	got = (HydraRouteCheck{Client: awgmgr.New(srv.URL)}).Run(context.Background(), Deps{})
+	if got.Status != "fail" || got.Details["awgm_route_enabled"] != true {
+		t.Fatalf("enabled+inactive AWGM Route should fail, got %+v", got)
+	}
+}

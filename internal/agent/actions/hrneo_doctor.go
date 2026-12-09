@@ -29,6 +29,7 @@ func (d *hrneoDoctor) run() (string, string) {
 	d.probeProcess()
 	d.probeIptables()
 	d.probeIPSet()
+	d.probeVersion()
 	status := "ok"
 	if d.failures > 0 {
 		status = "err"
@@ -128,6 +129,19 @@ func (d *hrneoDoctor) probeIPSet() {
 	d.ok("ipset", fmt.Sprintf("%d sets", len(names)))
 	if v, err := opkgHrneoVersion(d.ctx, d.exec); err == nil {
 		d.ok("hrneo package", "v"+v)
+	}
+}
+
+func (d *hrneoDoctor) probeVersion() {
+	out, err := d.runExec(2*time.Second, "hrneo", "--version")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			d.ok("hrneo version", line)
+			return
+		}
 	}
 }
 

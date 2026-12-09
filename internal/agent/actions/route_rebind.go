@@ -76,9 +76,12 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 		if !r.ReadOnly {
 			continue
 		}
-		// Local files store both policy names and direct interface targets in
-		// the same field. Catch a direct target even on a non-default tunnel.
+		// Local files store policy names in HRPolicyName and direct interface
+		// targets in Routes. Catch a direct target even on a non-default tunnel.
 		target := strings.TrimSpace(r.HRPolicyName)
+		if target == "" && len(r.Routes) > 0 {
+			target = strings.TrimSpace(firstNonEmptyRoute(r.Routes[0].Interface, r.Routes[0].TunnelID))
+		}
 		directSource := routeBindMatches(target, srcAliases)
 		legacyDefault := srcIsDefaultRoute && isMovableHRNeoFallthrough(r) && !policyOwnsBinding[strings.ToLower(target)]
 		otherSource := srcIsOther && routeBindIsOther(target, knownIfaces) && !(isMovableHRNeoFallthrough(r) && defaultIface != "")

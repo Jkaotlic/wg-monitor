@@ -703,7 +703,7 @@ func IssueWithRunner(ctx context.Context, cfg Config, runner Runner, name string
 	if err := writeAtomic(ctx, runner, cfg.ClientsPath, nextClients); err != nil {
 		return IssuedConfig{}, err
 	}
-	if _, err := runner.Run(ctx, []string{"wg", "set", cfg.Interface, "peer", pub, "preshared-key", cfg.PSKPath, "allowed-ips", address.String() + "/32"}, nil); err != nil {
+	if err := runWGSet(ctx, runner, "set", cfg.Interface, "peer", pub, "preshared-key", cfg.PSKPath, "allowed-ips", address.String()+"/32"); err != nil {
 		return IssuedConfig{}, err
 	}
 
@@ -751,8 +751,10 @@ func parseServerConfig(conf string) (serverParams, error) {
 					out.Used[p.Addr()] = true
 				}
 			}
-		case "Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4":
-			out.Fields[key] = val
+		default:
+			if canonical, ok := amneziaClientField(key); ok {
+				out.Fields[canonical] = val
+			}
 		}
 	}
 	if !out.Prefix.IsValid() {
@@ -834,7 +836,13 @@ func buildClientConfig(cfg Config, params serverParams, privateKey, serverPublic
 	if len(cfg.DNS) > 0 {
 		fmt.Fprintf(&b, "DNS = %s\n", strings.Join(cfg.DNS, ", "))
 	}
-	keys := []string{"Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4"}
+	keys := []string{
+		"Jc", "Jmin", "Jmax",
+		"S1", "S2", "S3", "S4",
+		"H1", "H2", "H3", "H4",
+		"I1", "I2", "I3", "I4", "I5",
+		"HeaderProtectionKey", "RandomTrailers", "ContentPaddingAddition",
+	}
 	for _, key := range keys {
 		if value := params.Fields[key]; value != "" {
 			fmt.Fprintf(&b, "%s = %s\n", key, value)
@@ -842,6 +850,47 @@ func buildClientConfig(cfg Config, params serverParams, privateKey, serverPublic
 	}
 	fmt.Fprintf(&b, "\n[Peer]\nPublicKey = %s\nPresharedKey = %s\nEndpoint = %s:%d\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n", serverPublicKey, psk, cfg.EndpointHost, cfg.EndpointPort)
 	return b.String()
+}
+
+var amneziaClientFieldMap = map[string]string{
+	"jc":                     "Jc",
+	"jmin":                   "Jmin",
+	"jmax":                   "Jmax",
+	"s1":                     "S1",
+	"s2":                     "S2",
+	"s3":                     "S3",
+	"s4":                     "S4",
+	"h1":                     "H1",
+	"h2":                     "H2",
+	"h3":                     "H3",
+	"h4":                     "H4",
+	"i1":                     "I1",
+	"i2":                     "I2",
+	"i3":                     "I3",
+	"i4":                     "I4",
+	"i5":                     "I5",
+	"headerprotectionkey":    "HeaderProtectionKey",
+	"randomtrailers":         "RandomTrailers",
+	"contentpaddingaddition": "ContentPaddingAddition",
+}
+
+func amneziaClientField(key string) (string, bool) {
+	canonical, ok := amneziaClientFieldMap[strings.ToLower(strings.TrimSpace(key))]
+	return canonical, ok
+}
+
+// runWGSet выполняет wg <args>, а при ошибке пробует awg <args> (актуально для AWG 2.0/3.x контейнеров).
+func runWGSet(ctx context.Context, runner Runner, args ...string) error {
+	wgCmd := append([]string{"wg"}, args...)
+	if _, err := runner.Run(ctx, wgCmd, nil); err == nil {
+		return nil
+	} else {
+		awgCmd := append([]string{"awg"}, args...)
+		if _, awgErr := runner.Run(ctx, awgCmd, nil); awgErr == nil {
+			return nil
+		}
+		return err
+	}
 }
 
 func appendPeerBlock(conf, pub, psk string, address netip.Addr) string {

@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -27,6 +28,8 @@ type routeInputs struct {
 	clients         []awgmgr.ClientRoute
 	settings        *awgmgr.Settings
 	singbox         *awgmgr.SingboxRouterStatusData
+	awgmRoute       *awgmgr.AWGMRouteStatus
+	fwRules         []keenetic.FirmwareSiteRule
 	policies        []awgmgr.AccessPolicy
 	policiesErr     error
 	polIfaces       []awgmgr.PolicyInterface
@@ -48,6 +51,7 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 		clients      []awgmgr.ClientRoute
 		settings     *awgmgr.Settings
 		singbox      *awgmgr.SingboxRouterStatusData
+		awgmRoute    *awgmgr.AWGMRouteStatus
 		policies     []awgmgr.AccessPolicy
 		policiesErr  error
 		polIfaces    []awgmgr.PolicyInterface
@@ -86,6 +90,10 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 		return nil
 	})
 	g.Go(func() error {
+		awgmRoute, _ = c.AWGMRouteStatus(gctx)
+		return nil
+	})
+	g.Go(func() error {
 		// Не фатально: роутер без политик — это старая модель, а не поломка.
 		policies, policiesErr = c.AccessPolicies(gctx)
 		return nil
@@ -112,7 +120,7 @@ func fetchRouteInputs(ctx context.Context, c *awgmgr.Client) (routeInputs, error
 	// ровно так же; чтение обязано быть с ним согласовано.
 	return routeInputs{
 		hr: hr, tunnels: tunnels, routing: routing, routingErr: routingErr,
-		dns: dns, statics: statics, clients: clients, settings: settings, singbox: singbox,
+		dns: dns, statics: statics, clients: clients, settings: settings, singbox: singbox, awgmRoute: awgmRoute,
 		policies: policies, policiesErr: policiesErr,
 		polIfaces: polIfaces, polIfacesErr: polIfacesErr,
 		policiesUnknown: policiesErr != nil && !awgmgr.IsEndpointMissing(policiesErr),
@@ -162,6 +170,16 @@ func buildRouteStatusSnapshot(ctx context.Context, c *awgmgr.Client) (wire.Route
 			Enabled:    true,
 			DeviceMode: settings.SingboxRouter.DeviceMode,
 			PolicyName: settings.SingboxRouter.PolicyName,
+		}
+	}
+	if in.awgmRoute != nil && (in.awgmRoute.IsActive() || in.awgmRoute.Enabled || in.awgmRoute.Installed) {
+		snap.AWGMRoute = &wire.AWGMRouteStatus{
+			Installed: in.awgmRoute.Installed,
+			Enabled:   in.awgmRoute.Enabled,
+			Active:    in.awgmRoute.IsActive(),
+			Mode:      strings.TrimSpace(in.awgmRoute.Mode),
+			Version:   strings.TrimSpace(in.awgmRoute.Version),
+			RuleCount: in.awgmRoute.RuleCount,
 		}
 	}
 	if routingErr != nil {

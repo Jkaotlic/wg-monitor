@@ -25,6 +25,10 @@ const (
 // awg-manager как список прошивки (backend=ndms), а не движком HydraRoute.
 const LookupSourceFirmwareViaAWGM = "firmware_via_awgm"
 
+// LookupSourceFirmware -- источник совпадения: правило прочитано напрямую из
+// конфигурации прошивки KeeneticOS (object-group fqdn / dns-proxy route).
+const LookupSourceFirmware = "firmware"
+
 // RouteLookupResult is the payload of a successful route_lookup
 // CommandResult: where one site goes according to the router's own rules.
 //
@@ -174,6 +178,17 @@ type SingboxRouterStatus struct {
 	PolicyName string `json:"policy_name,omitempty"`
 }
 
+// AWGMRouteStatus reports awg-manager's AWGM Route (firc) routing mechanism
+// introduced in v2.21.4+.
+type AWGMRouteStatus struct {
+	Installed bool   `json:"installed"`
+	Enabled   bool   `json:"enabled"`
+	Active    bool   `json:"active"`
+	Mode      string `json:"mode,omitempty"`
+	Version   string `json:"version,omitempty"`
+	RuleCount int    `json:"rule_count,omitempty"`
+}
+
 // RouteSnapshot is the payload of a successful route_status CommandResult.
 type RouteSnapshot struct {
 	HRNeo    HRStatus                `json:"hr_neo"`
@@ -185,6 +200,8 @@ type RouteSnapshot struct {
 	// SingboxRouter is set when awg-manager's sing-box router is the active
 	// routing method; nil otherwise (NDMS/HR-Neo routing).
 	SingboxRouter *SingboxRouterStatus `json:"singbox_router,omitempty"`
+	// AWGMRoute is set when awg-manager reports AWGM Route (firc) state.
+	AWGMRoute *AWGMRouteStatus `json:"awgm_route,omitempty"`
 	// Warnings names non-fatal data source failures. UI must treat the
 	// snapshot as partial when present.
 	Warnings []string `json:"warnings,omitempty"`

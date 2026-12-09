@@ -166,16 +166,17 @@ func miniappConfList(val string) []string {
 // miniappImportEntry -- предпросмотр в памяти. conf -- байты файла, наружу
 // не уходят никогда.
 type miniappImportEntry struct {
-	routerID int64
-	tgUser   int64
-	name     string
-	conf     []byte
-	preview  miniappImportPreview
-	state    string
-	analyzed bool
-	note     string
-	created  time.Time
-	expires  time.Time
+	routerID        int64
+	tgUser          int64
+	name            string
+	conf            []byte
+	preview         miniappImportPreview
+	state           string
+	analyzed        bool
+	analyzedVersion string
+	note            string
+	created         time.Time
+	expires         time.Time
 }
 
 type miniappImportPreviews struct {
@@ -276,7 +277,7 @@ func (s *miniappImportPreviews) setAnalysis(token string, e miniappImportEntry) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cur, ok := s.m[token]; ok {
-		cur.preview, cur.state, cur.analyzed, cur.note = e.preview, e.state, e.analyzed, e.note
+		cur.preview, cur.state, cur.analyzed, cur.analyzedVersion, cur.note = e.preview, e.state, e.analyzed, e.analyzedVersion, e.note
 	}
 }
 
@@ -314,6 +315,7 @@ func miniappImportAnalyze(ctx context.Context, d Deps, previews *miniappImportPr
 	default:
 		var out struct {
 			Supported bool                  `json:"supported"`
+			Version   string                `json:"version"`
 			Errors    []miniappAnalyzeIssue `json:"errors"`
 			Warnings  []miniappAnalyzeIssue `json:"warnings"`
 		}
@@ -329,7 +331,7 @@ func miniappImportAnalyze(ctx context.Context, d Deps, previews *miniappImportPr
 			problems = append(problems, miniappImportProblemFrom("warning", is))
 		}
 		e.preview.Problems = problems
-		e.state, e.analyzed = miniappImportReady, true
+		e.state, e.analyzed, e.analyzedVersion = miniappImportReady, true, out.Version
 	}
 	previews.setAnalysis(token, e)
 	return e
@@ -540,7 +542,7 @@ func miniappTunnelImportConfirmHandler(d Deps, previews *miniappImportPreviews, 
 				"conf":    base64.StdEncoding.EncodeToString(entry.conf),
 				"name":    entry.name,
 				"replace": false,
-				"backend": "nativewg",
+				"backend": wire.SelectAWGImportBackend(entry.conf, entry.analyzedVersion),
 			},
 			IssuedAt: time.Now().UTC(),
 		}

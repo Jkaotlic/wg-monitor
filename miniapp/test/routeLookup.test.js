@@ -79,9 +79,18 @@ describe('lookupAnswer: списки прошивки', () => {
     expect(b.lines.join(' ')).not.toContain('списки сайтов прошивки')
     expect(b.tone).toBe('ok')
   })
+  it('awgm_route_active добавляет нейтральное пояснение', () => {
+    const a = lookupAnswer(answer({ notes: ['awgm_route_active'] }))
+    expect(a.lines).toContain('На роутере включён AWGM Route (firc) — часть маршрутизации может идти через него')
+    expect(a.tone).toBe('ok')
+  })
   it('правило awg-manager с backend=ndms называет источник', () => {
     const a = lookupAnswer(answer({ matches: [rule({ source: 'firmware_via_awgm' })] }))
     expect(a.lines).toContain('правило «Все AI сервисы» — список прошивки через «awg-manager»')
+  })
+  it('правило KeeneticOS 5.x (object-group fqdn) называет источник прошивки', () => {
+    const a = lookupAnswer(answer({ matches: [rule({ source: 'firmware' })] }))
+    expect(a.lines).toContain('правило «Все AI сервисы» — список прошивки KeeneticOS')
   })
 })
 

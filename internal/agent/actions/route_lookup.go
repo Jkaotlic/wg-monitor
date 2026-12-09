@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -21,6 +22,7 @@ const (
 	lookupNoteGeoExpandFailed  = "geo_expand_failed:" // + тег
 	lookupNoteExitUnrecognized = "exit_unrecognized:" // + имя подключения
 	lookupNoteFirmwareLists    = "firmware_lists"
+	lookupNoteAWGMRoute        = "awgm_route_active"
 )
 
 // RouteLookup answers where one site goes according to the router's own rules
@@ -30,10 +32,17 @@ const (
 // expand geosite tags, nothing else. firmwareLists -- сколько собственных
 // списков сайтов прошивки видно в уже читаемом running-config (0 -- нет, -1 -- не читалось): число лишь помечается в ответе, новых чтений конфига здесь нет.
 func RouteLookup(ctx context.Context, c *awgmgr.Client, domain string, firmwareLists int) (string, error) {
+	return RouteLookupWithFirmware(ctx, c, domain, firmwareLists, nil)
+}
+
+// RouteLookupWithFirmware answers where one site goes using both awg-manager
+// rules and already-parsed KeeneticOS 5.x firmware FQDN rules from running-config.
+func RouteLookupWithFirmware(ctx context.Context, c *awgmgr.Client, domain string, firmwareLists int, fwRules []keenetic.FirmwareSiteRule) (string, error) {
 	in, err := fetchRouteInputs(ctx, c)
 	if err != nil {
 		return "", err
 	}
+	in.fwRules = fwRules
 	res := lookupRoute(domain, in, func(tag string) ([]string, error) {
 		return c.GeoExpand(ctx, "geosite", tag)
 	})
@@ -112,6 +121,7 @@ func lookupRoute(domain string, in routeInputs, expand func(tag string) ([]strin
 	geo := &geoCache{expand: expand, cache: map[string]geoListEntry{}}
 	exits := lookupExits{env: env, catalogue: newPolicyIfaceResolver(snap.Tunnels, in.polIfaces), polIfaces: in.polIfaces}
 	var notes lookupNotes
+	matchedNDMS := map[string]bool{}
 
 	for _, r := range in.dns {
 		if !r.Enabled {
@@ -142,8 +152,41 @@ func lookupRoute(domain string, in routeInputs, expand func(tag string) ([]strin
 		// движок: так и сказать, а не молчать об источнике.
 		if strings.EqualFold(strings.TrimSpace(r.Backend), "ndms") {
 			m.Source = wire.LookupSourceFirmwareViaAWGM
+			if key := strings.ToLower(strings.TrimSpace(r.Name)); key != "" {
+				matchedNDMS[key] = true
+			}
+			if key := strings.ToLower(strings.TrimSpace(r.ID)); key != "" {
+				matchedNDMS[key] = true
+			}
 		}
 		res.Matches = append(res.Matches, m)
+	}
+	for _, fw := range in.fwRules {
+		if matchedNDMS[strings.ToLower(strings.TrimSpace(fw.GroupName))] {
+			continue
+		}
+		matchedPattern := ""
+		for _, dom := range fw.Domains {
+			if routeTargetMatchesHost(host, dom) {
+				matchedPattern = dom
+				break
+			}
+		}
+		if matchedPattern == "" {
+			continue
+		}
+		via, id, name, exitNote := exits.firmwareVia(fw)
+		if exitNote != "" {
+			notes.add(exitNote)
+		}
+		res.Matches = append(res.Matches, wire.RouteLookupMatch{
+			RuleName:   fw.GroupName,
+			Pattern:    matchedPattern,
+			Source:     wire.LookupSourceFirmware,
+			Via:        via,
+			TunnelID:   id,
+			TunnelName: name,
+		})
 	}
 	// Статический маршрут -- правило по адресу сети: по имени сайта его не
 	// проверить, а сайт может оказаться за ним.
@@ -152,6 +195,9 @@ func lookupRoute(domain string, in routeInputs, expand func(tag string) ([]strin
 			notes.add(lookupNoteIPRulesUnchecked)
 			break
 		}
+	}
+	if in.awgmRoute != nil && in.awgmRoute.IsActive() {
+		notes.add(lookupNoteAWGMRoute)
 	}
 
 	if len(res.Matches) == 0 {
@@ -217,6 +263,24 @@ func (x lookupExits) ruleVia(r awgmgr.DNSRoute) (via, id, name, note string) {
 	// Правило HydraRoute Neo с набором «напрямую» (isDirectProviderHRNeoPolicy):
 	// провайдера здесь назвал сам роутер.
 	return wire.LookupViaDirect, "", "", ""
+}
+
+func (x lookupExits) firmwareVia(fw keenetic.FirmwareSiteRule) (via, id, name, note string) {
+	if fw.Interface != "" {
+		return x.linkVia(fw.Interface, x.label(fw.Interface))
+	}
+	if fw.Policy != "" {
+		for _, p := range x.env.policies {
+			if strings.EqualFold(p.Name, fw.Policy) {
+				for _, link := range p.Interfaces {
+					if link.Role == "active" {
+						return x.linkVia(link.Bind, link.Name)
+					}
+				}
+			}
+		}
+	}
+	return wire.LookupViaUnknown, "", "", ""
 }
 
 // defaultVia answers for a site no rule names: it goes wherever the router's

@@ -497,3 +497,36 @@ func TestMiniappTunnelImportFormerOperatorGets404(t *testing.T) {
 		t.Fatalf("бывшему оператору поставлена команда: %v", sink.actions())
 	}
 }
+
+func TestMiniappTunnelImportSelectsKernelBackendForAWG3(t *testing.T) {
+	t.Run("from analyze version", func(t *testing.T) {
+		env, sink := newTunnelEnv(t, analyzeAnswer("ok", `{"supported":true,"version":"awg3.0","errors":[],"warnings":[]}`))
+		body := importRespBody(t, postImport(t, env, cabOwner, importBody("vpn-awg3", importConfFixture)))
+		if !body.CanConfirm {
+			t.Fatalf("предпросмотр: %+v", body)
+		}
+		if rec := confirmImport(t, env, cabOwner, body.Token); rec.Code != http.StatusAccepted {
+			t.Fatalf("подтверждение: %d %s", rec.Code, rec.Body.String())
+		}
+		imp := sink.enqueued[len(sink.enqueued)-1]
+		if imp.Args["backend"] != "kernel" {
+			t.Fatalf("backend = %v, want kernel", imp.Args["backend"])
+		}
+	})
+
+	t.Run("from config params", func(t *testing.T) {
+		awg3Conf := strings.Replace(importConfFixture, "[Interface]\n", "[Interface]\nHeaderProtectionKey = hpkey\n", 1)
+		env, sink := newTunnelEnv(t, analyzeAnswer("ok", `{"supported":true,"version":"2.0","errors":[],"warnings":[]}`))
+		body := importRespBody(t, postImport(t, env, cabOwner, importBody("vpn-awg3p", awg3Conf)))
+		if !body.CanConfirm {
+			t.Fatalf("предпросмотр: %+v", body)
+		}
+		if rec := confirmImport(t, env, cabOwner, body.Token); rec.Code != http.StatusAccepted {
+			t.Fatalf("подтверждение: %d %s", rec.Code, rec.Body.String())
+		}
+		imp := sink.enqueued[len(sink.enqueued)-1]
+		if imp.Args["backend"] != "kernel" {
+			t.Fatalf("backend = %v, want kernel", imp.Args["backend"])
+		}
+	})
+}

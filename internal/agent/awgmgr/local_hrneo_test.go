@@ -233,3 +233,70 @@ func TestClient_LocalHRNeoFallbackOn404AndNoDuplicateOnLegacy(t *testing.T) {
 		t.Fatalf("HydraRouteControl fallback failed: err=%v called=%q", err, controlCalled)
 	}
 }
+
+func TestParseHRNeoDirectInterfacesAndPolicies(t *testing.T) {
+	dir := t.TempDir()
+	domainPath := filepath.Join(dir, "domain.conf")
+	ipPath := filepath.Join(dir, "ip.list")
+	if err := os.WriteFile(domainPath, []byte(`
+## DirectWG
+youtube.com/nwg0
+## DirectNDMS
+twitch.tv/Wireguard0
+## DirectOpkg
+discord.com/opkgtun1
+## DirectISP
+gosuslugi.ru/isp
+## NamedPolicy
+netflix.com/MediaNL
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ipPath, []byte(`
+## DirectWG
+/nwg0
+10.20.0.0/16
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rules, err := parseHRNeoDomainConf(domainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipGroups, err := parseHRNeoIPList(ipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules = mergeHRNeoIPGroups(rules, ipGroups)
+	if len(rules) != 5 {
+		t.Fatalf("got %d rules, want 5: %+v", len(rules), rules)
+	}
+	for _, tc := range []struct {
+		idx       int
+		wantMode  string
+		wantIface string
+		wantPol   string
+	}{
+		{0, "interface", "nwg0", ""},
+		{1, "interface", "Wireguard0", ""},
+		{2, "interface", "opkgtun1", ""},
+		{3, "interface", "isp", ""},
+		{4, "policy", "", "MediaNL"},
+	} {
+		r := rules[tc.idx]
+		if r.HRRouteMode != tc.wantMode || r.HRPolicyName != tc.wantPol {
+			t.Fatalf("rule[%d] %+v: want mode=%q pol=%q", tc.idx, r, tc.wantMode, tc.wantPol)
+		}
+		if tc.wantIface != "" {
+			if len(r.Routes) != 1 || r.Routes[0].Interface != tc.wantIface {
+				t.Fatalf("rule[%d] routes=%+v, want iface=%q", tc.idx, r.Routes, tc.wantIface)
+			}
+		} else if len(r.Routes) != 0 {
+			t.Fatalf("rule[%d] policy rule got unexpected Routes=%+v", tc.idx, r.Routes)
+		}
+	}
+	if len(rules[0].Subnets) != 1 || rules[0].Subnets[0] != "10.20.0.0/16" {
+		t.Fatalf("DirectWG should merge ip.list subnet onto direct interface rule: %+v", rules[0])
+	}
+}

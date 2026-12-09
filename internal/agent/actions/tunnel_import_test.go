@@ -628,3 +628,17 @@ func TestImportTunnel_HydraRouteStatusUnreadIsPartial(t *testing.T) {
 		t.Fatalf("404 -- HydraRoute нет, ok: %v\n%s", err, out)
 	}
 }
+
+func TestPreferredBackendSelectsKernelForAWG3(t *testing.T) {
+	awg2Conf := []byte("[Interface]\nPrivateKey = k\nJc = 4\nI1 = <b 0x11>\n")
+	if got := preferredBackend(context.Background(), nil, "", awg2Conf); got != "nativewg" {
+		t.Fatalf("AWG 2.0: got %q, want nativewg", got)
+	}
+	awg3Conf := []byte("[Interface]\nPrivateKey = k\nHeaderProtectionKey = hpkey\n")
+	if got := preferredBackend(context.Background(), nil, "", awg3Conf); got != "kernel" {
+		t.Fatalf("AWG 3.0: got %q, want kernel", got)
+	}
+	if got := preferredBackend(context.Background(), nil, "nativewg", awg3Conf); got != "nativewg" {
+		t.Fatalf("explicit nativewg should be respected: got %q", got)
+	}
+}

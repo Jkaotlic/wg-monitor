@@ -59,6 +59,13 @@ func (h HydraRouteCheck) Run(ctx context.Context, _ Deps) wire.Check {
 	if mechs.SingboxRouterEnabled && !mechs.SingboxRouterActive {
 		return Fail("hydraroute", start, "sing-box router enabled but not active", details)
 	}
+	if mechs.AWGMRouteActive {
+		details["ignored_awgm_route"] = true
+		return OK("hydraroute", start, details)
+	}
+	if mechs.AWGMRouteEnabled && !mechs.AWGMRouteActive {
+		return Fail("hydraroute", start, "AWGM Route enabled but not active", details)
+	}
 	h.addPolicies(ctx, mechs, details)
 	if endpointMissing {
 		if mechErr != nil {
@@ -116,6 +123,11 @@ type routeMechanisms struct {
 	AutolistError        string
 	ActiveBackend        string
 	SystemInfoError      string
+	AWGMRouteEnabled     bool
+	AWGMRouteActive      bool
+	AWGMRouteMode        string
+	AWGMRouteVersion     string
+	AWGMRouteRuleCount   int
 }
 
 func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechanisms, error) {
@@ -136,6 +148,13 @@ func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechan
 		if !al.Running && al.LastError != "" {
 			out.AutolistError = al.LastError
 		}
+	}
+	if ar, err := h.Client.AWGMRouteStatus(ctx); err == nil && ar != nil {
+		out.AWGMRouteEnabled = ar.Enabled
+		out.AWGMRouteActive = ar.IsActive()
+		out.AWGMRouteMode = strings.TrimSpace(ar.Mode)
+		out.AWGMRouteVersion = strings.TrimSpace(ar.Version)
+		out.AWGMRouteRuleCount = ar.RuleCount
 	}
 	dns, err := h.Client.ListDNSRoutes(ctx)
 	if err != nil {
@@ -240,6 +259,21 @@ func (m routeMechanisms) addDetails(details map[string]any) {
 		details["autolist_active"] = m.AutolistActive
 		if m.AutolistError != "" {
 			details["autolist_error"] = m.AutolistError
+		}
+	}
+	if m.AWGMRouteActive || m.AWGMRouteEnabled {
+		details["awgm_route_active"] = m.AWGMRouteActive
+		if m.AWGMRouteEnabled && !m.AWGMRouteActive {
+			details["awgm_route_enabled"] = true
+		}
+		if m.AWGMRouteMode != "" {
+			details["awgm_route_mode"] = m.AWGMRouteMode
+		}
+		if m.AWGMRouteVersion != "" {
+			details["awgm_route_version"] = m.AWGMRouteVersion
+		}
+		if m.AWGMRouteRuleCount > 0 {
+			details["awgm_route_rules"] = m.AWGMRouteRuleCount
 		}
 	}
 	if m.SingboxVersion != "" {

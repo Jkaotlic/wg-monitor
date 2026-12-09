@@ -134,3 +134,172 @@ func CountFQDNGroups(cfg string) int {
 	}
 	return n
 }
+
+// FQDNGroup describes one KeeneticOS `object-group fqdn <name>` block.
+type FQDNGroup struct {
+	Name    string
+	Domains []string
+}
+
+// DNSProxyRoute describes one `dns-proxy route object-group <group> <iface>`
+// directive, optionally scoped inside an `ip policy <name>` block.
+type DNSProxyRoute struct {
+	Group     string
+	Interface string
+	Policy    string
+}
+
+// FirmwareSiteRule joins an `object-group fqdn` domain list with its
+// `dns-proxy route` destination in KeeneticOS 5.x running-config.
+type FirmwareSiteRule struct {
+	GroupName string
+	Domains   []string
+	Interface string
+	Policy    string
+}
+
+// ParseFQDNGroups extracts `object-group fqdn <name>` domain lists from
+// KeeneticOS running-config. Top-level group declarations only (matching CountFQDNGroups).
+func ParseFQDNGroups(cfg string) []FQDNGroup {
+	var groups []FQDNGroup
+	var cur *FQDNGroup
+	seenDomains := map[string]bool{}
+	flush := func() {
+		if cur != nil {
+			groups = append(groups, *cur)
+			cur = nil
+			clear(seenDomains)
+		}
+	}
+	for _, rawLine := range strings.Split(cfg, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed == "!" || strings.HasPrefix(trimmed, "#") {
+			if trimmed == "!" {
+				flush()
+			}
+			continue
+		}
+		isIndented := len(line) > 0 && (line[0] == ' ' || line[0] == '\t')
+		if !isIndented {
+			flush()
+			fields := strings.Fields(trimmed)
+			if len(fields) >= 3 && strings.EqualFold(fields[0], "object-group") && strings.EqualFold(fields[1], "fqdn") {
+				name := trimKeeneticToken(fields[2])
+				if name != "" {
+					cur = &FQDNGroup{Name: name}
+				}
+			}
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 2 || strings.EqualFold(fields[0], "no") {
+			continue
+		}
+		if strings.EqualFold(fields[0], "include") || strings.EqualFold(fields[0], "domain") {
+			dom := strings.TrimRight(strings.ToLower(trimKeeneticToken(fields[1])), ".")
+			if dom != "" && !seenDomains[dom] {
+				seenDomains[dom] = true
+				cur.Domains = append(cur.Domains, dom)
+			}
+		}
+	}
+	flush()
+	return groups
+}
+
+// ParseDNSProxyRoutes extracts `dns-proxy route object-group <group> <iface>`
+// rules both globally and within `ip policy <name>` blocks.
+func ParseDNSProxyRoutes(cfg string) []DNSProxyRoute {
+	var routes []DNSProxyRoute
+	curPolicy := ""
+	inDNSProxy := false
+	for _, rawLine := range strings.Split(cfg, "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if trimmed == "!" {
+			curPolicy = ""
+			inDNSProxy = false
+			continue
+		}
+		isIndented := len(line) > 0 && (line[0] == ' ' || line[0] == '\t')
+		fields := strings.Fields(trimmed)
+		if len(fields) == 0 || strings.EqualFold(fields[0], "no") {
+			continue
+		}
+		if !isIndented {
+			curPolicy = ""
+			inDNSProxy = strings.EqualFold(trimmed, "dns-proxy")
+			if len(fields) >= 3 && strings.EqualFold(fields[0], "ip") && strings.EqualFold(fields[1], "policy") {
+				curPolicy = trimKeeneticToken(fields[2])
+				continue
+			}
+		}
+		if rt, ok := parseDNSProxyRouteFields(fields, curPolicy, inDNSProxy && isIndented); ok {
+			routes = append(routes, rt)
+		}
+	}
+	return routes
+}
+
+func parseDNSProxyRouteFields(fields []string, policy string, insideDNSProxyBlock bool) (DNSProxyRoute, bool) {
+	// Forms:
+	//   dns-proxy route object-group <group> <iface> [auto]
+	//   route object-group <group> <iface> [auto] (when inside `dns-proxy` block)
+	idx := 0
+	if len(fields) >= 5 && strings.EqualFold(fields[0], "dns-proxy") &&
+		strings.EqualFold(fields[1], "route") && strings.EqualFold(fields[2], "object-group") {
+		idx = 3
+	} else if insideDNSProxyBlock && len(fields) >= 4 &&
+		strings.EqualFold(fields[0], "route") && strings.EqualFold(fields[1], "object-group") {
+		idx = 2
+	} else {
+		return DNSProxyRoute{}, false
+	}
+	group := trimKeeneticToken(fields[idx])
+	iface := trimKeeneticToken(fields[idx+1])
+	if group == "" || iface == "" {
+		return DNSProxyRoute{}, false
+	}
+	return DNSProxyRoute{Group: group, Interface: iface, Policy: policy}, true
+}
+
+// ParseFirmwareSiteRules joins KeeneticOS 5.x `object-group fqdn` domain groups
+// with `dns-proxy route` rules from running-config.
+func ParseFirmwareSiteRules(cfg string) []FirmwareSiteRule {
+	groups := ParseFQDNGroups(cfg)
+	if len(groups) == 0 {
+		return nil
+	}
+	byGroup := make(map[string]FQDNGroup, len(groups))
+	for _, g := range groups {
+		key := strings.ToLower(strings.TrimSpace(g.Name))
+		if key != "" && len(g.Domains) > 0 {
+			byGroup[key] = g
+		}
+	}
+	var out []FirmwareSiteRule
+	for _, rt := range ParseDNSProxyRoutes(cfg) {
+		g, ok := byGroup[strings.ToLower(strings.TrimSpace(rt.Group))]
+		if !ok {
+			continue
+		}
+		out = append(out, FirmwareSiteRule{
+			GroupName: g.Name,
+			Domains:   g.Domains,
+			Interface: rt.Interface,
+			Policy:    rt.Policy,
+		})
+	}
+	return out
+}
+
+func trimKeeneticToken(s string) string {
+	return strings.Trim(strings.TrimSpace(s), `"'`)
+}

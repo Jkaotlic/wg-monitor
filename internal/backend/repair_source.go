@@ -11,6 +11,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/linkrepair"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/replace"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/sealedfile"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // Провайдеры источника автопочинки. amnezia и hidemyname -- кабинеты
@@ -235,5 +236,5 @@ func (s repairSource) awg3(ctx context.Context, routerID int64, option string, f
 	if len(rc.Conf) == 0 {
 		return replace.Issued{}, &linkrepair.NeedHuman{Cause: errors.New("панель вернула пустой конфиг"), Action: linkrepair.ActVPSPanel(panel)}
 	}
-	return replace.Issued{TunnelName: awg3panel.TunnelName(panel, iface), Conf: rc.Conf, Backend: "nativewg"}, nil
+	return replace.Issued{TunnelName: awg3panel.TunnelName(panel, iface), Conf: rc.Conf, Backend: wire.SelectAWGImportBackend(rc.Conf, "")}, nil
 }

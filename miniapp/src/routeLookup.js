@@ -15,6 +15,7 @@ const NOTE_TEXT = {
   // правил «awg-manager», исполняемых прошивкой (ревью v0.56, I2).
   firmware_lists_unread: 'Роутер не смог прочитать списки сайтов прошивки. Часть правил маршрутизации осталась непроверенной.',
   firmware_lists: 'На роутере, похоже, есть списки сайтов прошивки, заведённые не через «awg-manager», — они в эту проверку не входят',
+  awgm_route_active: 'На роутере включён AWGM Route (firc) — часть маршрутизации может идти через него',
 }
 const GEO_EXPAND_FAILED = 'geo_expand_failed:'
 const EXIT_UNRECOGNIZED = 'exit_unrecognized:'
@@ -71,7 +72,9 @@ function parseLookup(result) {
 // заведённый через awg-manager: человек должен знать, чьё это правило.
 function ruleLabel(m) {
   const base = `правило «${m.rule_name}»`
-  return m.source === 'firmware_via_awgm' ? `${base} — список прошивки через «awg-manager»` : base
+  if (m.source === 'firmware_via_awgm') return `${base} — список прошивки через «awg-manager»`
+  if (m.source === 'firmware') return `${base} — список прошивки KeeneticOS`
+  return base
 }
 
 function destination(via, tunnelName) {

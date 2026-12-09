@@ -309,15 +309,16 @@ func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *ru
 	// 1½. Проверка до импорта: примет ли модуль роутера этот конфиг. Пока на
 	// роутере ничего не заведено — это единственное место, где отказ ничего
 	// не стоит.
-	if err := d.analyze(ctx, jobID, req.RouterID, issued.Conf); err != nil {
+	analyzedVersion, err := d.analyze(ctx, jobID, req.RouterID, issued.Conf)
+	if err != nil {
 		return err
 	}
 
 	// 2. Импорт НОВЫМ туннелем: replace=false, прежний остаётся на месте.
 	d.step(jobID, StepImport, provision.StepActive, "кладём конфиг на роутер")
 	backend := issued.Backend
-	if backend == "" {
-		backend = "nativewg"
+	if backend == "" || backend == "nativewg" {
+		backend = wire.SelectAWGImportBackend(issued.Conf, analyzedVersion)
 	}
 	res, err := d.command(ctx, req.RouterID, "tunnel_import", map[string]any{
 		"conf":    base64.StdEncoding.EncodeToString(issued.Conf),
@@ -446,15 +447,15 @@ func (d Deps) execute(ctx context.Context, jobID string, req StartReq, state *ru
 // VPN-туннель не поднялся бы. Замечания идут в описание шага. Старый агент
 // (не знает команды) и старая панель (supported=false) проверку пропускают,
 // но замену не срывают: проверить нечем — не значит, что конфиг плох.
-func (d Deps) analyze(ctx context.Context, jobID string, routerID int64, conf []byte) error {
+func (d Deps) analyze(ctx context.Context, jobID string, routerID int64, conf []byte) (string, error) {
 	d.step(jobID, StepAnalyze, provision.StepActive, "спрашиваем роутер, примет ли он конфиг")
-	detail, _, err := d.AnalyzeConf(ctx, routerID, conf)
+	detail, version, _, err := d.AnalyzeConfVersion(ctx, routerID, conf)
 	if err != nil {
 		d.step(jobID, StepAnalyze, provision.StepFailed, detail)
-		return err
+		return version, err
 	}
 	d.step(jobID, StepAnalyze, provision.StepDone, detail)
-	return nil
+	return version, nil
 }
 
 func (d Deps) finish(ctx context.Context, jobID string, req StartReq, state *runState) {

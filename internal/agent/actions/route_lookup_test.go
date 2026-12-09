@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
+	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
@@ -569,5 +570,36 @@ func TestNDMSDNSRules_CountsOnlyNDMSBackend(t *testing.T) {
 	}
 	if got := ndmsDNSRules(rules); got != 2 {
 		t.Fatalf("ndms-правил: %d, ждали 2", got)
+	}
+}
+
+func TestRouteLookup_AWGMRouteActiveNote(t *testing.T) {
+	in := routeInputs{
+		awgmRoute: &awgmgr.AWGMRouteStatus{Installed: true, Enabled: true, Active: true, Mode: "firc"},
+	}
+	res := lookupRoute("example.com", in, noExpand(t))
+	if !slices.Contains(res.Notes, "awgm_route_active") {
+		t.Fatalf("expected awgm_route_active note, got %+v", res.Notes)
+	}
+}
+
+func TestLookupRoute_FirmwareFQDNRules(t *testing.T) {
+	in := routeInputs{
+		tunnels: &awgmgr.TunnelsAll{Tunnels: []awgmgr.Tunnel{
+			{ID: "awg1", Name: "nl", InterfaceName: "nwg1", NDMSName: "Wireguard1", Type: "awg", Enabled: true},
+		}},
+		fwRules: keenetic.ParseFirmwareSiteRules(`
+object-group fqdn StreamSites
+    include youtube.com
+!
+dns-proxy route object-group StreamSites Wireguard1
+`),
+	}
+	res := lookupRoute("music.youtube.com", in, noExpand(t))
+	if res.Verdict != wire.LookupViaTunnel || res.TunnelID != "awg1" || res.TunnelName != "nl" {
+		t.Fatalf("verdict=%s tunnel=%s/%s matches=%+v notes=%v", res.Verdict, res.TunnelID, res.TunnelName, res.Matches, res.Notes)
+	}
+	if len(res.Matches) != 1 || res.Matches[0].Source != wire.LookupSourceFirmware || res.Matches[0].RuleName != "StreamSites" || res.Matches[0].Pattern != "youtube.com" {
+		t.Fatalf("matches = %+v", res.Matches)
 	}
 }

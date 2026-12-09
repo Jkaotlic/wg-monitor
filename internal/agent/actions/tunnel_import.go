@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 var validNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
@@ -197,11 +198,11 @@ func parsePeerField(peer *awgmgr.PeerConfig, key, val string) error {
 // preferredBackend returns the backend for newly imported provider configs.
 // Amnezia/HideMy configs must be created through NativeWG; inheriting "kernel"
 // from an older tunnel makes fresh imports come up with the wrong engine.
-func preferredBackend(_ context.Context, _ *awgmgr.Client, requested string) string {
+func preferredBackend(_ context.Context, _ *awgmgr.Client, requested string, conf []byte) string {
 	if requested = normalizeImportBackend(requested); requested != "" {
 		return requested
 	}
-	return defaultImportBackend
+	return wire.SelectAWGImportBackend(conf, "")
 }
 
 func normalizeImportBackend(s string) string {
@@ -301,7 +302,7 @@ func ImportTunnel(ctx context.Context, client *awgmgr.Client, exec ExecFunc, sle
 	// Замене по target_id бэкенд не нужен: он берётся у самого туннеля.
 	backend := ""
 	if targetID == "" {
-		backend = preferredBackend(ctx, client, requestedBackend)
+		backend = preferredBackend(ctx, client, requestedBackend, confData)
 	}
 
 	var result strings.Builder
