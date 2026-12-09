@@ -4,6 +4,8 @@ import { fetchCabinets, fetchVPNAccounts, fetchRouterSettings, fetchSelfhosted, 
 import { cabinetTabs, pickTab, cabinetPerms, secretRows, VPN_PROVIDER, CABINET_TEXTS } from '../cabinetKeys.js'
 import { Overlay } from '../ui/Overlay.jsx'
 import { SegmentTabs } from '../ui/SegmentTabs.jsx'
+import { ErrorLine } from '../ui/ErrorLine.jsx'
+import { isRussianText, SESSION_TEXT } from '../errorText.js'
 import { AmneziaDashboard } from './AmneziaDashboard.jsx'
 import { CabinetSecrets } from './CabinetSecrets.jsx'
 import { CabinetOptions } from './CabinetOptions.jsx'
@@ -37,59 +39,69 @@ export function CabinetScreen({ routerID, routerName = '', asleep = false, openS
   const [roleError, setRoleError] = useState(false)
 
   const alive = useRef(true)
+  const loadSeq = useRef(0)
+  const awg3Seq = useRef(0)
   useLayoutEffect(
     () => () => {
       alive.current = false
+      loadSeq.current++
+      awg3Seq.current++
     },
     [],
   )
 
   function load() {
+    const seq = ++loadSeq.current
     setLoadError('')
     fetchCabinets(routerID)
       .then((data) => {
-        if (!alive.current) return
+        if (!alive.current || seq !== loadSeq.current) return
         setCabinets(data ?? {})
         if (data?.selfhosted?.available === true) {
           setInstancesError('')
           fetchSelfhosted()
             .then((resp) => {
-              if (alive.current) setInstances(resp?.instances ?? [])
+              if (alive.current && seq === loadSeq.current) setInstances(resp?.instances ?? [])
             })
-            .catch(() => {
-              if (alive.current) setInstancesError(CABINET_TEXTS.instancesError)
+            .catch((err) => {
+              if (!alive.current || seq !== loadSeq.current) return
+              if (err?.status === 401) setInstancesError(SESSION_TEXT)
+              else setInstancesError(isRussianText(err?.serverMessage) ? err.serverMessage : CABINET_TEXTS.instancesError)
             })
         }
       })
       .catch((err) => {
-        if (!alive.current) return
-        // Кабинеты не настроены -- состояние сервера, и он сам его называет.
-        setLoadError(err?.code === 'cabinets_not_configured' && err.serverMessage ? err.serverMessage : CABINET_TEXTS.loadError)
+        if (!alive.current || seq !== loadSeq.current) return
+        // Кабинеты/ключ не настроены -- состояние сервера, и он сам его называет.
+        const ruCode = err?.code === 'cabinets_not_configured' || err?.code === 'cabinet_key_missing' || err?.code === 'cabinet_key_wrong'
+        if (err?.status === 401) setLoadError(SESSION_TEXT)
+        else setLoadError(ruCode && isRussianText(err?.serverMessage) ? err.serverMessage : CABINET_TEXTS.loadError)
       })
     loadAwg3()
     fetchVPNAccounts(routerID)
       .then((resp) => {
-        if (!alive.current) return
+        if (!alive.current || seq !== loadSeq.current) return
         const byProvider = {}
         for (const acc of resp?.accounts ?? []) byProvider[acc.provider] = acc
         setAccounts(byProvider)
       })
       .catch(() => {
-        if (alive.current) setAccounts({})
+        if (alive.current && seq === loadSeq.current) setAccounts({})
       })
   }
 
   // Ошибка списка панелей -- вкладка «Панель VPN-сервера» с «Повторить», а не
   // тишина (хвост v0.51): иначе владелец с допуском решил бы, что панелей нет.
   function loadAwg3() {
+    const seq = ++awg3Seq.current
     setAwg3Failed(false)
     setAwg3Panels(null)
     fetchAwg3Issuable(routerID)
       .then((resp) => {
-        if (alive.current) setAwg3Panels(resp?.panels ?? [])
+        if (alive.current && seq === awg3Seq.current) setAwg3Panels(resp?.panels ?? [])
       })
       .catch(() => {
-        if (!alive.current) return
+        if (!alive.current || seq !== awg3Seq.current) return
         setAwg3Panels([])
         setAwg3Failed(true)
       })
@@ -153,7 +165,13 @@ export function CabinetScreen({ routerID, routerName = '', asleep = false, openS
 
   function accountFor(kind) {
     if (accounts == null) return null
-    return accounts[VPN_PROVIDER[kind]] ?? { provider: VPN_PROVIDER[kind], disabled: kind === 'amnezia', connected: false, note: CABINET_TEXTS.accountError }
+    if (accounts[VPN_PROVIDER[kind]]) return accounts[VPN_PROVIDER[kind]]
+    return {
+      provider: VPN_PROVIDER[kind],
+      disabled: kind === 'amnezia',
+      connected: false,
+      note: kind === 'amnezia' ? '' : CABINET_TEXTS.accountError,
+    }
   }
 
   function body() {
@@ -206,7 +224,7 @@ export function CabinetScreen({ routerID, routerName = '', asleep = false, openS
         ) : !cabinets && !loadError ? (
           <p class="state">{CABINET_TEXTS.loading}</p>
         ) : loadError ? (
-          <p class="state state-error">{loadError}</p>
+          <ErrorLine text={loadError} onRetry={load} />
         ) : externalPremium ? (
           rows.length > 0 && perms.remove ? (
             <details class="checks-spoiler">
@@ -223,7 +241,7 @@ export function CabinetScreen({ routerID, routerName = '', asleep = false, openS
             </details>
           ) : account?.disabled && account.note ? <p class="hint">{account.note}</p> : null
         ) : current === 'selfhosted' ? (
-          <CabinetSelfhosted instances={instances} error={instancesError} onPick={pick} />
+          <CabinetSelfhosted instances={instances} error={instancesError} onRetry={load} onPick={pick} />
         ) : (
           <>
             <CabinetSecrets
@@ -257,7 +275,7 @@ export function CabinetScreen({ routerID, routerName = '', asleep = false, openS
   }
 
   return (
-    <Overlay title={title} backLabel={pending || layerParams.returnTo ? 'Назад' : 'VPN-туннели'} onBack={pinned ? undefined : pending ? leaveIssue : onClose}>
+    <Overlay title={title} backLabel={pending || layerParams.returnTo ? 'Назад' : 'Туннели'} onBack={pinned ? undefined : pending ? leaveIssue : onClose}>
       <div class="screen cabinet">
         {roleError && (
           <div class="card cabinet-role-error">

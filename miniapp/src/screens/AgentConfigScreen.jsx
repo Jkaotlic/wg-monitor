@@ -135,6 +135,8 @@ export function AgentConfigScreen({ routerID, routerName, asleep, openSheet, onC
         {available && (
           <>
             <Section title="Что сейчас на роутере">
+              {asleep && <p class="hint">Роутер сейчас не на связи — команды подождут его несколько минут.</p>}
+              {read.sleepNote && <p class="hint">{read.sleepNote}</p>}
               {read.error && <ErrorLine text={read.error} busy={read.busy} onRetry={() => read.run('agent_config_get', {}, deadline)} />}
               {read.result && read.result.status !== 'ok' && (
                 <ErrorLine text={agentReplyText(read.result, 'Роутер не ответил — попробуйте ещё раз через минуту.')} busy={read.busy} onRetry={() => read.run('agent_config_get', {}, deadline)} />
@@ -157,25 +159,33 @@ export function AgentConfigScreen({ routerID, routerName, asleep, openSheet, onC
                 <div class="card settings-card">
                   {agentConfigFields(view).map((f) => (
                     <div key={f.key} class="field">
-                      <label for={`agent-cfg-${f.key}`}>
-                        {f.title}
-                        {f.unit ? `, ${f.unit}` : ''}
-                      </label>
                       {f.kind === 'bool' ? (
-                        <input
-                          id={`agent-cfg-${f.key}`}
-                          type="checkbox"
-                          checked={Boolean(fieldValue(f))}
-                          onInput={(e) => setValues({ ...values, [f.key]: e.currentTarget.checked })}
-                        />
+                        <label class="field-check" for={`agent-cfg-${f.key}`}>
+                          <input
+                            id={`agent-cfg-${f.key}`}
+                            type="checkbox"
+                            checked={Boolean(fieldValue(f))}
+                            onInput={(e) => setValues({ ...values, [f.key]: e.currentTarget.checked })}
+                          />
+                          <span>
+                            {f.title}
+                            {f.unit ? `, ${f.unit}` : ''}
+                          </span>
+                        </label>
                       ) : (
-                        <input
-                          id={`agent-cfg-${f.key}`}
-                          type={f.kind === 'int' ? 'number' : 'text'}
-                          autocomplete="off"
-                          value={String(fieldValue(f))}
-                          onInput={(e) => setValues({ ...values, [f.key]: e.currentTarget.value })}
-                        />
+                        <>
+                          <label for={`agent-cfg-${f.key}`}>
+                            {f.title}
+                            {f.unit ? `, ${f.unit}` : ''}
+                          </label>
+                          <input
+                            id={`agent-cfg-${f.key}`}
+                            type={f.kind === 'int' ? 'number' : 'text'}
+                            autocomplete="off"
+                            value={String(fieldValue(f))}
+                            onInput={(e) => setValues({ ...values, [f.key]: e.currentTarget.value })}
+                          />
+                        </>
                       )}
                     </div>
                   ))}

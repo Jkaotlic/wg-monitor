@@ -69,8 +69,8 @@ describe('dnsSplitView', () => {
   it('поломка схемы идёт первой: человек видит её раньше нормы', () => {
     const v = dnsSplitView([check({ zones: { ru: 'other', su: 'yandex_dot', tatar: 'mixed' }, route: 'direct' })])
     expect(v.rows.map((r) => r.key)).toEqual(['other', 'mixed', 'yandex_dot'])
-    expect(v.rows[0].text).toBe('Отданы другому DNS-серверу, не Яндексу: .ru')
-    expect(v.rows[1].text).toBe('Поделены между Яндексом и другим DNS-сервером — часть запросов уйдёт не к Яндексу: .tatar')
+    expect(v.rows[0].text).toBe('Отданы другому DNS-серверу, не Яндексу и не Google: .ru')
+    expect(v.rows[1].text).toBe('Поделены со сторонним DNS-сервером — часть запросов уйдёт на чужой сервер: .tatar')
   })
 
   it('Яндекс не тем способом и нечитаемые настройки -- разные слова', () => {

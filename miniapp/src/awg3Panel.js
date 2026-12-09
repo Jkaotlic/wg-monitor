@@ -1,5 +1,6 @@
 import { formatBytes } from './traffic.js'
 import { agoText } from './when.js'
+import { isRussianText, SESSION_TEXT } from './errorText.js'
 
 // awg3-панели оператора (v0.49): форма, строки списка, состояния, пиры и
 // тексты. Только админ. Пароль панели и .p12 живут только в значениях формы
@@ -70,6 +71,7 @@ export function panelFormValues(panel) {
     p12_base64: '',
     p12_name: '',
     p12_password: '',
+    enabled: panel?.enabled !== false,
   }
 }
 
@@ -99,6 +101,7 @@ export function panelRequestBody(values, { isNew }) {
   body.label = trim(values?.label)
   body.base_url = trim(values?.base_url)
   body.user = trim(values?.user)
+  if (!isNew && typeof values?.enabled === 'boolean') body.enabled = values.enabled
   if (values?.password) body.password = values.password
   if (values?.p12_base64) {
     body.p12_base64 = values.p12_base64
@@ -172,10 +175,15 @@ export function pausedText(retryAt) {
 }
 
 export function awg3ErrorText(err) {
+  if (err?.status === 401) return SESSION_TEXT
   const code = err?.code
   if (code === 'awg3_paused') return pausedText(err?.data?.retry_at)
   if (ERROR_TEXTS[code]) return ERROR_TEXTS[code]
-  if (err?.serverMessage && typeof code === 'string' && (code.startsWith('awg3_') || code === 'invalid_field' || code === 'missing_iface')) {
+  if (
+    isRussianText(err?.serverMessage) &&
+    typeof code === 'string' &&
+    (code.startsWith('awg3_') || code === 'invalid_field' || code === 'missing_iface' || code === 'cabinet_key_missing' || code === 'cabinet_key_wrong')
+  ) {
     return err.serverMessage
   }
   return 'Не получилось. Попробуйте ещё раз.'

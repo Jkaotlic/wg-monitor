@@ -9,8 +9,6 @@ import { FLEET_OVERLAYS, normalizeReturn, awg3ListParams, navPinned, fleetIsHome
 import { jobTitle } from '../jobSteps.js'
 import { isStale } from '../staleness.js'
 
-import { DNSResetScreen } from './DNSResetScreen.jsx'
-
 const AgentConfigScreen = lazy(() => import('./AgentConfigScreen.jsx').then((m) => ({ default: m.AgentConfigScreen })))
 const ProvisionWizard = lazy(() => import('./ProvisionWizard.jsx').then((m) => ({ default: m.ProvisionWizard })))
 const JobProgress = lazy(() => import('./JobProgress.jsx').then((m) => ({ default: m.JobProgress })))
@@ -42,6 +40,9 @@ export function returnLabel(returnTo, isAdmin = false, part = 'all') {
   const to = normalizeReturn(returnTo)
   if (to === 'park') return 'Парк'
   if (to === 'fleet') return isAdmin ? 'Выбрать роутер' : 'Мои роутеры'
+  if (to === 'tunnels') return 'Туннели'
+  if (to === 'routes') return 'Маршруты'
+  if (to === 'dns') return 'DNS'
   if (to === 'manage') return 'Настройки'
   if (to === 'selfhosted') return part === 'vps' ? 'Свои VPS' : part === 'awg3' ? 'Панели VPN-серверов' : 'Серверы'
   if (to === 'awg3panel') return 'Панель VPN-сервера'
@@ -245,9 +246,15 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
           </Overlay>
         )
       }
-      return <AgentConnectionScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} onClose={toManage} />
-    case 'dnsreset':
-      return <DNSResetScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} openSheet={openSheet} onClose={params.returnTo === 'router' ? close : toManage} />
+      return (
+        <AgentConnectionScreen
+          key={nav.routerID}
+          routerID={nav.routerID}
+          routerName={current?.nickname}
+          backLabel={params.returnTo ? returnLabel(params.returnTo, isAdmin) : 'Настройки'}
+          onClose={params.returnTo ? () => dispatch({ type: 'back' }) : toManage}
+        />
+      )
     case 'packages':
       // Как и подключение агента: адрес может открыть и не-админ.
       if (!isAdmin) {
@@ -271,7 +278,16 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
         )
       }
       const Screen = nav.overlay === 'porthop' ? PorthopScreen : SpaceScreen
-      return <Screen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={params.returnTo === 'tunnels' || params.returnTo === 'router' ? close : toManage} />
+      return (
+        <Screen
+          key={nav.routerID}
+          routerID={nav.routerID}
+          routerName={current?.nickname}
+          asleep={asleep}
+          backLabel={params.returnTo ? returnLabel(params.returnTo, isAdmin) : 'Настройки'}
+          onClose={params.returnTo ? () => dispatch({ type: 'back' }) : toManage}
+        />
+      )
     }
     default:
       return null

@@ -50,8 +50,10 @@ describe('форма панели', () => {
   it('тело: id только у новой, пароль и .p12 -- только когда введены', () => {
     expect(panelRequestBody(NEW, { isNew: true })).toEqual({ id: 'main', label: 'Main', base_url: 'https://panel.example.com', user: 'admin', password: 'pw', p12_base64: 'UDEy', p12_password: 'x' })
     const edit = panelRequestBody({ ...panelFormValues(SAVED), label: ' Main 2 ' }, { isNew: false })
-    expect(edit).toEqual({ label: 'Main 2', base_url: 'https://panel.example.com', user: 'admin' })
+    expect(edit).toEqual({ label: 'Main 2', base_url: 'https://panel.example.com', user: 'admin', enabled: true })
     expect('password' in edit || 'p12_base64' in edit || 'id' in edit).toBe(false)
+    const disabled = panelRequestBody({ ...panelFormValues({ ...SAVED, enabled: false }) }, { isNew: false })
+    expect(disabled.enabled).toBe(false)
   })
 
   it('значения формы никогда не несут секретов с сервера', () => {

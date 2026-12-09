@@ -264,7 +264,7 @@ func miniappHistoryHandler(d Deps) http.HandlerFunc {
 				Label:     miniappHistoryLabel(tr.Status),
 			})
 		}
-		resp.Story = incidentStoryFromCheckRows(events)
+		resp.Story = incidentStoryFromCheckRows(check, events)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(resp)
 	}

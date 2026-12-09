@@ -142,16 +142,16 @@ export function ExitCompareSection({ routerID, traffic, asleep }) {
               {/* Оба зонда только читают (check_via_tunnel / check_direct ничего
                   не меняют): шаг подтверждения есть лишь для спящего роутера, а
                   не для опасного действия -- поэтому кнопка обычная, не красная. */}
-              <button class="btn btn-ghost" onClick={dispatch}>
+              <button type="button" class="btn btn-ghost" onClick={dispatch}>
                 Да, выполнить
               </button>
-              <button class="btn btn-ghost" onClick={() => setConfirming(false)}>
+              <button type="button" class="btn btn-ghost" onClick={() => setConfirming(false)}>
                 Отмена
               </button>
             </div>
           </div>
         ) : (
-          <button class="btn btn-ghost compare-run" disabled={busy} onClick={handleClick}>
+          <button type="button" class="btn btn-ghost compare-run" disabled={busy} onClick={handleClick}>
             {/* Не «Проверить заново»: так называется опрос роутера выше на
                 «Проверках», а здесь запускаются два зонда наружу. Одинаковые
                 слова на кнопках, делающих разное, -- ловушка. */}

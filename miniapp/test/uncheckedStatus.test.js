@@ -105,3 +105,10 @@ it('одного работающего интерфейса или одной o
     expect(routerHeadline(args).tag).toMatch(/не проверен/)
   }
 })
+
+it('не-WireGuard туннель (vless/singbox) без handshake_age_sec считается работающим', async () => {
+  const { tunnelStateLabel, tunnelCountSummary } = await import('../src/labels.js')
+  const vless = { tunnel_id: 'Proxy0', tunnel_type: 'vless', run_state: 'running', enabled: true, status: 'ok', handshake_age_sec: null }
+  expect(tunnelStateLabel(vless)).toBe('работает')
+  expect(tunnelCountSummary([vless])).toEqual({ total: 1, working: 1, unchecked: 0 })
+})

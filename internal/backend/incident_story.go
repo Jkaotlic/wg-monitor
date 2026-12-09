@@ -2,6 +2,7 @@ package backend
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
@@ -18,7 +19,11 @@ type incidentStoryEvent struct {
 	Detail    string
 }
 
-func incidentStoryFromCheckRows(rows []db.EventRow) []incidentStoryStep {
+func incidentStoryFromCheckRows(checkName string, rows []db.EventRow) []incidentStoryStep {
+	failDetail := "Проверка перестала проходить"
+	if checkName == "" || strings.HasPrefix(checkName, "tunnel_") {
+		failDetail = "VPN-туннель перестал проходить проверку"
+	}
 	events := make([]incidentStoryEvent, 0, len(rows))
 	started := false
 	for _, row := range rows {
@@ -28,7 +33,7 @@ func incidentStoryFromCheckRows(rows []db.EventRow) []incidentStoryStep {
 			}
 			started = true
 		}
-		events = append(events, incidentStoryEvent{At: row.TS, Kind: "check", Status: row.Status})
+		events = append(events, incidentStoryEvent{At: row.TS, Kind: "check", Status: row.Status, Detail: failDetail})
 	}
 	return foldIncidentStory(events)
 }
@@ -69,7 +74,11 @@ func incidentStoryStepFor(event incidentStoryEvent) (incidentStoryStep, bool) {
 	switch {
 	case event.Kind == "check" && event.Status == "fail":
 		step.Kind, step.ReasonCode, step.Tone = "failure_detected", "check_failed", "danger"
-		step.Title, step.Detail = "Обнаружен сбой", "VPN-туннель перестал проходить проверку"
+		detail := event.Detail
+		if detail == "" {
+			detail = "VPN-туннель перестал проходить проверку"
+		}
+		step.Title, step.Detail = "Обнаружен сбой", detail
 	case event.Kind == "check" && event.Status == "ok":
 		step.Kind, step.ReasonCode, step.Tone = "recovered", "check_recovered", "ok"
 		step.Title, step.Detail = "Связь восстановилась", "Новая проверка прошла успешно"

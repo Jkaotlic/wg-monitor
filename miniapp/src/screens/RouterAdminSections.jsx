@@ -62,7 +62,7 @@ export function AdminRepairSections({ isAdmin = false, onOpenDNSReset, onOpenPac
           <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenPackages}>
             Открыть пакеты по расписанию
           </button>
-          <p class="hint">Обновление пакетов Entware по расписанию на самом роутере.</p>
+          <p class="hint">Проверка доступных обновлений пакетов Entware по расписанию на роутере (без автоустановки).</p>
         </Section>
       )}
 

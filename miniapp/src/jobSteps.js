@@ -89,6 +89,8 @@ export function jobView(job) {
     headline = step ? `Не получилось: ${step.label}` : 'Не получилось'
     tone = 'bad'
   }
+  const rawHint = (failed || job?.kind === 'entware_recovery') && typeof job?.hint === 'string' ? job.hint : ''
+  const dupHint = rawHint !== '' && steps.some((s) => s.detail && s.detail.includes(rawHint))
   return {
     headline,
     tone,
@@ -97,7 +99,7 @@ export function jobView(job) {
     success,
     // hint и tail -- только про провал: у идущего задания они пусты или
     // устарели, а успеху подробности не нужны.
-    hint: (failed || job?.kind === 'entware_recovery') && typeof job?.hint === 'string' ? job.hint : '',
+    hint: dupHint ? '' : rawHint,
     tail: failed && typeof job?.tail === 'string' ? job.tail : '',
     nickname: typeof job?.nickname === 'string' ? job.nickname : '',
     routerID: Number.isInteger(job?.router_id) ? job.router_id : null,

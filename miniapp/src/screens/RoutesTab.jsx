@@ -348,9 +348,11 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
             title: `Сделать «${t.tunnelName}» главным?`,
             body:
               `Правила общего набора «${t.policyName}»${ruleText(t.policyName)} пойдут через «${t.tunnelName}» вместо «${src.name}». Вернуть обратно можно этой же кнопкой.` +
-              (t.live === 'down'
+              (t.switchedOff
                 ? ` «${t.tunnelName}» сейчас выключен: порядок сменится сразу, а трафик пойдёт через него не раньше, чем он поднимется.`
-                : ''),
+                : t.live === 'down'
+                  ? ` «${t.tunnelName}» сейчас не отвечает на проверку: порядок сменится сразу, а трафик пойдёт через него, как только связь восстановится.`
+                  : ''),
             action: 'route_policy_promote',
             args: { policy_name: t.policyName, tunnel_id: t.tunnelID },
             buttonLabel: 'Сделать главным',
@@ -394,8 +396,13 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
   // Ни переноса, ни смены главного -- сказать словами, а не молчать.
   const focused = useRef('')
   const [rebindNone, setRebindNone] = useState('')
+  const [expandedGroups, setExpandedGroups] = useState({})
   useEffect(() => {
-    if (!rebindFrom || focused.current === rebindFrom || !canMutate) return
+    if (!rebindFrom) {
+      focused.current = ''
+      return
+    }
+    if (focused.current === rebindFrom || !canMutate) return
     focused.current = rebindFrom
     setRebindNone('')
     const row = rows.find((r) => r.id === rebindFrom)
@@ -563,11 +570,14 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
           {migrateProblem && (
             <ErrorLine text={migrateProblem} busy={migrate.busy} onRetry={() => askMigrate(migrateFailed.rule)} />
           )}
-          {groups.map((g) => (
+          {groups.map((g) => {
+            const expanded = Boolean(expandedGroups[g.bind])
+            const shownRules = expanded ? g.rules : g.rules.slice(0, 20)
+            return (
             <details key={g.bind} class="rules-group checks-spoiler" open={groups.length <= 3}>
               <summary class="checks-spoiler-summary">{g.label} · {g.rules.length}</summary>
               <ul class="card list-reset">
-                {g.rules.slice(0, 20).map((r) => (
+                {shownRules.map((r) => (
                   <li key={r.id} class="row tunnel-row">
                     <span class="row-title rules-target">{ruleTargets(r)}</span>
                     {canMutate && !r.read_only && (
@@ -600,10 +610,18 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
                 ))}
               </ul>
               {g.rules.length > 20 && (
-                <p class="admin-note">Показаны первые 20 из {g.rules.length}.</p>
+                <button
+                  type="button"
+                  class="btn btn-ghost"
+                  style="margin-top:6px"
+                  onClick={() => setExpandedGroups((prev) => ({ ...prev, [g.bind]: !prev[g.bind] }))}
+                >
+                  {expanded ? 'Свернуть список' : `Показать все (${g.rules.length})`}
+                </button>
               )}
             </details>
-          ))}
+            )
+          })}
         </Section>
       )}
 

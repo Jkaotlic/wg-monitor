@@ -217,7 +217,7 @@ describe('OverlayHost: слои парка', () => {
     const root = await mount(<TabBody nav={nav({ routerID: 1, tab: 'park' })} dispatch={(a) => actions.push(a)} routers={ROUTERS} isAdmin />)
 		await vi.waitFor(() => expect(mocks.props.park).toBeTruthy())
     mocks.props.park.onOpenConnection(2)
-    expect(actions.slice(-2)).toEqual([{ type: 'router', id: 2 }, { type: 'overlay', overlay: 'agentconn' }])
+    expect(actions.slice(-2)).toEqual([{ type: 'router', id: 2 }, { type: 'overlay', overlay: 'agentconn', params: { returnTo: 'park' } }])
     cleanup(root)
   })
 

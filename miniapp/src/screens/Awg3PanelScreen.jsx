@@ -37,6 +37,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
   const seq = useRef(0)
   const followSeq = useRef(0)
   const ifaceRef = useRef('')
+  const lastIfaceRef = useRef('')
 
   useLayoutEffect(
     () => () => {
@@ -46,6 +47,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
   )
 
   function load(iface = '') {
+    lastIfaceRef.current = iface
     const my = ++seq.current
     setLoading(true)
     fetchAwg3Peers(panelId, iface)
@@ -53,7 +55,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
         if (!alive.current || my !== seq.current) return
         setPage(resp)
         setBanner(null)
-        if (resp?.panel?.readonly === true) setReadonly(true)
+        if (resp?.panel) setReadonly(resp.panel.readonly === true)
       })
       .catch((err) => {
         if (!alive.current || my !== seq.current) return
@@ -135,9 +137,10 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
         },
         onDone: (resp) => {
           if (!alive.current || !resp) return
-          if (typeof resp.qr_png_base64 === 'string' && resp.qr_png_base64.length > 0) {
-            setQr({ src: `data:image/png;base64,${resp.qr_png_base64}`, name: resp.name, dm: dmText(resp.dm) })
-          }
+          const src = typeof resp.qr_png_base64 === 'string' && resp.qr_png_base64.length > 0
+            ? `data:image/png;base64,${resp.qr_png_base64}`
+            : ''
+          setQr({ src, name: resp.name, dm: dmText(resp.dm) })
           load(ifaceRef.current)
         },
       }),
@@ -210,7 +213,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
     load(ifaceRef.current)
   }
 
-  const title = page?.panel ? `Панель VPN-сервера «${page.panel.label || page.panel.id}»` : 'Панель VPN-сервера'
+  const title = issuersPanel ? `Панель VPN-сервера «${issuersPanel.label || issuersPanel.id}»` : 'Панель VPN-сервера'
   const rows = peerRows(page?.peers)
   const tabs = (page?.ifaces ?? []).map((i) => ({ id: i.id, title: i.title || i.id }))
   const pick = routerPickRows(routers, page?.peers)
@@ -227,7 +230,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
               <Quoted text={banner.text} />
             </p>
             {banner.retry && (
-              <button type="button" class="btn btn-ghost" onClick={() => load(iface)}>
+              <button type="button" class="btn btn-ghost" onClick={() => load(lastIfaceRef.current)}>
                 {AWG3_TEXTS.retry}
               </button>
             )}
@@ -310,7 +313,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
             )}
           </>
         )}
-        {issuersPanel && <Awg3Issuers panel={issuersPanel} onChanged={onIssuersChanged} />}
+        {issuersPanel && <Awg3Issuers panel={issuersPanel} openSheet={openSheet} onChanged={onIssuersChanged} />}
         {/* Ревью раунд 3 (finding 4): QR -- ВНЕ ветки banner/page. После
             успешного выпуска экран сам перечитывает страницу (load(iface));
             если этот автоповтор упадёт, банер раньше подменял всю ветку
@@ -318,11 +321,11 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
         {qr && (
           <section class="section">
             <h2 class="awg3-qr-title">
-              <Quoted text={`QR-код «${qr.name}»`} />
+              <Quoted text={`${qr.src ? 'QR-код' : 'Конфиг'} «${qr.name}»`} />
             </h2>
             <div class="card awg3-qr-card">
-              <img class="awg3-qr" src={qr.src} alt={AWG3_TEXTS.qrAlt} />
-              <p class="field-hint">{AWG3_TEXTS.qrNote}</p>
+              {qr.src && <img class="awg3-qr" src={qr.src} alt={AWG3_TEXTS.qrAlt} />}
+              {qr.src && <p class="field-hint">{AWG3_TEXTS.qrNote}</p>}
               <p class="hint" role="status">
                 {qr.dm}
               </p>

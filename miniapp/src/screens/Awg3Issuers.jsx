@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { addAwg3Issuer, removeAwg3Issuer, fetchPeople } from '../api.js'
+import { isRussianText, SESSION_TEXT } from '../errorText.js'
 import { issuersTaken, livePick, peopleByID, pickView } from '../people.js'
+import { localSheet } from '../sheet.js'
 import { Section } from '../ui/Section.jsx'
 import { ManualEntry, PeoplePicker, PersonName, nameOf } from './PeoplePicker.jsx'
 
@@ -10,7 +12,7 @@ import { ManualEntry, PeoplePicker, PersonName, nameOf } from './PeoplePicker.js
 // v0.58.1: человек выбирается из справочника, как на экране доступа к
 // роутеру; ручной ввод номера -- свёрнутый запасной путь. Справочника нет
 // (старый бэкенд, ошибка первой загрузки) -- прежнее поле номера.
-export function Awg3Issuers({ panel, onChanged }) {
+export function Awg3Issuers({ panel, openSheet, onChanged }) {
   const [newID, setNewID] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -18,14 +20,25 @@ export function Awg3Issuers({ panel, onChanged }) {
   const [people, setPeople] = useState(undefined)
   const [query, setQuery] = useState('')
   const [pick, setPick] = useState(0)
+  const aliveRef = useRef(true)
+  useLayoutEffect(
+    () => () => {
+      aliveRef.current = false
+    },
+    [],
+  )
   const list = panel?.issuers ?? []
 
   // Неудачная перезагрузка после правки оставляет прежний список: только
   // первая загрузка решает, есть ли справочник вообще.
   const loadPeople = (first = false) =>
     fetchPeople()
-      .then((ppl) => (first || Array.isArray(ppl) ? setPeople(ppl) : null))
-      .catch(() => (first ? setPeople(null) : null))
+      .then((ppl) => {
+        if (aliveRef.current && (first || Array.isArray(ppl))) setPeople(ppl)
+      })
+      .catch(() => {
+        if (aliveRef.current && first) setPeople(null)
+      })
 
   useEffect(() => {
     loadPeople(true)
@@ -36,18 +49,53 @@ export function Awg3Issuers({ panel, onChanged }) {
   const live = livePick(view.shown, pick)
   const byID = peopleByID(people)
 
+  const errText = (err) => {
+    if (err?.status === 401) return SESSION_TEXT
+    const msg = String(err?.serverMessage ?? '').trim()
+    return isRussianText(msg) ? msg : 'Не получилось сохранить — попробуйте ещё раз.'
+  }
+
   function run(p) {
     setBusy(true)
     setError('')
     return p
       .then((resp) => {
+        if (!aliveRef.current) return
         setNewID('')
         setPick(0)
         onChanged?.(resp?.panel)
         if (people) loadPeople()
       })
-      .catch((err) => setError(String(err?.serverMessage ?? '').trim() || 'Не получилось сохранить — попробуйте ещё раз.'))
-      .finally(() => setBusy(false))
+      .catch((err) => {
+        if (aliveRef.current) setError(errText(err))
+      })
+      .finally(() => {
+        if (aliveRef.current) setBusy(false)
+      })
+  }
+
+  function askRemove(userID) {
+    if (!openSheet) {
+      run(removeAwg3Issuer(panel.id, userID))
+      return
+    }
+    const label = nameOf(userID, byID)
+    openSheet(
+      localSheet({
+        title: `Убрать допуск для «${label}»?`,
+        body: 'Пользователь больше не сможет выпускать конфиги с этой панели. Уже выпущенные туннели продолжат работать.',
+        buttonLabel: 'Убрать',
+        busyLabel: 'Убираем…',
+        danger: true,
+        perform: () => removeAwg3Issuer(panel.id, userID),
+        errorText: errText,
+        onDone: (resp) => {
+          if (!aliveRef.current) return
+          onChanged?.(resp?.panel)
+          if (people) loadPeople()
+        },
+      }),
+    )
   }
 
   function addManual(e) {
@@ -96,7 +144,7 @@ export function Awg3Issuers({ panel, onChanged }) {
                 class="btn btn-danger btn-icon"
                 aria-label={`Убрать ${nameOf(is.telegram_user_id, byID)}`}
                 disabled={busy}
-                onClick={() => run(removeAwg3Issuer(panel.id, is.telegram_user_id))}
+                onClick={() => askRemove(is.telegram_user_id)}
               >
                 ✖
               </button>

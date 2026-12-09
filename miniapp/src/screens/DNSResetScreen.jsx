@@ -58,7 +58,11 @@ function DNSPlanPreview({ plan }) {
           <pre class="raw-dump">{plan.skipped.map(({ line, reason }) => `${line} · ${reason}`).join('\n')}</pre>
         </div>
       )}
-      {plan.add.length + plan.remove.length === 0 && <p class="hint">Резервный DNS уже настроен и отвечает.</p>}
+      {plan.add.length + plan.remove.length === 0 && (
+        <p class="hint">
+          {plan.mode === DNS_ADD_MODE ? 'Резервный DNS уже настроен и отвечает.' : 'Эталонный DNS уже настроен — менять нечего.'}
+        </p>
+      )}
     </div>
   )
 }
@@ -121,8 +125,14 @@ export function DNSResetBody({ routerID, routerName, asleep, openSheet, showTitl
 
   useEffect(() => {
     previewSeq.current++
+    resetSeq.current++
     setPreviewState(null)
     setPrepared(null)
+    setExpired(false)
+    setReset(null)
+    setAfter(null)
+    setResetAt(null)
+    setCopyState('')
     Promise.all([fetchRouterSettings(routerID), fetchRouterChecks(routerID)])
       .then(([s, c]) => {
         setSettings(s)

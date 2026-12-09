@@ -9,6 +9,7 @@ import { DataRow } from '../ui/DataRow.jsx'
 import { StateTag } from '../ui/StateTag.jsx'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
 import { Quoted } from '../ui/Q.jsx'
+import { guardVerdict, incidentCopy } from '../labels.js'
 import { NativeDNSSection } from './SignalSections.jsx'
 import { DNSResetBody } from './DNSResetScreen.jsx'
 
@@ -18,10 +19,28 @@ const RKN_LABEL = {
   'n/a': 'не проверено',
 }
 
-function dnsOverallState({ silent, dnsCheck, ruCheck, split }) {
+const GUARD_LABEL = {
+  ok: 'следит',
+  idle: 'не следит',
+  unread: 'ещё не прочитал настройки',
+  fallback: 'на запасных',
+  leftover: 'запасные рядом',
+  down: 'не работает',
+  unknown: 'не проверено',
+}
+
+function dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split }) {
   if (silent) return { tone: 'warn', label: 'Роутер молчит — данные устарели' }
+  const guardState = guardCheck ? guardVerdict(guardCheck) : null
   const rknSuspect = (dnsCheck?.facts?.rkn_suspect ?? 0) > 0
-  if (dnsCheck?.status === 'fail' || ruCheck?.status === 'fail' || split.resolves?.tone === 'warn' || split.engine?.tone === 'danger' || rknSuspect) {
+  if (
+    dnsCheck?.status === 'fail' ||
+    ruCheck?.status === 'fail' ||
+    guardState === 'down' ||
+    split.resolves?.tone === 'warn' ||
+    split.engine?.tone === 'danger' ||
+    rknSuspect
+  ) {
     return { tone: 'danger', label: 'Есть проблемы с DNS' }
   }
   const hasSplitWarn =
@@ -29,10 +48,21 @@ function dnsOverallState({ silent, dnsCheck, ruCheck, split }) {
     split.distribution?.some((r) => r.tone === 'warn') ||
     split.route?.tone === 'warn'
   const hasFactFail = (dnsCheck?.facts?.resolvers_failed ?? 0) > 0
-  if (hasSplitWarn || hasFactFail || dnsCheck?.details?.unverified || ruCheck?.details?.unverified) {
+  if (
+    hasSplitWarn ||
+    hasFactFail ||
+    guardState === 'fallback' ||
+    guardState === 'leftover' ||
+    dnsCheck?.status === 'unknown' ||
+    ruCheck?.status === 'unknown' ||
+    dnsCheck?.details?.unverified ||
+    ruCheck?.details?.unverified
+  ) {
     return { tone: 'warn', label: 'Раздельный DNS требует внимания' }
   }
-  if (!dnsCheck && split.missing) {
+  const allRowsMuted = (split.rows?.length ?? 0) > 0 && split.rows.every((r) => r.tone === 'muted')
+  const allDistMuted = !split.distribution?.length || split.distribution.every((r) => r.tone === 'muted')
+  if ((!dnsCheck && split.missing) || (allRowsMuted && allDistMuted)) {
     return { tone: 'warn', label: 'Данных по DNS ещё нет' }
   }
   return { tone: 'ok', label: 'Раздельный DNS работает' }
@@ -78,6 +108,17 @@ function endpointRow(ep, idx) {
 function summaryFactRows(facts) {
   if (!facts || facts.resolvers == null) return []
   const total = facts.resolvers
+  if (total === 0) {
+    return [
+      {
+        key: 'resolvers-alive',
+        dot: 'warn',
+        title: 'Отвечают серверы DNS',
+        value: 'не проверено',
+        tone: 'warn',
+      },
+    ]
+  }
   const failed = facts.resolvers_failed ?? 0
   const alive = Math.max(0, total - failed)
   const rows = [
@@ -123,7 +164,7 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
     return Promise.all([fetchRouter(routerID), fetchRouterChecks(routerID)])
       .then(([r, c]) => {
         if (!aliveRef.current || seq !== seqRef.current) return
-        setData({ router: r?.router ?? null, checks: c?.checks ?? [] })
+        setData({ router: r?.router ?? null, checks: c?.checks ?? [], tunnels: c?.tunnels ?? [] })
         setError(null)
       })
       .catch(() => {
@@ -154,7 +195,8 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
   const ruCheck = checks.find((c) => c.check_name === 'dns_ru')
   const guardCheck = checks.find((c) => c.check_name === 'resolver_guard')
   const split = dnsSplitView(checks, { silent, agentVersion: data.router?.agent_version })
-  const overall = dnsOverallState({ silent, dnsCheck, ruCheck, split })
+  const overall = dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split })
+  const guardState = guardCheck ? guardVerdict(guardCheck) : null
   const endpoints = Array.isArray(dnsCheck?.details?.endpoints_detail) ? dnsCheck.details.endpoints_detail : []
   const factRows = endpoints.length === 0 ? summaryFactRows(dnsCheck?.facts) : []
   const snapshot = recentRouteSnapshot(routerID)
@@ -173,7 +215,7 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
       <div class={`status-strip${overall.tone === 'danger' ? ' status-strip-bad' : overall.tone === 'warn' ? ' status-strip-warn' : ''}`}>
         <div class="status-strip-head">
           <StateTag tone={overall.tone === 'ok' ? 'ok' : overall.tone}>{overall.label}</StateTag>
-          {age != null && <span class="status-strip-nums">{agoText(age)} назад</span>}
+          {age != null && <span class="status-strip-nums">{agoText(age)}</span>}
         </div>
         {split.engine && (
           <p class="status-strip-sub">
@@ -182,7 +224,7 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
         )}
         {guardCheck && (
           <p class="status-strip-sub">
-            Сторож DNS: {guardCheck.status === 'ok' ? 'следит' : guardCheck.details?.error || guardCheck.status}
+            Сторож DNS: {GUARD_LABEL[guardState] ?? 'не проверено'}
           </p>
         )}
       </div>
@@ -227,6 +269,9 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
           {ruCheck?.details?.error && (
             <p class="card-foot card-foot-bad">Русские DNS-апстримы: {ruCheck.details.error}</p>
           )}
+          {ruCheck?.status === 'fail' && !ruCheck?.details?.error && (
+            <p class="card-foot card-foot-bad">{incidentCopy('dns_ru').why || 'Не отвечают серверы DNS для русских зон.'}</p>
+          )}
           {split.resolves && <p class="card-foot card-foot-bad">{split.resolves.text}</p>}
         </div>
         {onOpenSites && (
@@ -247,18 +292,21 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
         </Section>
       )}
 
-      <NativeDNSSection routerID={routerID} tunnels={snapshot?.tunnels ?? []} />
+      <NativeDNSSection routerID={routerID} tunnels={snapshot?.tunnels ?? data.tunnels ?? []} />
 
       {isAdmin && (
         <Section title="Эталонный и резервный DNS">
-          {overrideEngine && (
-            <p class="hint" style="margin-bottom:8px">
-              {split.engine.key === 'hrdns'
-                ? 'На этом роутере включён HydraRoute DNS: встроенный DNS роутера отключён, распределение серверов настраивается в HRweb.'
-                : 'На этом роутере включён сторонний DNS в Entware: встроенный DNS роутера отключён.'}
-            </p>
+          {overrideEngine ? (
+            <div class="card">
+              <p class="hint" style="margin:0">
+                {split.engine.key === 'hrdns'
+                  ? 'На этом роутере включён HydraRoute DNS: встроенный DNS роутера отключён, распределение серверов настраивается в HRweb.'
+                  : 'На этом роутере включён сторонний DNS в Entware: встроенный DNS роутера отключён.'}
+              </p>
+            </div>
+          ) : (
+            <DNSResetBody routerID={routerID} routerName={routerName} asleep={asleep} openSheet={openSheet} showTitle={false} onApplied={load} />
           )}
-          <DNSResetBody routerID={routerID} routerName={routerName} asleep={asleep} openSheet={openSheet} showTitle={false} onApplied={load} />
         </Section>
       )}
     </div>

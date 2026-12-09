@@ -170,6 +170,7 @@ export function parseReset(result) {
   const m = SNAPSHOT.exec(output)
   return {
     status: result?.status ?? '',
+    output,
     snapshot: m ? m[1] : '',
     snapshotFailed: SNAPSHOT_FAILED.test(output),
     unreachable: referenceUnreachable(result),
@@ -227,11 +228,18 @@ export function probeRows(probes) {
 
 // Мёртвые серверы агент в роутер не пишет (у Яндекса -- все его строки).
 export function skippedServersText(probes) {
-  const dead = (probes ?? []).filter((p) => !p.ok)
+  const list = probes ?? []
+  const dead = list.filter((p) => !p.ok)
   if (dead.length === 0) return ''
   const many = dead.length > 1
   let text = `${many ? 'Не отвечают и в роутер не ставятся' : 'Не отвечает и в роутер не ставится'}: ${dead.map((p) => p.server).join(', ')}.`
-  if (dead.some((p) => p.purpose === 'ru')) text += ' Русские зоны пойдут через заграничные серверы — это работает.'
+  if (dead.some((p) => p.purpose === 'ru')) {
+    const ruProbes = list.filter((p) => p.purpose === 'ru')
+    const allRUDead = ruProbes.length > 0 && ruProbes.every((p) => !p.ok)
+    text += allRUDead
+      ? ' Русские зоны пойдут через заграничные серверы — это работает.'
+      : ' Русские зоны останутся на ответившем сервере.'
+  }
   return text
 }
 
@@ -253,7 +261,13 @@ export function doneText(r) {
   if (r.unreachable) return TEXTS.unreachable
   if (r.overrideActive) return r.detail
   if (r.detail) return r.detail
-  if (r.status === 'err') return 'Роутер не сбросил DNS: не смог прочитать свои настройки. Ничего не изменилось.'
+  if (r.status === 'err') {
+    const out = String(r.output ?? '').trim()
+    if (/DoT upstream limit/i.test(out)) return 'На роутере уже заняты все 8 слотов защищённого DNS — выберите замену на эталон.'
+    if (/already has different DNS settings/i.test(out)) return 'DNS не изменён: на роутере уже настроены другие серверы.'
+    if (/secondary DNS probe failed/i.test(out)) return 'Резервный DNS-сервер не ответил на проверку — настройки не изменены.'
+    return 'Роутер не сбросил DNS: не смог прочитать свои настройки. Ничего не изменилось.'
+  }
   const saved = r.snapshot
     ? `Прежние настройки DNS сохранены на роутере в файле ${r.snapshot} — по нему их можно вернуть руками.`
     : ''
@@ -353,8 +367,8 @@ export function postconditionRows({ before, after, resetAt = null }) {
   if (!splitFresh) zonesRow = { value: TEXTS.waiting, tone: 'muted' }
   else if (zones.length === 0 || zones.every((v) => v === 'unknown')) zonesRow = { value: 'неизвестно по всем зонам', tone: 'warn' }
   else {
-    const onYandex = zones.filter((v) => v === 'yandex_dot' || v === 'yandex_google').length
-    zonesRow = { value: `${onYandex} из ${zones.length}`, tone: onYandex === zones.length ? 'ok' : 'warn' }
+    const onRU = zones.filter((v) => v === 'yandex_dot' || v === 'yandex_google' || v === 'google').length
+    zonesRow = { value: `${onRU} из ${zones.length}`, tone: onRU === zones.length ? 'ok' : 'warn' }
   }
   rows.push({ key: 'zones', title: hasGoogleRU ? 'Русские зоны (Яндекс и Google)' : 'Русские зоны у Яндекса', ...zonesRow })
   return rows

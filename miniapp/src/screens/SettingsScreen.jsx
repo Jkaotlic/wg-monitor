@@ -1,4 +1,5 @@
 import { entwareRecoveryAvailable, entwareRecoverySheet, downloadEntwareRecoveryScript } from '../entwareRecovery.js'
+import { jobTitle } from '../jobSteps.js'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { fetchRouterSettings, setRouterNotify, fetchRouterVersions, setUpdateReminder } from '../api.js'
 import { openExternal } from '../telegram.js'
@@ -369,7 +370,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
                   другое выглядело как отсутствие блока. */}
               {unknownLines.length > 0 && (
                 <div class="card card-rows">
-                  {unknownLines.map((line) => (
+                  {[...new Set(unknownLines)].map((line) => (
                     <p key={line} class="card-foot">{line}</p>
                   ))}
                 </div>
@@ -466,7 +467,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
                 {entwareRecoveryAvailable(settings) && <>
                   <p class="hint">После сбоя обновления пропали команды? Восстановление работает и со старым агентом.</p>
                   <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(entwareRecoverySheet({ routerID, onDone: (resp) => {
-                    if (resp?.job_id && openLayer) openLayer('job', { jobId: resp.job_id, title: 'Восстановление Entware' })
+                    if (resp?.job_id && openLayer) openLayer('job', { jobId: resp.job_id, title: jobTitle('entware_recovery', routerName) })
                     else setRecoveryNote('Восстановление запущено. Итог можно проверить в боте: /entware_recover status <имя роутера>.')
                   } }))}>Восстановить команды Entware</button>
                   <button type="button" class="btn btn-ghost btn-wide" disabled={recoveryDownloading} onClick={async () => {

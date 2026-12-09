@@ -4,6 +4,7 @@ import { Quoted } from '../ui/Q.jsx'
 import { useJobPoll } from '../useJobPoll.js'
 import { jobReconnecting } from '../jobPoll.js'
 import { jobView, JOB_TEXTS } from '../jobSteps.js'
+import { isRussianText, SESSION_TEXT } from '../errorText.js'
 
 // «Ход работы» -- один экран для установки, переустановки и перенаправления
 // агента. Спрашивает сервер раз в 1,5 с, пока задание не кончится; сетевые
@@ -27,7 +28,8 @@ export function JobProgress({ jobId, title, backLabel = 'Назад', onClose, o
 
   let body
   if (poll.phase === 'denied') {
-    body = <p class="job-status job-status-bad">{poll.message || JOB_TEXTS.denied}</p>
+    const msg = poll.status === 401 ? SESSION_TEXT : isRussianText(poll.message) ? poll.message : JOB_TEXTS.denied
+    body = <p class="job-status job-status-bad">{msg}</p>
   } else if (poll.phase === 'expired') {
     body = (
       <>

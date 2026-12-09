@@ -30,7 +30,7 @@ import {
 // Имена VPN-туннелей -- из недавнего снимка вкладки «VPN-туннели»; нет
 // снимка -- экран сам спрашивает route_status (только чтение) и до ответа
 // называет интерфейсы.
-export function PorthopScreen({ routerID, routerName, asleep, onClose }) {
+export function PorthopScreen({ routerID, routerName, asleep, backLabel = 'Настройки', onClose }) {
   const cmd = useCommand(routerID)
   const [settings, setSettings] = useState(null)
   const [loadError, setLoadError] = useState(null)
@@ -90,7 +90,7 @@ export function PorthopScreen({ routerID, routerName, asleep, onClose }) {
   const legacyFail = porthopFailure(cmd.result)?.kind === 'legacy'
 
   return (
-    <Overlay title={T.title} backLabel="Настройки" onBack={onClose}>
+    <Overlay title={T.title} backLabel={backLabel} onBack={onClose}>
       <div class="screen porthop-screen">
         <h1 class="screen-title">{T.title}</h1>
         {routerName && <p class="router-lastseen">{routerName}</p>}

@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { fetchRouters } from '../api.js'
 import { errorText } from '../errorText.js'
 import { CopyButton } from '../ui/CopyButton.jsx'
@@ -17,12 +17,17 @@ export function NoAccess({ telegramUserID = 0, onRetry }) {
   const [checking, setChecking] = useState(false)
   const [checked, setChecked] = useState(false)
   const [error, setError] = useState('')
+  const aliveRef = useRef(true)
+  useEffect(() => () => {
+    aliveRef.current = false
+  }, [])
 
   function recheck() {
     setChecking(true)
     setError('')
     fetchRouters()
       .then((data) => {
+        if (!aliveRef.current) return
         if ((data.routers ?? []).length > 0 && onRetry) {
           onRetry(data.routers)
           return
@@ -30,10 +35,13 @@ export function NoAccess({ telegramUserID = 0, onRetry }) {
         setChecked(true)
       })
       .catch((err) => {
+        if (!aliveRef.current) return
         setChecked(false)
         setError(errorText(err))
       })
-      .finally(() => setChecking(false))
+      .finally(() => {
+        if (aliveRef.current) setChecking(false)
+      })
   }
 
   return (

@@ -13,7 +13,7 @@ export const SESSION_TEXT = 'Сессия истекла — откройте п
 
 const RUSSIAN = /[А-Яа-яЁё]/
 // Пути и протоколы -- признак технического текста, даже если в нём есть русское слово.
-const TECHNICAL = /\/api\b|\bHTTP\b|:\/\/|\bError:|\/[A-Za-z][\w-]*\/|\bfailed\b/i
+const TECHNICAL = /\/api\b|\bHTTP\b|:\/\/[^\s),.;:«»"']+|\bError:|\/[A-Za-z][\w-]*\/|\bfailed\b/i
 
 // Русским считается текст, где кириллицы не меньше 70% букв и нет путей и
 // протоколов: «awgmgr GET /api/x: HTTP 500 (роутер недоступен)» -- нет.

@@ -14,10 +14,15 @@ const STATE = {
   connected: 'на связи',
   disconnected: 'нет связи',
   fail: 'не отвечает',
+  error: 'ошибка проверки',
+  disabled: 'выключен',
+  starting: 'запускается',
+  stopping: 'останавливается',
   stopped: 'остановлен',
   broken: 'сломался',
   unverified: 'не проверено',
   unknown: 'неизвестно',
+  '': 'неизвестно',
 }
 
 export function EvidenceSummary({ evidence }) {

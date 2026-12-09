@@ -13,7 +13,7 @@ export function WideLayout({ mode, nav, dispatch, routers, isAdmin, onLogout, re
   const fleetLayer = Boolean(isAdmin && FLEET_OVERLAYS.includes(nav.overlay))
   const overlayOpen = Boolean(nav.overlay && nav.overlay !== 'fleet' && !TAB_LAYERS[nav.overlay] && (current || fleetLayer))
   const parkTab = Boolean(isAdmin) && nav.tab === PARK_TAB
-  const narrow = overlayOpen || (nav.tab !== 'tunnels' && nav.tab !== 'routes' && nav.tab !== 'dns')
+  const narrow = overlayOpen || (nav.tab !== 'tunnels' && nav.tab !== 'routes' && nav.tab !== 'dns' && nav.tab !== PARK_TAB)
   const baseTabs = nav.routerID == null && !isAdmin ? [] : barTabs({ isAdmin: Boolean(isAdmin), routerID: nav.routerID })
   const tabs = isAdmin && baseTabs.length > 0 && !baseTabs.includes(PARK_TAB) ? [PARK_TAB, ...baseTabs] : baseTabs
   const host = <OverlayHost nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} refreshRouters={refreshRouters} />
@@ -29,15 +29,15 @@ export function WideLayout({ mode, nav, dispatch, routers, isAdmin, onLogout, re
         // Без выбранного роутера вкладкам роутера показывать нечего: у не-админа
         // (6+ роутеров) в основной области сводка, у админа -- Парк + вкладки.
         tabs={tabs}
-        // Слой парка без роутера -- место Парка, даже если ключ вкладки другой.
-        tab={!current && fleetLayer ? PARK_TAB : nav.tab}
+        // Слой парка -- место Парка, даже если ключ вкладки другой.
+        tab={fleetLayer ? PARK_TAB : nav.tab}
         onTab={(tab) => dispatch({ type: 'tab', tab, closeOverlay: true })}
         onPick={(id) => dispatch({ type: 'router', id, keepTab: true })}
         onLogout={onLogout}
         shortcut={!nav.sheet}
       />
       <main class="main">
-        {current && !parkTab && <WideHeader router={current} />}
+        {current && !parkTab && !fleetLayer && <WideHeader router={current} />}
         {overlayOpen ? (
           <div class={`main-content${narrow ? ' main-content-narrow' : ''}`}>{host}</div>
         ) : current || parkTab ? (

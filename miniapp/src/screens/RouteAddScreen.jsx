@@ -23,6 +23,7 @@ import { Section } from '../ui/Section.jsx'
 import { ListRow } from '../ui/ListRow.jsx'
 import { Chip } from '../ui/Chip.jsx'
 import { Q } from '../ui/Q.jsx'
+import { ErrorLine } from '../ui/ErrorLine.jsx'
 
 // «Отправить в туннель» -- три шага в одном экране: куда, что и что из этого
 // выйдет. Порядок именно такой, потому что первым оператор выбирает VPN-туннель, а
@@ -230,7 +231,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
             {mode === 'catalog' && (
               <>
                 {catalog.busy && <p class="state">Читаем каталог роутера…</p>}
-                {catalog.error && <p class="state state-error">{catalog.error}</p>}
+                {catalog.error && <ErrorLine text={catalog.error} busy={catalog.busy} onRetry={openCatalog} />}
                 {catalog.result && catalog.result.status !== 'ok' && (
                   <p class="state state-error">{agentReplyText(catalog.result, 'Роутер не отдал каталог — попробуйте ещё раз через минуту.')}</p>
                 )}
@@ -273,7 +274,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
                     />
                   </div>
                   {geo.busy && <p class="state">Читаем гео-теги роутера…</p>}
-                  {geo.error && <p class="state state-error">{geo.error}</p>}
+                  {geo.error && <ErrorLine text={geo.error} busy={geo.busy} onRetry={openGeo} />}
                   {geo.result && geo.result.status !== 'ok' && (
                     <p class="state state-error">{agentReplyText(geo.result, 'Роутер не отдал гео-теги — попробуйте ещё раз через минуту.')}</p>
                   )}

@@ -129,7 +129,7 @@ export function CabinetIssue({ routerID, asleep, pending, perms, openSheet, onIs
       </div>
       {phase === 'running' && <p class="state">{CABINET_TEXTS.issueRunning}</p>}
       {phase === 'done' && (
-        <p class={`state cabinet-outcome${offerRevoke ? ' state-error' : ''}`}>
+        <p class={`state cabinet-outcome${failed || offerRevoke ? ' state-error' : ''}`} role={failed || offerRevoke ? 'alert' : 'status'}>
           <Quoted text={outcome} />
         </p>
       )}

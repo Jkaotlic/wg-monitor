@@ -1,5 +1,6 @@
 import { localSheet } from './sheet.js'
 import { recoverRouterEntware, fetchEntwareRecoveryScript } from './api.js'
+import { isRussianText, SESSION_TEXT } from './errorText.js'
 
 export function entwareRecoveryAvailable(settings) {
   return settings?.role === 'admin'
@@ -13,7 +14,11 @@ export function entwareRecoverySheet({ routerID, onDone, start = recoverRouterEn
     busyLabel: 'Запускаем восстановление…',
     perform: () => start(routerID),
     onDone,
-    errorText: (err) => err?.serverMessage || 'Не удалось начать восстановление. Проверьте сохранённый вход в awg-manager или скачайте скрипт для ручного запуска.',
+    errorText: (err) => {
+      if (err?.status === 401) return SESSION_TEXT
+      if (isRussianText(err?.serverMessage)) return err.serverMessage
+      return 'Не удалось начать восстановление. Проверьте сохранённый вход в awg-manager или скачайте скрипт для ручного запуска.'
+    },
   })
 }
 

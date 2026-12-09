@@ -167,7 +167,7 @@ export function fleetUpdateSheetText(fleet) {
 
 export function fleetUpdateErrorText(err) {
   if (err?.code === 'confirm_mismatch') return `Слово «${FLEET_UPDATE_PHRASE}» набрано неверно — ничего не поставлено.`
-  if (['no_online_canary', 'release_channel_mismatch'].includes(err?.code)) return String(err.serverMessage ?? '').trim()
+  if (['no_online_canary', 'release_channel_mismatch', 'no_targets', 'rollout_exists'].includes(err?.code)) return String(err.serverMessage ?? '').trim()
   return errorText(err)
 }
 
@@ -228,7 +228,7 @@ export function rolloutSummary(resp) {
     observing: 'Тестовые роутеры прислали новую версию. Ждём свежих отчётов за 10 минут наблюдения.',
     rolling: `Тестовые роутеры прошли проверку · обновляем группами (${observed} из ${total} подтвердили версию).`,
     complete: `Раскатка завершена. Новую версию подтвердили ${observed} из ${total}.${deferred ? ` Ждёт выхода на связь: ${deferred}.` : ''}`,
-    failed: `Раскатка остановлена. ${ROLLOUT_PAUSE[resp.job.pause_reason] ?? 'Обновление завершилось с ошибкой'}.`,
+    failed: `Раскатка остановлена: ${ROLLOUT_PAUSE[resp.job.pause_reason] ?? 'обновление завершилось с ошибкой'}.`,
     cancelled: 'Раскатка отменена.',
   }
   const headline = state === 'paused'

@@ -6,7 +6,7 @@ import { fetchRouter, fetchRouterSettings, fetchRouterChecksWithIncidents, fetch
 import { autorepairBadge } from '../autorepair.js'
 import { routerHeadline } from '../routerHeadline.js'
 import { maintenanceNotice } from '../maintenanceNotice.js'
-import { pathState, backupCopy, reserveLine, deadReserveLine } from '../trafficPath.js'
+import { pathState, backupCopy, reserveLine, deadReserveLine, withSnapshotCarrier, heroCoversReserve } from '../trafficPath.js'
 import { IncidentCard } from './RouterDetail.jsx'
 import { PanelLine } from '../ui/PanelLine.jsx'
 import { Pill } from '../ui/Pill.jsx'
@@ -92,7 +92,7 @@ export function TunnelsTab({
   openLayer,
   closeLayer,
   cabinetOpen = false,
-  routesOpen = false,
+  repairOpen = false,
 }) {
   // Роль решает, рисовать ли удаление и загрузку конфига; не узнали -- кнопок
   // нет, граница всё равно на сервере.
@@ -246,7 +246,7 @@ export function TunnelsTab({
 
   // Кабинет закрыт -- в нём мог появиться новый VPN-туннель: переспросить.
   useOnClose(cabinetOpen, () => requestTunnelStatus(run, deadline))
-  useOnClose(routesOpen, () => requestTunnelStatus(run, deadline))
+  useOnClose(repairOpen, () => refreshStatusAndChecks())
 
   useEffect(() => {
     setChecks(null)
@@ -359,10 +359,11 @@ export function TunnelsTab({
   // Счёт, заголовок и подпись -- одной функцией, с тревогами (I1, M2).
   const summary = tunnelsTabSummary(list, checks, freshnessOptions)
   const phase = snapshotState({ busy, error, result, snapshot })
+  const effectiveTraffic = withSnapshotCarrier(checks?.traffic ?? null, shown)
   const headline = routerMeta
     ? routerHeadline({
         router: routerMeta,
-        traffic: checks?.traffic ?? null,
+        traffic: effectiveTraffic,
         incidents,
         tunnels: checks?.tunnels ?? [],
         reserveOnlyAlert: reserveOnlyAlert ?? routerMeta.reserve_only_alert,
@@ -371,28 +372,44 @@ export function TunnelsTab({
       })
     : null
   const routerPath = pathState({
-    traffic: checks?.traffic ?? null,
+    traffic: effectiveTraffic,
     incidents,
     tunnels: checks?.tunnels ?? [],
     stale: headline?.stale ?? false,
     evidence,
     freshness: freshnessOptions,
   })
-  const backupLine = reserveLine({ traffic: checks?.traffic ?? null, tunnels: checks?.tunnels ?? [], incidents, via: routerPath.via, freshness: freshnessOptions })
+  const backupLine = reserveLine({ traffic: effectiveTraffic, tunnels: checks?.tunnels ?? [], incidents, via: routerPath.via, freshness: freshnessOptions })
   const deadReserve = backupLine ? null : deadReserveLine({
-    traffic: checks?.traffic ?? null,
+    traffic: effectiveTraffic,
     tunnels: checks?.tunnels ?? [],
     incidents,
     via: routerPath.via,
     freshness: freshnessOptions,
     reserveOnlyAlert: reserveOnlyAlert ?? routerMeta?.reserve_only_alert,
   })
-  const backupInfo = routerMeta ? backupCopy({ backupLine, carrierDown: routerPath.tunnel === 'down', deadReserve }) : null
+  const noReserveModes = ['singbox', 'awgm_route', 'direct']
+  const backupInfo =
+    routerMeta && !headline?.stale && !noReserveModes.includes(effectiveTraffic?.mode)
+      ? backupCopy({
+          backupLine,
+          carrierDown: routerPath.tunnel === 'down',
+          deadReserve,
+          heroCovers: heroCoversReserve(deadReserve, headline?.check),
+        })
+      : null
   const primaryIncidentCheck = incidents.find((i) => i.check_name.startsWith('tunnel_'))?.check_name
   const maint = maintenanceNotice(versions)
   const spaceCheck = (checks?.checks ?? []).find((c) => c.check_name === 'entware_space')
   const spaceLow = Boolean(isAdmin && onOpenSpace && spaceCheck && (spaceCheck.status === 'fail' || spaceCheck.details?.low === true))
-  const dnsBad = Boolean(isAdmin && onOpenDNS && (checks?.checks ?? []).some((c) => (c.check_name === 'dns_split' || c.check_name === 'dns_ru') && c.status === 'fail'))
+  const dnsCheckList = checks?.checks ?? []
+  const dnsSplitRow = dnsCheckList.find((c) => c.check_name === 'dns_split')
+  const dnsBad = Boolean(
+    onOpenDNS &&
+      (dnsCheckList.some((c) => (c.check_name === 'dns' || c.check_name === 'dns_ru' || c.check_name === 'resolver_guard') && c.status === 'fail') ||
+        dnsSplitRow?.details?.hrdns_running === false ||
+        dnsSplitRow?.details?.resolves === 'fail'),
+  )
   // Обмен подтягивается сам, как только известен активный VPN-туннель. Раньше он
   // ждал кнопки, и карточка держала «неизвестно» -- то есть экран просил у
   // человека работу, которую мог сделать сам. Ряд роутер ведёт всё равно;
@@ -670,21 +687,40 @@ export function TunnelsTab({
             <AwgmLine badge={view.active.awgm} />
             {view.active.sourceConflict && <p class={`source-conflict source-conflict-${view.active.sourceConflict.tone}`}>{view.active.sourceConflict.text}</p>}
             <div class="stat-grid" style="margin:14px 0 16px">
-              <Stat
-                label="обмен ключами"
-                value={view.active.handshakeAgeSec != null ? humanAge(view.active.handshakeAgeSec) : null}
-                note={
-                  view.active.handshakeAgeSec == null
-                    ? 'роутер не сообщил'
-                    : view.active.alarmOpen
-                      ? 'назад, тревога ещё открыта'
-                    : view.active.live === 'down'
-                      ? 'назад, но трафик не проходит'
-                      : view.active.checkUnknown
-                        ? 'назад, проверка не пришла'
-                      : 'назад'
-                }
-              />
+              {(() => {
+                const activeTypeLabel = tunnelTypeLabel(typeByID.get(view.active.id))
+                return activeTypeLabel ? (
+                  <Stat
+                    label="протокол"
+                    value={activeTypeLabel}
+                    note={
+                      view.active.alarmOpen
+                        ? 'тревога ещё открыта'
+                        : view.active.live === 'down'
+                          ? 'трафик не проходит'
+                          : view.active.checkUnknown
+                            ? 'проверка не пришла'
+                            : 'подключён'
+                    }
+                  />
+                ) : (
+                  <Stat
+                    label="обмен ключами"
+                    value={view.active.handshakeAgeSec != null ? humanAge(view.active.handshakeAgeSec) : null}
+                    note={
+                      view.active.handshakeAgeSec == null
+                        ? 'роутер не сообщил'
+                        : view.active.alarmOpen
+                          ? 'назад, тревога ещё открыта'
+                        : view.active.live === 'down'
+                          ? 'назад, но трафик не проходит'
+                          : view.active.checkUnknown
+                            ? 'назад, проверка не пришла'
+                          : 'назад'
+                    }
+                  />
+                )
+              })()}
               <Stat label="несёт" value={view.active.rules} unit={pluralRu(view.active.rules, 'правило', 'правила', 'правил')} note={view.active.rulesNote || undefined} />
             </div>
             {/* Несущий VPN-туннель не managed-типа не попадает в «Все VPN-туннели»,
@@ -859,7 +895,7 @@ export function TunnelsTab({
           asleep={asleep}
           snapshot={snapshot}
           onClose={closeLayer}
-          backLabel={layerParams.returnTo === 'cabinet' ? 'Кабинет' : 'VPN-туннели'}
+          backLabel={layerParams.returnTo === 'cabinet' ? 'Откуда взять конфиг' : 'Туннели'}
           onImported={refreshStatusAndChecks}
         />
       )}

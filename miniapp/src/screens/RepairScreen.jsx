@@ -125,7 +125,9 @@ export function RepairScreen({ routerID, checkName, lineName, onClose }) {
         setOwnJobID(j?.job_id ?? '')
       })
       .catch((e) => {
-        if (aliveRef.current) setError(errorText(e) || 'Починку начать не удалось.')
+        if (aliveRef.current) {
+          setError(errorText(e, { already_running: 'На этом роутере уже идёт починка — дождитесь её окончания.' }) || 'Починку начать не удалось.')
+        }
       })
       .finally(() => {
         if (aliveRef.current) setStarting(false)

@@ -66,7 +66,8 @@ export function versionsRows(payload) {
   const rows = payload?.rows ?? []
   return rows.map((r) => {
     const noun = NOUN[r.component] ?? r.name ?? r.component
-    let text = `Вышла ${noun} «${r.available}», на роутере «${r.installed}».`
+    const lead = r.component === 'firmware' ? `Вышла ${noun}` : `Вышла новая версия ${noun}`
+    let text = `${lead} «${r.available}», на роутере «${r.installed}».`
     const hint = r.hint || (r.component === 'awgmgr' ? AWGMGR_CONSEQUENCE : '')
     if (hint) text += ` ${hint}`
     return {

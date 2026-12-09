@@ -1,3 +1,5 @@
+import { isRussianText, SESSION_TEXT } from './errorText.js'
+
 // Раскатка бэкенда из Парка: когда предлагать, что сказать на листе и как
 // ждать перезапуска. Сервер после 202 скачивает новую версию и перезапускает
 // сам себя -- приложение на это время без сервера, поэтому ждём по /healthz
@@ -38,7 +40,9 @@ const DEPLOY_ERRORS = {
 
 // Пустая строка -- «своей фразы нет»: лист скажет общее «Не получилось».
 export function backendDeployErrorText(err) {
-  return err?.serverMessage || DEPLOY_ERRORS[err?.code] || ''
+  if (err?.status === 401) return SESSION_TEXT
+  if (isRussianText(err?.serverMessage)) return String(err.serverMessage).trim()
+  return DEPLOY_ERRORS[err?.code] ?? ''
 }
 
 export function deployWaitStart(target, at) {
@@ -80,11 +84,15 @@ export async function watchBackendDeploy({ target, fetchHealth, sleep, now, onSt
   onState(state)
   while (!signal.cancelled) {
     let event
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null
+    const timer = ac ? setTimeout(() => ac.abort(), 8000) : null
     try {
-      const health = await fetchHealth()
+      const health = await fetchHealth(ac ? { signal: ac.signal } : undefined)
       event = { type: 'health', version: health?.version ?? '', at: now() }
     } catch {
       event = { type: 'down', at: now() }
+    } finally {
+      if (timer != null) clearTimeout(timer)
     }
     if (signal.cancelled) return state
     state = deployWaitStep(state, event)

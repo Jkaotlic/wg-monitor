@@ -7,7 +7,7 @@ export function ManageGroup({ id, title, note, noteTone, children }) {
   if (toChildArray(children).length === 0) return null
   return (
     <div id={id} class="settings-panel manage-group">
-      <div class="status-strip-head" style="margin-bottom:8px">
+      <div class="manage-group-head">
         <h2 class="manage-group-title">{title}</h2>
         {note && (
           <span class={`fold-note${noteTone ? ` fold-note-${noteTone}` : ''}`}>

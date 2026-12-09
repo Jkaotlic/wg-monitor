@@ -240,7 +240,7 @@ export function tunnelStateLabel(t) {
   }
   if (!t.run_state) return 'состояние неизвестно'
   if (t.status !== 'ok') return 'поднят, не проверено'
-  if (t.handshake_age_sec == null) return 'обмена ключами ещё не было'
+  if (!t.tunnel_type && t.handshake_age_sec == null) return 'обмена ключами ещё не было'
   return 'работает'
 }
 

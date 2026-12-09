@@ -19,7 +19,7 @@ import { TextField, SelectField } from '../ui/FormField.jsx'
 // сервер отвечает остальным 404, вход в «Обслуживании» виден только админу.
 // Сохранение без подтверждения набором: правка метаданных, роутер она не
 // трогает, пока не понадобится раскатка.
-export function AgentConnectionScreen({ routerID, routerName, onClose }) {
+export function AgentConnectionScreen({ routerID, routerName, backLabel = 'Настройки', onClose }) {
   const [initial, setInitial] = useState(null)
   const [values, setValues] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -92,7 +92,7 @@ export function AgentConnectionScreen({ routerID, routerName, onClose }) {
   const title = routerName ? `Подключение агента «${routerName}»` : 'Подключение агента'
 
   return (
-    <Overlay title={title} backLabel="Настройки" onBack={onClose}>
+    <Overlay title={title} backLabel={backLabel} onBack={onClose}>
       <form class="screen connection" onSubmit={save} autocomplete="off" noValidate>
         <h1 class="screen-title">
           <Quoted text={title} />

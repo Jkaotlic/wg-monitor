@@ -178,6 +178,30 @@ describe('DNSTab: раздельный DNS, RKN-вердикты и эталон
     expect(root.textContent).toContain('4 из 4')
     expect(root.textContent).toContain('чисто')
     expect(root.textContent).toContain('включён HydraRoute DNS')
+    expect(root.textContent).not.toContain('назад назад')
+    expect(root.textContent).not.toContain('Посмотреть, что изменится')
+
+    cleanup(root)
+  })
+
+  it('Сторож DNS: fail переводится по-русски и красит шапку в проблему', async () => {
+    mocks.checks = {
+      checks: [
+        { check_name: 'dns', status: 'ok', facts: { resolvers: 2, resolvers_failed: 0 } },
+        { check_name: 'dns_split', status: 'ok', details: { route: 'direct', zones: { ru: 'yandex_dot' }, resolves: 'ok' } },
+        { check_name: 'resolver_guard', status: 'fail', details: {} },
+      ],
+    }
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    await act(async () => {
+      render(<DNSTab routerID={2} routerName="Дача" asleep={false} isAdmin={false} openSheet={() => {}} />, root)
+    })
+    await flush()
+    await flush()
+
+    expect(root.querySelector('.status-strip').textContent).toContain('Есть проблемы с DNS')
+    expect(root.querySelector('.status-strip').textContent).toContain('Сторож DNS: не работает')
 
     cleanup(root)
   })

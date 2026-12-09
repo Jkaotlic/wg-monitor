@@ -29,7 +29,7 @@ function CommandError({ cmd }) {
 // v0.57 (space_report новый, а очистка без расписания раньше падала);
 // карточка расписания очистки переехала сюда из «Пакетов по расписанию» и
 // работает с любым агентом -- старому она оставляет свою «Запустить сейчас».
-export function SpaceScreen({ routerID, routerName, asleep, onClose }) {
+export function SpaceScreen({ routerID, routerName, asleep, backLabel = 'Настройки', onClose }) {
   const reportCmd = useCommand(routerID)
   const cleanCmd = useCommand(routerID)
   const [settings, setSettings] = useState(null)
@@ -92,7 +92,7 @@ export function SpaceScreen({ routerID, routerName, asleep, onClose }) {
   const cleanFailed = clean && clean.run.status !== 'ok'
 
   return (
-    <Overlay title={T.title} backLabel="Настройки" onBack={onClose}>
+    <Overlay title={T.title} backLabel={backLabel} onBack={onClose}>
       <div class="screen space-screen">
         <h1 class="screen-title">{T.title}</h1>
         {routerName && <p class="router-lastseen">{routerName}</p>}

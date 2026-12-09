@@ -187,6 +187,18 @@ export function openAnswer(result, domain) {
         lines: ['Роутер узнал адрес — дело в маршруте или блокировке, а не в DNS.'],
         tone: 'warn',
       }
+    case 'timeout':
+      return {
+        title: 'Роутер не ответил вовремя',
+        lines: ['Попробуйте проверить сайт ещё раз через минуту.'],
+        tone: 'unknown',
+      }
+    case 'locked':
+      return {
+        title: 'Проверка уже выполняется',
+        lines: ['Дождитесь завершения предыдущей проверки и попробуйте снова.'],
+        tone: 'unknown',
+      }
     default:
       return {
         title: `Адрес сайта ${site} не определился`,

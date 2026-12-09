@@ -124,7 +124,7 @@ describe('перенаправление агента', () => {
 describe('отказы запуска задания', () => {
   it('сообщение сервера -- как есть; 401 и сеть -- своими словами', () => {
     expect(jobStartErrorText(new ApiError(409, 'router_offline', 'x', 'Роутер не на связи.'))).toBe('Роутер не на связи.')
-    expect(jobStartErrorText(new ApiError(401, 'unauthorized', 'x', 'sign in required'))).toBe('Сессия истекла — войдите заново.')
+    expect(jobStartErrorText(new ApiError(401, 'unauthorized', 'x', 'sign in required'))).toBe('Сессия истекла — откройте приложение заново.')
     expect(jobStartErrorText(new ApiError(502, 'unknown', 'x', ''))).toBe('')
     expect(jobStartErrorText(new Error('Failed to fetch'))).toBe('')
   })

@@ -3,6 +3,8 @@ package backend
 import (
 	"testing"
 	"time"
+
+	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 )
 
 func TestIncidentStoryFoldsFailureFailoverRepairAndRecovery(t *testing.T) {
@@ -54,5 +56,20 @@ func TestIncidentStoryCompressesDuplicateChecks(t *testing.T) {
 	})
 	if len(got) != 2 || got[0].Kind != "failure_detected" || got[1].Kind != "recovered" {
 		t.Fatalf("steps = %+v", got)
+	}
+}
+
+func TestIncidentStoryDistinguishesTunnelAndNonTunnelChecks(t *testing.T) {
+	base := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	rows := []db.EventRow{{TS: base, Status: "fail"}, {TS: base.Add(time.Minute), Status: "ok"}}
+
+	dnsStory := incidentStoryFromCheckRows("dns", rows)
+	if len(dnsStory) != 2 || dnsStory[0].Detail != "Проверка перестала проходить" {
+		t.Fatalf("dnsStory = %+v", dnsStory)
+	}
+
+	tunStory := incidentStoryFromCheckRows("tunnel_awg10", rows)
+	if len(tunStory) != 2 || tunStory[0].Detail != "VPN-туннель перестал проходить проверку" {
+		t.Fatalf("tunStory = %+v", tunStory)
 	}
 }

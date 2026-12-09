@@ -8,6 +8,7 @@
 // момент нажатия и уходят в тело одного POST.
 //
 import { isAway } from './agentUpdate.js'
+import { isRussianText, SESSION_TEXT } from './errorText.js'
 import { normalizeAgentVersion } from './formRules.js'
 import { jobTitle } from './jobSteps.js'
 import { placeText } from './places.js'
@@ -163,6 +164,7 @@ export function repointJobTitle(router) {
 // показываем. 401 приходит из общей middleware по-английски -- своей фразой.
 // Пустая строка -- лист скажет общее «Не получилось».
 export function jobStartErrorText(err) {
-  if (err?.status === 401) return 'Сессия истекла — войдите заново.'
-  return trimmed(err?.serverMessage)
+  if (err?.status === 401) return SESSION_TEXT
+  const msg = trimmed(err?.serverMessage)
+  return isRussianText(msg) ? msg : ''
 }

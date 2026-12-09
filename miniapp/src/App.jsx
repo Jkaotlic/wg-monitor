@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useState } from 'preac
 import { initTelegram, onBackButtonClick, paintChrome, setBackButtonVisible } from './telegram.js'
 import { applyPalette } from './theme.js'
 import { setUnauthorizedHandler } from './api.js'
-import { initialNav, navReducer, backButtonVisible, escapeAction, navPinned } from './nav.js'
+import { initialNav, navReducer, backButtonVisible, escapeAction, navPinned, PARK_TAB } from './nav.js'
 import { navFromURL } from './navUrl.js'
 import { useNavURL } from './useNavURL.js'
 import { appMode } from './mode.js'
@@ -74,12 +74,25 @@ export function App() {
   // нему значило бы снова выдать старое за текущее. Один лёгкий запрос раз в
   // 10 с (review v0.46, п. 1).
   useEffect(() => {
-    if (boot.status !== 'ready') return undefined
+    if (boot.status !== 'ready' || boot.routers.length === 0) return undefined
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') boot.refreshRouters()
     }, PULSE_MS)
     return () => clearInterval(timer)
-  }, [boot.status])
+  }, [boot.status, boot.routers.length === 0])
+
+  useEffect(() => {
+    if (boot.status === 'ready' && boot.routers.length > 0 && nav.routerID == null && nav.tab !== PARK_TAB && !nav.overlay) {
+      dispatch({
+        type: 'init',
+        state: navFromURL(window.location.search, boot.routers.map((r) => r.id), {
+          isAdmin: boot.isAdmin,
+          routers: boot.routers,
+          lastID: loadLastRouter(),
+        }),
+      })
+    }
+  }, [boot.status, boot.routers.length])
 
   // Закрепление слоя (мастер во время отправки) меняет только overlayParams:
   // без него в зависимостях кнопка Telegram и Esc остались бы с прежним решением.

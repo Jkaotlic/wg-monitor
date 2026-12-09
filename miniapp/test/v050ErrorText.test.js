@@ -53,4 +53,11 @@ describe('errorText', () => {
     expect(errorText('Не дождались ответа за отведённое время.')).toBe('Не дождались ответа за отведённое время.')
     expect(errorText('/routers/7/commands failed: 400')).toBe(FALLBACK_ERROR_TEXT)
   })
+
+  it('упоминание схемы в русской подсказке проходит, полный URL — нет', () => {
+    expect(errorText(new ApiError(400, 'invalid_key', 'x', 'Ключ начинается с vpn:// и копируется целиком.'))).toBe(
+      'Ключ начинается с vpn:// и копируется целиком.',
+    )
+    expect(errorText(new ApiError(500, 'internal', 'x', 'Сбой на https://internal.example.com/api'))).toBe(FALLBACK_ERROR_TEXT)
+  })
 })

@@ -1,3 +1,4 @@
+import { agentReplyText } from '../errorText.js'
 import { useEffect, useState } from 'preact/hooks'
 import { fetchRouterSettings } from '../api.js'
 import { useCommand } from '../useCommand.js'
@@ -64,6 +65,9 @@ export function PingCheckSection({ routerID, asleep, openSheet, tunnels = [], on
         {pingNow.busy ? 'Проверяем…' : 'Проверить связь сейчас'}
       </button>
       <ErrorLine text={pingNow.error} busy={pingNow.busy} onRetry={runPing} />
+      {pingNow.result && pingNow.result.status !== 'ok' && (
+        <p class="state state-error">{agentReplyText(pingNow.result, 'Роутер не ответил на проверку — попробуйте ещё раз через минуту.')}</p>
+      )}
     </>
   )
 }
@@ -97,6 +101,12 @@ export function InspectSection({ routerID, asleep, children }) {
         </button>
       </div>
       <ErrorLine text={doctor.error || hrneo.error} />
+      {doctor.result && doctor.result.status !== 'ok' && (
+        <p class="state state-error">{agentReplyText(doctor.result, 'Роутер не отдал осмотр — попробуйте ещё раз через минуту.')}</p>
+      )}
+      {hrneo.result && hrneo.result.status !== 'ok' && (
+        <p class="state state-error">{agentReplyText(hrneo.result, 'Роутер не отдал осмотр HydraRoute Neo — попробуйте ещё раз через минуту.')}</p>
+      )}
       {[...doctorOut, ...hrneoOut].length > 0 && (
         <div class="card card-rows settings-card">
           {[...doctorOut, ...hrneoOut].map((r, i) => (

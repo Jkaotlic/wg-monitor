@@ -21,7 +21,7 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
         openLayer={(overlay, extra = {}) => dispatch({ type: 'overlay', overlay, params: { ...extra, returnTo: PARK_TAB } })}
         onOpenConnection={(id) => {
           dispatch({ type: 'router', id })
-          dispatch({ type: 'overlay', overlay: 'agentconn' })
+          dispatch({ type: 'overlay', overlay: 'agentconn', params: { returnTo: PARK_TAB } })
         }}
       />
     </LazyScreen>
@@ -60,6 +60,7 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
           onOpenRebind={openRebind}
           cabinetOpen={layerFamily(nav.overlay) === 'cabinet'}
           routesOpen={nav.tab === 'routes'}
+          repairOpen={nav.overlay === 'repair'}
           openSheet={openSheet}
         />
       )

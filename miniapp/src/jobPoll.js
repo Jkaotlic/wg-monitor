@@ -43,7 +43,9 @@ export function jobPollStep(state, event) {
   if (terminal(state)) return state
   if (event?.type === 'job') return { phase: 'live', job: event.job, failures: 0 }
   if (event?.status === 404) return { ...state, phase: 'expired' }
-  if (deniedStatus(event?.status, event?.code)) return { ...state, phase: 'denied', message: String(event?.message ?? '') }
+  if (deniedStatus(event?.status, event?.code)) {
+    return { ...state, phase: 'denied', status: event?.status ?? 0, message: String(event?.message ?? '') }
+  }
   const failures = state.failures + 1
   if (failures >= JOB_POLL_FAILURE_LIMIT) return { ...state, phase: 'lost', failures }
   return { ...state, failures }

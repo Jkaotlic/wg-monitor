@@ -2,12 +2,13 @@ import { selfhostedIssueRows, SELFHOSTED_TEXTS } from '../selfhostedForm.js'
 import { CABINET_TEXTS } from '../cabinetKeys.js'
 import { Section } from '../ui/Section.jsx'
 import { ListRow } from '../ui/ListRow.jsx'
+import { ErrorLine } from '../ui/ErrorLine.jsx'
 
 // Вкладка «Свой сервер» (только админ): выбрать включённый сервер, дальше --
 // тот же экран выпуска, что у кабинетов. Выключенные не показываются:
 // выпуск с них сервер всё равно отвергнет.
-export function CabinetSelfhosted({ instances, error, onPick }) {
-  if (error) return <p class="state state-error">{error}</p>
+export function CabinetSelfhosted({ instances, error, onRetry, onPick }) {
+  if (error) return <ErrorLine text={error} onRetry={onRetry} />
   if (instances == null) return <p class="state">{CABINET_TEXTS.instancesLoading}</p>
   const rows = selfhostedIssueRows(instances)
   return (

@@ -40,7 +40,17 @@ export const CONNECTION_GROUPS = [
         ],
       },
       { key: 'arch', label: 'Архитектура', kind: 'select', options: [EMPTY, { value: 'arm64', label: 'arm64' }, { value: 'mipsle', label: 'mipsle' }] },
-      { key: 'ring', label: 'Канал', kind: 'select', options: [EMPTY, { value: 'stable', label: 'стабильный' }, { value: 'rc', label: 'пробный (rc)' }] },
+      {
+        key: 'ring',
+        label: 'Канал',
+        kind: 'select',
+        options: [
+          EMPTY,
+          { value: 'stable', label: 'стабильный' },
+          { value: 'canary', label: 'тестовый (canary)' },
+          { value: 'rc', label: 'пробный (rc)' },
+        ],
+      },
     ],
   },
   {

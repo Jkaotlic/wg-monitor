@@ -65,7 +65,7 @@ export function LoginScreen({ notice = '', linkToken = '', onLinkUsed, onSuccess
           Вход для администратора: токен доступа или личная ссылка из мини-аппа
           ({placeText('browser')}).
         </p>
-        {notice && <p class="login-notice">{notice}</p>}
+        {notice && !error && <p class="login-notice">{notice}</p>}
         {redeeming ? (
           <p class="state">Проверяем ссылку…</p>
         ) : (

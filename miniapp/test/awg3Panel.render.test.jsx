@@ -338,7 +338,7 @@ describe('форма панели', () => {
     expect(root.textContent).toContain('Сертификат «anex»')
     await fill(root, 'a3-label', 'Main 2')
     await click(button(root, 'Сохранить'))
-    expect(calls('update')).toEqual([['update', 'main', { label: 'Main 2', base_url: 'https://panel.example.com', user: 'admin' }]])
+    expect(calls('update')).toEqual([['update', 'main', { label: 'Main 2', base_url: 'https://panel.example.com', user: 'admin', enabled: true }]])
     expect(root.textContent).toContain('Сохранено.')
   })
 
@@ -593,7 +593,7 @@ describe('экран панели', () => {
 
 describe('экран панели: допуск к выпуску (v0.51)', () => {
   it('ID «0» отвергается без вызова API; 555 добавляется, ✖ убирает', async () => {
-    const { root } = await mountPanel()
+    const { root, seen } = await mountPanel()
     const input = root.querySelector('#awg3-issuer-id')
     const type = async (v) => {
       await act(async () => {
@@ -615,6 +615,10 @@ describe('экран панели: допуск к выпуску (v0.51)', () =
     expect(root.querySelector('.access-id').textContent).toBe('555')
     await act(async () => root.querySelector('[aria-label="Убрать 555"]').click())
     await flush()
+    const { host: delHost } = await openSheetOf(seen)
+    await click(button(delHost, 'Убрать'))
+    await flush()
+    render(null, delHost)
     expect(calls('issuer-del')).toEqual([['issuer-del', 'main', 555]])
     expect(root.querySelector('.access-id')).toBeNull()
   })

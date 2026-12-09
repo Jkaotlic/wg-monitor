@@ -7,7 +7,7 @@ import { DIAG_SECTIONS, parseDiag, checkRows, reportHint } from '../diag.js'
 import { dnsSplitView } from '../dnsSplit.js'
 import { routerTunnelCounts } from '../tunnelDelete.js'
 import { recentRouteSnapshot } from '../routes.js'
-import { humanAge, workingTunnelNote } from '../labels.js'
+import { humanAge, pluralRu, workingTunnelNote } from '../labels.js'
 import { isStale } from '../staleness.js'
 import { serverClockOffset } from '../serverClock.js'
 import { agoText } from '../when.js'
@@ -124,7 +124,7 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
       </div>
       <ErrorLine text={error ? 'Не удалось обновить проверки — показано то, что было.' : ''} />
       <p class="router-lastseen">
-        {rows.length} {rows.length === 1 ? 'вопрос' : 'вопросов'} роутеру
+        {rows.length} {pluralRu(rows.length, 'вопрос', 'вопроса', 'вопросов')} роутеру
         {age != null ? ` · последний отчёт ${agoText(age)}` : ''}
       </p>
       <EvidenceSummary evidence={data.evidence} />
@@ -200,7 +200,27 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
           по настройкам роутера, а не замер, и оговорка стоит здесь же. */}
       <Section title="Раздельный DNS">
         <div class="card card-rows">
+          {split.engine && (
+            <DataRow
+              key="dns-engine"
+              dot={split.engine.tone === 'muted' ? undefined : split.engine.tone}
+              title="Служба DNS"
+              value={split.engine.label}
+              valueSub={split.engine.note}
+              valueTone={split.engine.tone === 'ok' ? undefined : split.engine.tone}
+            />
+          )}
           {split.missing && <p class="card-foot">{split.note}</p>}
+          {split.distribution?.map((r) => (
+            <DataRow
+              key={r.key}
+              dot={r.tone === 'muted' ? undefined : r.tone}
+              title={r.title}
+              value={r.value}
+              valueSub={r.sub}
+              valueTone={r.tone === 'ok' ? undefined : r.tone}
+            />
+          ))}
           {split.rows.map((r) => (
             <DataRow
               key={r.key}

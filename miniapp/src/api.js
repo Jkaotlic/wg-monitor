@@ -436,8 +436,8 @@ export function deployBackend(targetVersion, confirm) {
 // /healthz живёт вне /v1/miniapp и отвечает без входа: во время раскатки
 // бэкенд перезапускается, и спрашивать его «кто ты» можно только здесь.
 // Кэш запрещён: иначе браузер покажет прежнюю версию после перезапуска.
-export function fetchHealth() {
-  return request('/healthz', { cache: 'no-store' }, '')
+export function fetchHealth({ signal } = {}) {
+  return request('/healthz', signal ? { cache: 'no-store', signal } : { cache: 'no-store' }, '')
 }
 
 // Добавление роутера: kind "provision" -- установка сейчас (202 {job_id}),

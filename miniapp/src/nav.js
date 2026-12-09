@@ -260,7 +260,8 @@ export function navReducer(state, action) {
       const layerTab = TAB_LAYERS[state.overlay]
       if (layerTab && layerTab !== tab) return withDiagView(withoutFocus({ ...base, tab, overlay: null, sheet: null }), view)
       if (state.overlay === 'diag' && tab !== 'manage') return withDiagView(withoutFocus({ ...base, tab, overlay: null, sheet: null }), null)
-      return withDiagView(withoutFocus({ ...state, tab }), view)
+      const next = !state.overlay && tab !== state.tab ? base : state
+      return withDiagView(withoutFocus({ ...next, tab }), view)
     }
     case 'router': {
       if (navPinned(state)) return state

@@ -7,7 +7,7 @@ import {
   instanceFormValues,
   fieldPlaceholder,
   groupSummary,
-  validateInstance,
+  validateInstanceField,
   instanceRequestBody,
   instanceChanged,
   passwordHint,
@@ -145,8 +145,8 @@ export function SelfhostedInstanceScreen({ instanceId = '', backLabel = 'Сво�
   function save(e) {
     e.preventDefault()
     if (!values || busy) return
-    const problem = validateInstance(values, { isNew, passwordSet: inst?.password_set === true, saved: inst })
-    if (problem === SSH_CHANGED_TEXT) {
+    const problem = validateInstanceField(values, { isNew, passwordSet: inst?.password_set === true, saved: inst })
+    if (problem?.text === SSH_CHANGED_TEXT) {
       // Ошибка про пароль -- у поля пароля: туда и вводить.
       setError('')
       setNotice('')
@@ -154,7 +154,8 @@ export function SelfhostedInstanceScreen({ instanceId = '', backLabel = 'Сво�
       return
     }
     if (problem) {
-      setError(problem)
+      setFieldError({ key: problem.field, text: problem.text })
+      setError(problem.text)
       setNotice('')
       return
     }
@@ -293,7 +294,10 @@ export function SelfhostedInstanceScreen({ instanceId = '', backLabel = 'Сво�
         danger: true,
         confirmPhrase: deleteConfirmPhrase(inst),
         confirmStrict: true,
-        errorText: selfhostedErrorText,
+        errorText: (err) => {
+          if (err?.code === 'selfhosted_host_key_changed') refreshHostKey()
+          return selfhostedErrorText(err)
+        },
         perform: (typed) => deleteSelfhosted(instanceId, typed),
         onDone: () => onClose(),
       }),
@@ -316,7 +320,10 @@ export function SelfhostedInstanceScreen({ instanceId = '', backLabel = 'Сво�
         danger: true,
         confirmPhrase: deleteConfirmPhrase(inst),
         confirmStrict: true,
-        errorText: selfhostedErrorText,
+        errorText: (err) => {
+          if (err?.code === 'selfhosted_host_key_changed') refreshHostKey()
+          return selfhostedErrorText(err)
+        },
         // Отказ (сервер успел предъявить другой ключ или ожидающего уже нет) --
         // карточка сама подтягивает отпечатки, слова отказа -- в листе.
         perform: (typed) =>
@@ -345,7 +352,9 @@ export function SelfhostedInstanceScreen({ instanceId = '', backLabel = 'Сво�
         if (alive.current) setClients({ rows: clientRows(resp) })
       })
       .catch((err) => {
-        if (alive.current) setClients({ error: selfhostedErrorText(err) })
+        if (!alive.current) return
+        setClients({ error: selfhostedErrorText(err) })
+        if (err?.code === 'selfhosted_host_key_changed') refreshHostKey()
       })
   }
 
@@ -360,7 +369,10 @@ export function SelfhostedInstanceScreen({ instanceId = '', backLabel = 'Сво�
         danger: true,
         confirmPhrase: deleteConfirmPhrase(inst),
         confirmStrict: true,
-        errorText: selfhostedErrorText,
+        errorText: (err) => {
+          if (err?.code === 'selfhosted_host_key_changed') refreshHostKey()
+          return selfhostedErrorText(err)
+        },
         perform: (typed) => revokeSelfhostedClient(instanceId, row.id, typed),
         onDone: () => {
           if (!alive.current) return

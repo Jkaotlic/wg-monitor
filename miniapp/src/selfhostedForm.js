@@ -122,19 +122,23 @@ function validPort(v) {
 // (пусто -- короткое имя), адрес SSH тоже (пусто -- контейнер на той же
 // машине); пароль обязателен, только когда адрес SSH задан, а пароля ещё нет
 // (passwordSet -- password_set сохранённого сервера).
-export function validateInstance(values, { isNew, passwordSet = false, saved = null }) {
+export function validateInstanceField(values, { isNew, passwordSet = false, saved = null }) {
   if (isNew && !INSTANCE_ID_RE.test(trimmed(values.id))) {
-    return 'Короткое имя: строчная латиница, цифры, «-» и «_», от 2 до 16 знаков, первая — буква.'
+    return { field: 'id', text: 'Короткое имя: строчная латиница, цифры, «-» и «_», от 2 до 16 знаков, первая — буква.' }
   }
-  if (!trimmed(values.endpoint_host)) return 'Укажите адрес сервера для клиентов.'
-  if (!validPort(trimmed(values.endpoint_port))) return 'Порт для клиентов — число от 1 до 65535.'
+  if (!trimmed(values.endpoint_host)) return { field: 'endpoint_host', text: 'Укажите адрес сервера для клиентов.' }
+  if (!validPort(trimmed(values.endpoint_port))) return { field: 'endpoint_port', text: 'Порт для клиентов — число от 1 до 65535.' }
   const sshPort = trimmed(values.ssh_port)
-  if (sshPort && !validPort(sshPort)) return 'Порт SSH — число от 1 до 65535.'
+  if (sshPort && !validPort(sshPort)) return { field: 'ssh_port', text: 'Порт SSH — число от 1 до 65535.' }
   const needPassword = trimmed(values.ssh_host) !== '' && (isNew || !passwordSet)
-  if (needPassword && !values.ssh_password) return 'Укажите пароль SSH.'
+  if (needPassword && !values.ssh_password) return { field: 'ssh_password', text: 'Укажите пароль SSH.' }
   // Сохранённый пароль -- только для того же входа (сервер проверяет так же).
-  if (!isNew && !values.ssh_password && sshAddressChanged(saved, values)) return SSH_CHANGED_TEXT
-  return ''
+  if (!isNew && !values.ssh_password && sshAddressChanged(saved, values)) return { field: 'ssh_password', text: SSH_CHANGED_TEXT }
+  return null
+}
+
+export function validateInstance(values, opts) {
+  return validateInstanceField(values, opts)?.text ?? ''
 }
 
 // Пароль не обрезается: пробел может быть его частью. Пустой -- ключа нет,

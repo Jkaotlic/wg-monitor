@@ -2,6 +2,7 @@
 // тексты листов и отказов. Секрет здесь не хранится: значение поля живёт в
 // Sheet.jsx, а сюда приходит снимок -- только чтобы собрать тело запроса.
 import { awg3IssueErrorText } from './awg3Panel.js'
+import { isRussianText, OFFLINE_ERROR_TEXT, SESSION_TEXT } from './errorText.js'
 
 export const CABINET_KINDS = ['amnezia', 'hidemy']
 
@@ -133,7 +134,8 @@ const SECRET_ERRORS = {
 }
 
 export function cabinetErrorText(kind, err) {
-  if (err?.serverMessage) return err.serverMessage
+  if (err?.status === 401) return SESSION_TEXT
+  if (isRussianText(err?.serverMessage)) return err.serverMessage
   if (err?.code === 'not_found') return 'Этого уже нет — откройте экран заново.'
   return SECRET_ERRORS[kind]?.[err?.code] || GENERIC
 }
@@ -172,8 +174,9 @@ export function revokeDoneText(option) {
 }
 
 export function revokeErrorText(err) {
-  if (err?.serverMessage) return err.serverMessage
   if (err?.code === 'confirm_mismatch') return 'Имя роутера набрано не так.'
+  if (err?.status === 401) return SESSION_TEXT
+  if (isRussianText(err?.serverMessage)) return err.serverMessage
   return GENERIC
 }
 
@@ -210,7 +213,18 @@ export function issueArgs(pending) {
 // им своя фраза.
 // amnezia_disabled (v0.61.3) -- кабинет Amnezia Premium отключён: фраза
 // сервера объясняет почему и где брать конфиги.
-const ISSUE_RU_CODES = new Set(['slot_busy', 'cabinet_failed', 'code_rejected', 'dm_unreachable', 'missing_instance', 'invalid_field', 'amnezia_disabled'])
+const ISSUE_RU_CODES = new Set([
+  'slot_busy',
+  'cabinet_failed',
+  'code_rejected',
+  'dm_unreachable',
+  'missing_instance',
+  'invalid_field',
+  'amnezia_disabled',
+  'cabinet_key_missing',
+  'cabinet_key_wrong',
+  'missing_iface',
+])
 
 function issueCodeSpeaksRussian(code) {
   return typeof code === 'string' && (ISSUE_RU_CODES.has(code) || code.startsWith('selfhosted_') || code.startsWith('instance_'))
@@ -231,8 +245,10 @@ export function issueFailure(err, perms, provider = 'amnezia') {
       offerRevoke: canRevoke,
     }
   }
+  if (err?.status === 401) return { text: SESSION_TEXT, offerRevoke: false }
+  if (err instanceof TypeError) return { text: OFFLINE_ERROR_TEXT, offerRevoke: false }
   const generic = 'Не получилось выпустить конфиг. Попробуйте ещё раз.'
-  return { text: err?.serverMessage && issueCodeSpeaksRussian(err.code) ? err.serverMessage : generic, offerRevoke: false }
+  return { text: isRussianText(err?.serverMessage) && issueCodeSpeaksRussian(err?.code) ? err.serverMessage : generic, offerRevoke: false }
 }
 
 export function sendConfSheetText(pending) {
@@ -247,8 +263,13 @@ export function sendConfSheetText(pending) {
 export const SEND_CONF_DONE = 'Файл отправлен вам в личку.'
 
 export function sendConfErrorText(err) {
-  if (err?.code === 'dm_unreachable') return err.serverMessage || 'Бот не может написать вам — откройте бота, нажмите /start и повторите.'
-  return err?.serverMessage || GENERIC
+  if (err?.status === 401) return SESSION_TEXT
+  if (err?.code === 'dm_unreachable') {
+    return isRussianText(err?.serverMessage)
+      ? err.serverMessage
+      : 'Бот не может написать вам — откройте бота, нажмите /start и повторите.'
+  }
+  return isRussianText(err?.serverMessage) ? err.serverMessage : GENERIC
 }
 
 export const CABINET_TEXTS = {

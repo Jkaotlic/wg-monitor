@@ -49,6 +49,7 @@
   --danger: var(--bad);
   --border: var(--line);
   --border-strong: rgba(255,255,255,0.16);
+  --led-off: color-mix(in srgb, var(--dim) 45%, transparent);
   --shadow-card: none;
 
 
@@ -347,7 +348,7 @@
 
 /* 44 px, как у .btn: поле -- тоже зона нажатия, и в 37 px палец попадает
    в подпись или в кнопку под ним. */
-.field input {
+.field input:not([type="checkbox"]):not([type="file"]) {
   min-height: 44px;
   font-family: inherit;
   font-size: var(--fs-md);
@@ -358,9 +359,30 @@
   padding: var(--sp-2) var(--sp-3);
 }
 
-.field input:focus-visible {
+.field input:not([type="checkbox"]):not([type="file"]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.field-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  cursor: pointer;
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.field-check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--sig);
+  cursor: pointer;
 }
 
 /* ============================================================
@@ -379,6 +401,10 @@
 
 .state-error {
   color: var(--danger);
+}
+
+.state-warn {
+  color: var(--warn);
 }
 
 /* Метка «нет связи с сервером» (MINI-03) -- поверх экрана, вне потока: над
@@ -1785,6 +1811,7 @@ body {
   flex: none;
 }
 
+.state-tag-ok { color: var(--ok); }
 .state-tag-warn { color: var(--warn); }
 .state-tag-danger { color: var(--bad); }
 
@@ -1820,7 +1847,7 @@ body {
   flex: none;
 }
 
-.pill-sig { color: var(--sig); background: rgba(200, 242, 74, 0.13); }
+.pill-sig { color: var(--sig); background: color-mix(in srgb, var(--sig) 13%, transparent); }
 .pill-ok { color: var(--ok); background: rgba(95, 208, 138, 0.13); }
 .pill-warn { color: var(--warn); background: rgba(255, 191, 61, 0.13); }
 .pill-danger { color: var(--bad); background: rgba(255, 106, 88, 0.13); }
@@ -1899,7 +1926,7 @@ body {
   width: 190px;
   height: 120px;
   transform: translateX(-50%);
-  background: radial-gradient(closest-side, rgba(200, 242, 74, 0.15), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--sig) 15%, transparent), transparent);
   pointer-events: none;
 }
 
@@ -1930,7 +1957,7 @@ body {
 }
 
 .data-row-dot-ok { background: var(--ok); }
-.data-row-dot-sig { background: var(--sig); box-shadow: 0 0 8px rgba(200, 242, 74, 0.6); }
+.data-row-dot-sig { background: var(--sig); box-shadow: 0 0 8px color-mix(in srgb, var(--sig) 60%, transparent); }
 .data-row-dot-warn { background: var(--warn); }
 .data-row-dot-danger { background: var(--bad); }
 
@@ -2035,7 +2062,7 @@ body {
   z-index: 1;
 }
 
-.chain-dot-active { background: var(--sig); box-shadow: 0 0 10px rgba(200, 242, 74, 0.7); }
+.chain-dot-active { background: var(--sig); box-shadow: 0 0 10px color-mix(in srgb, var(--sig) 70%, transparent); }
 .chain-dot-ready { background: var(--ok); }
 
 /* Звено держит под подпись не меньше 8rem: кнопка «Перезапустить» справа
@@ -2065,8 +2092,8 @@ body {
   min-height: 44px;
   padding: 0 14px;
   border-radius: var(--radius);
-  background: linear-gradient(100deg, rgba(200, 242, 74, 0.14), rgba(200, 242, 74, 0.05));
-  border: 1px solid rgba(200, 242, 74, 0.28);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--sig) 14%, transparent), color-mix(in srgb, var(--sig) 5%, transparent));
+  border: 1px solid color-mix(in srgb, var(--sig) 28%, transparent);
   font-family: inherit;
   font-size: var(--fs-md);
   font-weight: 600;
@@ -2080,7 +2107,7 @@ body {
 .nav-card-note {
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
-  color: rgba(200, 242, 74, 0.7);
+  color: color-mix(in srgb, var(--sig) 70%, transparent);
 }
 
 /* Карточка из строк (.data-row, .settings-row, .fleet-row, сноска): у строк
@@ -2685,6 +2712,7 @@ body {
 .sheet-toggle-label input {
   width: 20px;
   height: 20px;
+  min-height: 0;
   margin: 0;
   accent-color: var(--sig);
 }
@@ -3825,8 +3853,8 @@ body {
 }
 
 @keyframes job-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(200, 242, 74, 0.45); }
-  70% { box-shadow: 0 0 0 8px rgba(200, 242, 74, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sig) 45%, transparent); }
+  70% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--sig) 0%, transparent); }
 }
 
 .park-watchdog {
@@ -4487,7 +4515,7 @@ body {
 
   .wide-shell .manage-group,
   .wide-shell .manage-anchor-target {
-    scroll-margin-top: 64px;
+    scroll-margin-top: 132px;
   }
 
   .wide-shell {
@@ -5545,10 +5573,10 @@ body {
   cursor: pointer;
 }
 
-/* Прокрутка к группе останавливается под шапкой и чипами. */
+/* Прокрутка к группе останавливается под шапкой. */
 .manage-group,
 .manage-anchor-target {
-  scroll-margin-top: calc(var(--app-header-h) + 64px);
+  scroll-margin-top: calc(var(--app-header-h) + var(--sp-2));
 }
 
 .versions-empty .btn-wide {
@@ -5736,7 +5764,7 @@ body {
 }
 
 .router-strip ~ .app-body :is(.manage-group, .manage-anchor-target) {
-  scroll-margin-top: calc(var(--app-header-h) + var(--strip-h) + 64px);
+  scroll-margin-top: calc(var(--app-header-h) + var(--strip-h) + var(--sp-2));
 }
 
 /* «На «имя» тревога — открыть» на вкладке «Роутер»: строка-кнопка с тревожной
@@ -6191,11 +6219,27 @@ body {
   gap: var(--sp-3);
 }
 
+.manage-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
 .settings-toggle-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
+  padding-right: 14px;
+}
+
+.settings-toggle-row .data-row {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
 }
 
 .app-header-actions {
@@ -6206,7 +6250,7 @@ body {
 }
 
 .app-header-park {
-  min-height: 36px;
+  min-height: 40px;
   padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);

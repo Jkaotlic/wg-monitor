@@ -148,6 +148,10 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
   function handleConfFile(e) {
     const file = e.currentTarget.files?.[0]
     if (!file) return
+    if (file.size > 50 * 1024) {
+      setError('Файл конфига больше 50 КиБ — выберите текстовый файл .conf.')
+      return
+    }
     if (!confName && file.name) {
       const stem = file.name.replace(/\.conf$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, '')
       if (stem.length >= 2) setConfName(stem.slice(0, 32))
@@ -357,7 +361,7 @@ function RouterReplaceScreen({ routerID, tunnel, policyName, canStart = true, on
               <div class="card">
                 <div class="field">
                   <label for="replace-conf-file">Файл конфигурации (.conf)</label>
-                  <input id="replace-conf-file" type="file" accept=".conf,.txt" onChange={handleConfFile} />
+                  <input id="replace-conf-file" type="file" onChange={handleConfFile} />
                 </div>
                 <div class="field">
                   <label for="replace-conf-name">Имя нового VPN-туннеля (необязательно)</label>

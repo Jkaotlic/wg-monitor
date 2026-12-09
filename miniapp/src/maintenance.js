@@ -1,4 +1,4 @@
-import { SESSION_TEXT } from './errorText.js'
+import { FALLBACK_ERROR_TEXT, SESSION_TEXT } from './errorText.js'
 import { COMMAND_GONE_TEXT } from './api.js'
 // Обслуживание роутера: чистые функции экрана настроек.
 //
@@ -299,7 +299,7 @@ export function opkgUpgradeOutcome(result) {
 function withMaintenanceVerification(text, result) {
   const status = result?.verification?.status
   if (status === 'verified') return `${text} Свежие проверки связи, DNS и VPN прошли.`
-  if (status === 'degraded') return `${text} Свежий отчёт содержит сбой. Откройте «Проверки» роутера.`
+  if (status === 'degraded') return `${text} Свежий отчёт содержит сбой. Откройте «Проверки и замеры IP» в Настройках роутера.`
   if (status === 'unverified') return `${text} Состояние связи, DNS и VPN ещё не подтверждено.`
   return text
 }
@@ -401,9 +401,16 @@ export function maintenanceOutcomeLabel(action, result, args = {}) {
 }
 
 const ERROR_CODES = {
+  unauthorized: SESSION_TEXT,
   agent_too_old: 'Эта кнопка заработает после обновления агента на роутере.',
   confirm_mismatch: 'Имя роутера набрано неверно — команда не отправлена.',
   reboot_cooldown: 'Роутер уже перезагружается — повторить можно через пять минут.',
+  queue_full: 'Очередь команд роутера заполнена — подождите и попробуйте снова.',
+  owner_only: 'Эту команду может отправить только владелец или администратор.',
+  no_ndms_name: 'У роутера не задано внутреннее имя интерфейса — команда не отправлена.',
+  unknown_tunnel: 'Такого VPN-туннеля на роутере нет — обновите снимок.',
+  invalid_mode: 'Роутер не поддерживает этот режим — команда не отправлена.',
+  request_too_large: 'Слишком большой запрос — команда не отправлена.',
   // wizard_handler.go: имя службы вне списка / адрес источника пакетов не http(s).
   invalid_service: 'Эту службу из приложения перезапустить нельзя — команда не отправлена.',
   invalid_feed_url: 'Адрес источника пакетов не подошёл — команда не отправлена.',
@@ -457,7 +464,8 @@ export function commandFailText({ sent, errorCode, error }) {
   // «команда исчезла», читается как «ушла, итога нет», а не как приглашение
   // нажать ещё раз (команда могла выполниться).
   if (sent) return error === SESSION_TEXT || error === COMMAND_GONE_TEXT || error === COMMAND_DEADLINE_TEXT ? error : SENT_NO_RESULT_TEXT
-  return commandErrorText(errorCode) || (errorCode ? 'Команда не отправлена' : error)
+  if (error === SESSION_TEXT) return SESSION_TEXT
+  return commandErrorText(errorCode) || (errorCode ? (error && error !== FALLBACK_ERROR_TEXT && /[А-Яа-яЁё]/.test(error) && !/failed/i.test(error) ? error : 'Команда не отправлена') : error)
 }
 
 // asleepNote -- сервер сообщает признак сна вместе с router_status

@@ -45,6 +45,7 @@ export function Awg3PanelFormScreen({ panelId = '', backLabel = 'Панели VP
   // же файл повторно, пока его .value не сброшен -- ref нужен, чтобы сбросить
   // его и после чтения, и после отправки (save её обнуляет отдельно).
   const fileInputRef = useRef(null)
+  const fileBtnRef = useRef(null)
   useLayoutEffect(
     () => () => {
       alive.current = false
@@ -73,7 +74,9 @@ export function Awg3PanelFormScreen({ panelId = '', backLabel = 'Панели VP
   }, [panelId])
 
   useEffect(() => {
-    if (fieldError) document.getElementById(`a3-${fieldError.key}`)?.focus()
+    if (!fieldError) return
+    if (fieldError.key === 'p12') fileBtnRef.current?.focus()
+    else document.getElementById(`a3-${fieldError.key}`)?.focus()
   }, [fieldError])
 
   function set(key, value) {
@@ -213,6 +216,17 @@ export function Awg3PanelFormScreen({ panelId = '', backLabel = 'Панели VP
                     onInput={(v) => set(f.key, v)}
                   />
                 ))}
+                {!isNew && (
+                  <label class="field-check" for="a3-enabled">
+                    <input
+                      id="a3-enabled"
+                      type="checkbox"
+                      checked={Boolean(values.enabled)}
+                      onChange={(e) => set('enabled', e.currentTarget.checked)}
+                    />
+                    <span>Панель включена</span>
+                  </label>
+                )}
               </div>
             </Section>
             <Section title={AWG3_TEXTS.certSection}>
@@ -226,7 +240,7 @@ export function Awg3PanelFormScreen({ panelId = '', backLabel = 'Панели VP
                       быть отдельной остановкой Tab перед кнопкой; label
                       сверху по-прежнему даёт ему доступное имя. */}
                   <input ref={fileInputRef} id="a3-p12" type="file" tabindex="-1" accept=".p12,.pfx,application/x-pkcs12" onChange={pickFile} />
-                  <button type="button" class="btn btn-ghost btn-wide awg3-file-btn" onClick={() => fileInputRef.current?.click()}>
+                  <button ref={fileBtnRef} type="button" class="btn btn-ghost btn-wide awg3-file-btn" onClick={() => fileInputRef.current?.click()}>
                     {AWG3_TEXTS.p12Pick}
                   </button>
                   {fe('p12') ? (
