@@ -922,3 +922,74 @@ func TestReplace_AWG3ConfigUsesKernelBackend(t *testing.T) {
 	}
 	t.Fatal("tunnel_import command was not sent")
 }
+
+type cancelingCommander struct {
+	*fakeCommander
+	cancel      context.CancelFunc
+	rollbackCtx []error
+}
+
+func (c *cancelingCommander) AwaitResult(ctx context.Context, uid int64, id string, timeout time.Duration) (*wire.CommandResult, bool) {
+	c.mu.Lock()
+	var action string
+	for _, cmd := range c.sent {
+		if cmd.ID == id {
+			action = cmd.Action
+		}
+	}
+	c.mu.Unlock()
+	if action == "exit_ip_probe" {
+		c.cancel()
+		return nil, false
+	}
+	if action == "tunnel_power" || len(c.sent) > 4 {
+		c.rollbackCtx = append(c.rollbackCtx, ctx.Err())
+	}
+	return c.fakeCommander.AwaitResult(ctx, uid, id, timeout)
+}
+
+func TestReplace_RollbackRunsWhenParentCtxCanceled(t *testing.T) {
+	baseCmd := &fakeCommander{replies: map[string]wire.CommandResult{
+		"tunnel_import":        {Status: "ok", Output: `created (id=awg21)`},
+		"route_policy_promote": {Status: "ok", Output: "ok"},
+		"route_rebind":         {Status: "ok", Output: "ok"},
+		"tunnel_power":         {Status: "ok", Output: "ok"},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := &cancelingCommander{fakeCommander: baseCmd, cancel: cancel}
+	var logs noteLog
+	d := deps(t, baseCmd, fakeCabinet{conf: []byte("[Interface]\nPrivateKey = k\n")}, &fakeOrigin{}, &logs)
+	d.Commands = cmd
+	req := startReq()
+	req.AgentVersion = "v0.47.0"
+	req.RebindRules = true
+	if !d.Store.TryLock(req.Nickname) {
+		t.Fatal("lock failed")
+	}
+	defer d.Store.Unlock(req.Nickname)
+	job := d.Store.Create("replace", req.Nickname, Steps())
+	if err := d.RunOnJob(ctx, job.ID, req); err == nil {
+		t.Fatal("expected verify failure after parent cancel")
+	}
+	saved, ok := d.Store.Get(job.ID)
+	if !ok || saved.State != provision.StateFailed {
+		t.Fatalf("job=%+v ok=%v, want failed", saved, ok)
+	}
+	cmd.mu.Lock()
+	defer cmd.mu.Unlock()
+	var actions []string
+	for _, c := range cmd.sent {
+		actions = append(actions, c.Action)
+	}
+	// Expected order: tunnel_import, route_status, route_policy_promote, route_rebind, exit_ip_probe,
+	// then LIFO rollback: route_rebind, route_policy_promote, tunnel_power.
+	n := len(actions)
+	if n < 8 || actions[n-3] != "route_rebind" || actions[n-2] != "route_policy_promote" || actions[n-1] != "tunnel_power" {
+		t.Fatalf("unexpected command/rollback sequence: %v", actions)
+	}
+	for i, err := range cmd.rollbackCtx {
+		if err != nil {
+			t.Fatalf("rollback command #%d received canceled ctx: %v", i, err)
+		}
+	}
+}

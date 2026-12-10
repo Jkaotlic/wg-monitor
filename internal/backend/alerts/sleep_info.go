@@ -12,6 +12,6 @@ import (
 func RenderSleepInfo(nickname string, lastSeen time.Time) Card {
 	return Card{
 		Badge:   "🌙",
-		Summary: fmt.Sprintf("%s вышел из сети (последний heartbeat %s)", nickname, lastSeen.Local().Format("15:04")),
+		Summary: fmt.Sprintf("%s вышел из сети (последний heartbeat %s МСК)", nickname, lastSeen.In(mscLoc()).Format("15:04")),
 	}
 }

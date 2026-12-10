@@ -10,7 +10,7 @@
 // против которой написана половина этого приложения.
 import { humanAge, incidentCopy } from './labels.js'
 import { agoText } from './when.js'
-import { carrierAlive, carrierState, carrierLine, isAlive, lineVia, reserveLine } from './trafficPath.js'
+import { carrierAlive, carrierID, carrierState, carrierLine, isAlive, lineVia, reserveLine } from './trafficPath.js'
 import { statusEvidenceCopy } from './statusEvidence.js'
 import { isStale } from './staleness.js'
 
@@ -55,14 +55,28 @@ export function routerHeadline({ router, traffic, incidents = [], tunnels = [], 
   if (evidence?.state && evidence.state !== 'healthy') {
     const service = incidents.find((incident) => !incident.check_name.startsWith('tunnel_'))
     if (service) return plainHeadline(service.check_name, stale)
+    if (incidents.length > 0 && evidence.state !== 'failed') {
+      const t = tunnelHeadline({ name: incidents[0].check_name, traffic, incidents, tunnels, stale, only, freshness })
+      if (t.tone === 'danger') return t
+    }
     const copy = statusEvidenceCopy(evidence)
-    return {
+    const cid = carrierID(traffic)
+    const carrierCheck = cid ? `tunnel_${cid}` : incidents.find((i) => i.check_name.startsWith('tunnel_'))?.check_name
+    const out = {
       tone: evidence.state === 'failed' ? 'danger' : 'warn',
       cold: true,
       stale,
       tag: copy?.title ?? 'Связь требует проверки',
-      verdict: evidence.state === 'failed' ? 'Последняя проверка подтвердила сбой.' : 'Доступность обхода пока не подтверждена.',
+      verdict: evidence.state === 'failed'
+        ? 'Последняя проверка подтвердила сбой.'
+        : traffic?.reason === 'rules_unreadable'
+          ? 'Правила обхода не удалось прочитать целиком, поэтому по ним сейчас не понять, что идёт через VPN.'
+          : 'Доступность обхода пока не подтверждена.',
     }
+    if ((evidence.reason_code === 'carrier_failed' || evidence.state === 'failed') && carrierCheck) {
+      out.check = carrierCheck
+    }
+    return out
   }
 
   // Живой роутер с открытой тревогой: называем поломку, а не её номер.

@@ -55,16 +55,45 @@ function probeNote(action, state) {
 // there isn't one), and the agent's own report verbatim underneath --
 // `white-space: pre-line` (see .compare-probe-detail) is what lets that text
 // keep connectivity.go's own line breaks without this file re-splitting them.
+export function parseProbeOutput(output) {
+  const sites = []
+  for (const raw of String(output ?? '').split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    if (line.startsWith('✅')) {
+      sites.push({ ok: true, warn: false, text: line.slice(1).trim() })
+    } else if (line.startsWith('❌')) {
+      sites.push({ ok: false, warn: false, text: line.slice(1).trim() })
+    } else if (line.startsWith('⚠️') || line.startsWith('⚠')) {
+      const rest = line.startsWith('⚠️') ? line.slice(2) : line.slice(1)
+      sites.push({ ok: false, warn: true, text: rest.trim() })
+    }
+  }
+  return { sites }
+}
+
 function ExitProbeBlock({ label, action, state }) {
   const ip = probeIP(state)
   const note = state.busy ? null : probeNote(action, state)
+  const parsed = parseProbeOutput(state.result?.output)
   return (
     <div class="compare-probe">
       <p class="compare-probe-label">{label}</p>
       {state.busy && <p class="compare-probe-ip compare-probe-pending">Проверяю…</p>}
       {!state.busy && ip && <p class="compare-probe-ip">{ip}</p>}
       {!state.busy && !ip && note && <p class="compare-probe-ip compare-probe-unknown">{note}</p>}
-      {isRussianText(state.result?.output) && <p class="compare-probe-detail">{String(state.result.output).trim()}</p>}
+      {parsed.sites.length > 0 ? (
+        <ul class="compare-probe-sites list-reset">
+          {parsed.sites.map((s, idx) => (
+            <li key={`${idx}:${s.text}`} class="compare-probe-site">
+              <span class={`dot dot-${s.ok ? 'ok' : s.warn ? 'warn' : 'danger'}`} aria-hidden="true" />
+              <span>{s.text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        isRussianText(state.result?.output) && <p class="compare-probe-detail">{String(state.result.output).trim()}</p>
+      )}
     </div>
   )
 }

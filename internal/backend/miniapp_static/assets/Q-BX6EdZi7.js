@@ -1,0 +1,1 @@
+import{Pn as e,i as t,t as n}from"./jsxRuntime-MOC3yxB7.js";function r({children:e}){return n(`span`,{class:`q`,children:[`«`,e,`»`]})}function i({text:i}){return typeof i==`string`?n(e,{children:t(i).map((e,t)=>typeof e==`string`?e:n(r,{children:e.q},t))}):i??null}export{i as n,r as t};

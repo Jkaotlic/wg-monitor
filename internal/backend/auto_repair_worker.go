@@ -89,6 +89,9 @@ func drainAutoRepairIntents(ctx context.Context, d Deps, now time.Time) {
 			IncidentAt: intent.HardSince, TriggerReportAt: intent.ReportAt, LaunchBefore: intent.ExpiresAt}
 		needed, retry := autoRepairNeeded(d, req, now)
 		if retry || ctx.Err() != nil || relayDraining() || repairMaintenanceBusy(d, intent.UserID) {
+			if ctx.Err() == nil && !relayDraining() {
+				retryLater()
+			}
 			continue
 		}
 		if needed {
@@ -134,7 +137,10 @@ func autoRepairNeeded(d Deps, req linkrepair.StartReq, now time.Time) (needed, r
 	if checkUnverified(check) {
 		return false, true
 	}
-	return normalizeReportedCheck(check).Status == "fail", false
+	if normalizeReportedCheck(check).Status == "fail" {
+		return true, false
+	}
+	return false, true
 }
 
 func repairMaintenanceBusy(d Deps, routerID int64) bool {

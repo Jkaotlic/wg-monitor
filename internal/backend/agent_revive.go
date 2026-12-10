@@ -28,14 +28,15 @@ import (
 // run_bootstrap). Assembled by dashboardHandleRepairRepoint
 // (provision_handler.go) and handed to the provisioning engine.
 type awgmReviveJob struct {
-	BaseURL          string `json:"base_url"`
-	APIKey           string `json:"api_key,omitempty"`
-	Login            string `json:"login,omitempty"`
-	Password         string `json:"password,omitempty"`
-	TerminalUser     string `json:"terminal_user"`
-	TerminalPassword string `json:"terminal_password"`
-	BootstrapScript  string `json:"bootstrap_script"`
-	Mode             string `json:"mode"`
+	BaseURL            string `json:"base_url"`
+	RequirePublicPanel bool   `json:"require_public_panel,omitempty"`
+	APIKey             string `json:"api_key,omitempty"`
+	Login              string `json:"login,omitempty"`
+	Password           string `json:"password,omitempty"`
+	TerminalUser       string `json:"terminal_user"`
+	TerminalPassword   string `json:"terminal_password"`
+	BootstrapScript    string `json:"bootstrap_script"`
+	Mode               string `json:"mode"`
 }
 
 // buildReviveScript returns a /bin/sh script that rewrites backend.url in the

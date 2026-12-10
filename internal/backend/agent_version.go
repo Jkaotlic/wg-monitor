@@ -84,7 +84,11 @@ var miniappActionMinAgentVersion = map[string]string{
 	"porthop_remove":         "v0.57.0",
 	"porthop_logs":           "v0.57.0",
 	"space_report":           "v0.57.0",
-	"opkg_inventory_install": "v0.66.10",
+	"route_geo_tags":         "v0.63.0",
+	"route_migrate_plan":     "v0.63.0",
+	"route_migrate":          "v0.63.0",
+	"opkg_inventory_install": "v0.68.0",
+	"opkg_upgrade_selected":  "v0.68.0",
 }
 
 // miniappAdminOnlyActions -- действия, чей радиус router-global: их видит и

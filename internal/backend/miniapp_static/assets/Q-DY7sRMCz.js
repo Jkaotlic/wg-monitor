@@ -1,1 +1,0 @@
-import{i as e,t,yn as n}from"./jsxRuntime-CdSROTl0.js";function r({children:e}){return t(`span`,{class:`q`,children:[`«`,e,`»`]})}function i({text:i}){return typeof i==`string`?t(n,{children:e(i).map((e,n)=>typeof e==`string`?e:t(r,{children:e.q},n))}):i??null}export{i as n,r as t};

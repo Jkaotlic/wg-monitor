@@ -30,8 +30,20 @@ func (r *Reporter) VerifyMaintenance(ctx context.Context) wire.MaintenanceVerifi
 	return r.lastMaintenanceCheck
 }
 
-func maintenanceCheck(checks []wire.Check) wire.MaintenanceVerification {
-	required := map[string]bool{"dns": false, "awg_manager": false, "external_reach": false, "tunnels": false}
+func (r *Reporter) hasCheck(name string) bool {
+	for _, c := range r.checks {
+		if c != nil && c.Name() == name {
+			return true
+		}
+	}
+	return false
+}
+
+func maintenanceCheck(checks []wire.Check, requireExternalReach bool) wire.MaintenanceVerification {
+	required := map[string]bool{"dns": false, "awg_manager": false, "tunnels": false}
+	if requireExternalReach {
+		required["external_reach"] = false
+	}
 	result := wire.MaintenanceVerification{Status: maintenanceVerified}
 	for _, check := range checks {
 		_, requiredName := required[check.Name]

@@ -278,7 +278,7 @@ type DNSPlanSkipped struct {
 // DNS plan modes are distinct from legacy DNS reset commands. An agent that
 // knows mode but not plans rejects them instead of applying an unchecked reset.
 const (
-	DNSPlanMinAgentVersion  = "v0.66.10-rc4"
+	DNSPlanMinAgentVersion  = "v0.68.0"
 	DNSAddSecondaryPlan     = "add_secondary_plan"
 	DNSReplaceReferencePlan = "replace_reference_plan"
 )

@@ -437,6 +437,7 @@ const COMMAND_NAMES = {
   awgm_update: 'обновление awg-manager',
   hrneo_update: 'обновление HydraRoute Neo',
   opkg_upgrade: 'обновление пакетов Entware',
+  opkg_inventory_install: 'настройка проверки пакетов по расписанию',
   opkg_upgrade_selected: 'обновление выбранных пакетов Entware',
   opkg_feed_disable: 'отключение источника пакетов',
 }

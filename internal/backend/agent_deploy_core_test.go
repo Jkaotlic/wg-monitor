@@ -232,3 +232,73 @@ func TestAgentDeployCoreSameOrOlderTargetStillRefusedWhilePending(t *testing.T) 
 		t.Fatalf("отказ не трогает очередь: %v", sink.droppedActions)
 	}
 }
+
+func TestAgentDeployCoreNewerRolloutSupersedesOlderRolloutPending(t *testing.T) {
+	d, u := coreTestRouter(t, "v0.31.0")
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	if err := d.Rollouts().Create(db.RolloutJob{
+		ID: "rollout-old", TargetVersion: "v0.37.0", State: "rolling", CreatedAt: now, UpdatedAt: now,
+	}, []int64{u.ID}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.Rollouts().MarkTargetQueued("rollout-old", u.ID, "cmd-old", now); err != nil || !ok {
+		t.Fatalf("MarkTargetQueued old: ok=%v err=%v", ok, err)
+	}
+	if err := d.Users().MarkPendingDeployAssignment(u.ID, db.PendingDeployState{
+		Version:   "v0.37.0",
+		Since:     "2026-09-17T08:40:44Z",
+		RolloutID: "rollout-old",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Rollouts().Transition("rollout-old", "rolling", "complete", "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Rollouts().Create(db.RolloutJob{
+		ID: "rollout-new", TargetVersion: "v0.42.0", State: "rolling", CreatedAt: now, UpdatedAt: now,
+	}, []int64{u.ID}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.Rollouts().MarkTargetQueued("rollout-new", u.ID, "dispatching", now); err != nil || !ok {
+		t.Fatalf("MarkTargetQueued new: ok=%v err=%v", ok, err)
+	}
+	u, _ = d.Users().GetByID(u.ID)
+	sink := &dashboardActionSink{}
+	res, derr := agentDeployCore(Deps{DB: d, CommandSink: sink}, u, "v0.42.0", agentDeployOpts{
+		RepoBaseURL: "https://backend.example.com",
+		Now:         now,
+		RolloutID:   "rollout-new",
+	})
+	if derr != nil {
+		t.Fatalf("новая раскатка должна вытеснять старую отметку раскатки: %+v", derr)
+	}
+	if res.TargetVersion != "v0.42.0" {
+		t.Fatalf("результат: %+v", res)
+	}
+	if len(sink.droppedActions) != 1 || sink.droppedActions[0] != "self_update" {
+		t.Fatalf("старая команда не отозвана: %v", sink.droppedActions)
+	}
+	st, _ := d.Users().PendingDeploy(u.ID)
+	if st.Version != "v0.42.0" || st.RolloutID != "rollout-new" {
+		t.Fatalf("отметка раскатки не обновилась: %+v", st)
+	}
+}
+
+func TestAgentDeployCoreRolloutPreservesIndependentPending(t *testing.T) {
+	d, u := coreTestRouter(t, "v0.31.0")
+	if err := d.Users().MarkPendingDeploy(u.ID, "v0.37.0", "2026-09-17T08:40:44Z"); err != nil {
+		t.Fatal(err)
+	}
+	u, _ = d.Users().GetByID(u.ID)
+	sink := &dashboardActionSink{}
+	_, derr := agentDeployCore(Deps{DB: d, CommandSink: sink}, u, "v0.42.0", agentDeployOpts{
+		RepoBaseURL: "https://backend.example.com",
+		RolloutID:   "rollout-new",
+	})
+	if derr == nil || derr.Code != deployErrPending {
+		t.Fatalf("ожидали отказ %s для ручного pending: %+v", deployErrPending, derr)
+	}
+	if len(sink.droppedActions) != 0 {
+		t.Fatalf("очередь не должна меняться: %v", sink.droppedActions)
+	}
+}

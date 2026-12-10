@@ -82,7 +82,7 @@ func (s *EntwareRecoveryService) Start(routerID int64) (string, error) {
 		return "", recoveryRefusal("Не удалось сохранить задание.")
 	}
 	nonce := rand.Text()
-	cfg := map[string]any{"mode": "entware_recover", "base_url": url, "login": creds.AWGMLogin(), "password": creds.AWGMPassword(), "api_key": creds.AWGMAPIKey(), "recovery_script": string(awgmrelay.EntwareRecoveryScript), "recovery_nonce": nonce}
+	cfg := map[string]any{"mode": "entware_recover", "base_url": url, "require_public_panel": true, "login": creds.AWGMLogin(), "password": creds.AWGMPassword(), "api_key": creds.AWGMAPIKey(), "recovery_script": string(awgmrelay.EntwareRecoveryScript), "recovery_nonce": nonce}
 	body, err := json.Marshal(cfg)
 	if err != nil {
 		s.Store.Unlock(u.Nickname)

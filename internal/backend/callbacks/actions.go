@@ -2,6 +2,7 @@ package callbacks
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/alertaction"
@@ -19,6 +20,9 @@ func (a *SilenceAction) Apply(_ context.Context, _ *tg.CallbackQuery, args Args,
 	st, err := a.d.State().Get(args.UserID, args.CheckName)
 	if err != nil {
 		return "", err
+	}
+	if st.CurrentStatus != "hard" {
+		return "", errors.New("тревога уже не активна")
 	}
 	st, line := alertaction.ApplySilence(st, args.TTL, time.Now(), role)
 	if err := a.d.State().Save(args.UserID, args.CheckName, st); err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -671,5 +672,46 @@ func TestHintAuthFailedIsTerminalAuthHint(t *testing.T) {
 		if got := terminalConnectHint(errors.New(msg)); got != HintAuthFailed {
 			t.Fatalf("%q -> %q", msg, got)
 		}
+	}
+}
+
+func TestDeps_Start_SkipVerifyOnlineSkipsLastSeenPoll(t *testing.T) {
+	relay := &scriptedRelay{
+		lines: []string{
+			"__WG_STEP__ terminal_connected",
+			"__WG_STEP__ backend_url_rewritten",
+			"__WG_STEP__ service_started",
+		},
+		rc: 0,
+	}
+	var lastSeenCalls atomic.Int32
+	deps := Deps{
+		Store:   NewStore(),
+		BaseCtx: context.Background(),
+		Relay:   relay.run,
+		LastSeen: func(string) (time.Time, bool) {
+			lastSeenCalls.Add(1)
+			return time.Time{}, false
+		},
+	}
+	id, err := deps.Start(StartReq{
+		Kind:             KindRepairRepoint,
+		Nickname:         "router-repoint",
+		InstallBudget:    2 * time.Second,
+		VerifyBudget:     2 * time.Second,
+		SkipVerifyOnline: true,
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	job := waitForTerminal(t, deps.Store, id, time.Second)
+	if job.State != StateSuccess {
+		t.Fatalf("State = %q, want %q (hint=%q)", job.State, StateSuccess, job.Hint)
+	}
+	if lastSeenCalls.Load() != 0 {
+		t.Fatalf("LastSeen called %d times, want 0 when SkipVerifyOnline=true", lastSeenCalls.Load())
+	}
+	if got := stepDetail(job.Steps, StepVerifyOnline); !strings.Contains(got, "другой сервер") {
+		t.Fatalf("verify_online Detail = %q, want skip explanation", got)
 	}
 }

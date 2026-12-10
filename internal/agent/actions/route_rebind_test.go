@@ -717,3 +717,100 @@ func TestRouteRebind_StillMovesFallthroughRulesWithoutPolicyChain(t *testing.T) 
 		t.Fatal("на роутере без модели политик правило обязано переехать")
 	}
 }
+
+func TestRouteRebind_ReadOnlyPreflightChecksAllRoutesAndPolicyInterfaces(t *testing.T) {
+	srcAliases := routeAliasSet([]string{"opkgtun10", "Wireguard10", "awg10"})
+	for _, tc := range []struct {
+		name string
+		rule awgmgr.DNSRoute
+	}{
+		{
+			name: "second entry in Routes",
+			rule: awgmgr.DNSRoute{
+				ID:       "ro1",
+				Backend:  "hydraroute",
+				ReadOnly: true,
+				Routes:   []awgmgr.DNSRouteEntry{{Interface: "Wireguard99"}, {Interface: "opkgtun10"}},
+			},
+		},
+		{
+			name: "hrPolicyInterfaces",
+			rule: awgmgr.DNSRoute{
+				ID:                 "ro2",
+				Backend:            "hydraroute",
+				ReadOnly:           true,
+				HRPolicyInterfaces: []string{"nwg9", "opkgtun10"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, conflict := findReadOnlyRebindConflict([]awgmgr.DNSRoute{tc.rule}, srcAliases, false, false, "", nil, nil)
+			if !conflict || id != tc.rule.ID {
+				t.Fatalf("expected ReadOnly preflight conflict for %s, got (%q, %v)", tc.rule.ID, id, conflict)
+			}
+		})
+	}
+}
+
+func TestRouteRebind_UsesActiveDefaultTunnelIDOverMultiDefaultRoute(t *testing.T) {
+	updated := map[string]bool{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/settings/get", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":"awg-awg12","routeKind":"awg"}}}`))
+	})
+	mux.HandleFunc("/api/routing/tunnels", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[
+			{"id":"awg10","name":"secondary-default","iface":"opkgtun10","type":"managed","status":"up","available":true,"defaultRoute":true},
+			{"id":"awg12","name":"primary-default","iface":"opkgtun12","type":"managed","status":"up","available":true,"defaultRoute":true},
+			{"id":"awg20","name":"spare","iface":"nwg0","type":"managed","status":"up","available":true}
+		]}`))
+	})
+	mux.HandleFunc("/api/tunnels/get", func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("id") {
+		case "awg10":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg10","name":"secondary-default","interfaceName":"opkgtun10","enabled":true,"defaultRoute":true}}`))
+		case "awg12":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg12","name":"primary-default","interfaceName":"opkgtun12","enabled":true,"defaultRoute":true}}`))
+		default:
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg20","name":"spare","interfaceName":"nwg0","enabled":true}}`))
+		}
+	})
+	mux.HandleFunc("/api/routing/access-policies", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[
+			{"id":"hr:legacy","name":"legacy","backend":"hydraroute","hrPolicyName":"HydraRoute","enabled":true,"domains":["example.com"]}
+		]}`))
+	})
+	mux.HandleFunc("/api/dns-routes/update", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if id, _ := body["id"].(string); id != "" {
+			updated[id] = true
+		}
+		_, _ = w.Write([]byte(`{"success":true}`))
+	})
+	mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+	})
+	mux.HandleFunc("/api/routing/refresh", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// awg10 has defaultRoute=true in API, but settings.download.routeTag points to awg12.
+	if _, err := RouteRebind(context.Background(), awgmgr.New(srv.URL), "awg10", "awg20"); err != nil {
+		t.Fatalf("RouteRebind(awg10): %v", err)
+	}
+	if updated["hr:legacy"] {
+		t.Fatal("awg10 is not ActiveDefaultTunnelID and must not move legacy fallthrough rules")
+	}
+	if _, err := RouteRebind(context.Background(), awgmgr.New(srv.URL), "awg12", "awg20"); err != nil {
+		t.Fatalf("RouteRebind(awg12): %v", err)
+	}
+	if !updated["hr:legacy"] {
+		t.Fatal("awg12 IS ActiveDefaultTunnelID and must move legacy fallthrough rules")
+	}
+}

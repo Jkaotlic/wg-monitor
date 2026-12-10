@@ -20,6 +20,9 @@ func RenderWakeReport(nickname string, checks []wire.Check) Card {
 		if c.Name == "agent_heartbeat" {
 			continue
 		}
+		if unverified, _ := c.Details["unverified"].(bool); unverified {
+			continue
+		}
 		healthChecks++
 		if c.Status != "ok" {
 			failed = append(failed, c)

@@ -51,7 +51,7 @@ vi.mock('../src/api.js', async (importOriginal) => {
     fetchRouterSettings: (id) => {
       mocks.calls.push(['fetchRouterSettings', id])
       if (mocks.settingsByRouter[id]) return Promise.resolve(structuredClone(mocks.settingsByRouter[id]))
-      return Promise.resolve({ role: 'admin', agent_version: 'v0.66.10', notify_muted: false, stale_minutes: 5, alerts_enabled: true })
+      return Promise.resolve({ role: 'admin', agent_version: 'v0.68.0', notify_muted: false, stale_minutes: 5, alerts_enabled: true })
     },
     fetchRouterVersions: () => Promise.resolve({ checked_at: null, rows: [], unknown: [] }),
     setRouterNotify: () => (mocks.notifyErr ? Promise.reject(mocks.notifyErr) : Promise.resolve({ ok: true })),

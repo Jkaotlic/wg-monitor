@@ -130,11 +130,14 @@ func (r *Router) saveOffset(offset int64) error {
 // HandleCallback -- нажатие кнопки. Чат не проверяется: право решает человек
 // (админ или роль на роутере), а не место, где висит сообщение.
 func (r *Router) HandleCallback(ctx context.Context, q *tg.CallbackQuery) {
-	if q != nil && strings.HasPrefix(q.Data, "ewrec:") {
+	if q == nil {
+		return
+	}
+	if strings.HasPrefix(q.Data, "ewrec:") {
 		r.handleEntwareRecoverCallback(ctx, q)
 		return
 	}
-	if q.Message.Chat.ID == q.From.ID {
+	if q.Message.Chat.ID != 0 && q.Message.Chat.ID == q.From.ID {
 		r.recordPerson(q.From)
 	}
 	// «🔕 Не писать мне про этот роутер» -- два поля, разбирается до Parse.
@@ -176,10 +179,12 @@ func (r *Router) HandleCallback(ctx context.Context, q *tg.CallbackQuery) {
 	if r.memory != nil && !r.pressedUnderReminder(args, q) {
 		r.memory.NoteAlertAction(args.UserID, args.CheckName, statusLine)
 	}
-	newText := q.Message.Text + "\n\n" + statusLine
-	empty := tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
-	if err := r.tg.EditMessageText(ctx, q.Message.Chat.ID, q.Message.MessageID, newText, "", &empty); err != nil {
-		slog.Warn("editMessageText failed (state already updated)", "err", err)
+	if q.Message.Chat.ID != 0 && q.Message.MessageID != 0 {
+		newText := q.Message.Text + "\n\n" + statusLine
+		empty := tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
+		if err := r.tg.EditMessageText(ctx, q.Message.Chat.ID, q.Message.MessageID, newText, "", &empty); err != nil {
+			slog.Warn("editMessageText failed (state already updated)", "err", err)
+		}
 	}
 }
 

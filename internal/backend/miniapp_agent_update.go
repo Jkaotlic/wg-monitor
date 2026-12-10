@@ -233,6 +233,7 @@ func miniappRolloutEngine(d Deps, ctx context.Context, actorID int64) (rollout.E
 	}
 	return rollout.Engine{
 		DB: d.DB, RequiredReports: 3, BackendVersion: serverVersion,
+		OnStop: func(jobID string) { dropPendingRolloutCommands(d, jobID) },
 		DeployOwned: func(jobID string, routerID int64, target string) (string, error) {
 			if rolloutMaintenanceActive(d.CommandSink, routerID) {
 				return "", rollout.ErrMaintenance

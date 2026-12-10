@@ -277,12 +277,25 @@ func TestReportSilentlyClearsHardTunnelWhenDisabled(t *testing.T) {
 	uid, _ := d.Users().Insert("del", tok, "1.1.1.1", "awg0")
 
 	hardSince := time.Now().UTC().Add(-5 * time.Hour)
+	alertAt := hardSince.Add(time.Minute)
+	silencedUntil := time.Now().Add(time.Hour).UTC()
 	if err := d.State().Save(uid, "tunnel_awg12", db.IncidentState{
 		CurrentStatus:    "hard",
 		ConsecutiveFails: 7,
 		ConsecutiveOKs:   1,
 		HardSince:        &hardSince,
+		LastAlertAt:      &alertAt,
+		SilencedUntil:    &silencedUntil,
+		RepairIntent: &db.RepairIntentSource{
+			ReportAt:     hardSince,
+			ExpiresAt:    time.Now().Add(time.Hour).UTC(),
+			AgentVersion: "v0.70.3",
+			TunnelName:   "ch",
+		},
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AlertMessages().Put(uid, "tunnel_awg12", 1001, 501); err != nil {
 		t.Fatal(err)
 	}
 
@@ -332,8 +345,14 @@ func TestReportSilentlyClearsHardTunnelWhenDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CurrentStatus != "ok" || got.HardSince != nil || got.ConsecutiveFails != 0 {
+	if got.CurrentStatus != "ok" || got.HardSince != nil || got.LastAlertAt != nil || got.SilencedUntil != nil || got.ConsecutiveFails != 0 {
 		t.Fatalf("disabled tunnel should silently clear hard state, got %+v", got)
+	}
+	if msgs, err := d.AlertMessages().List(uid, "tunnel_awg12"); err != nil || len(msgs) != 0 {
+		t.Fatalf("disabled tunnel should clear alert_messages, got %v err=%v", msgs, err)
+	}
+	if pending, err := d.RepairIntents().Pending(uid, "tunnel_awg12", hardSince, time.Now().UTC()); err != nil || pending {
+		t.Fatalf("disabled tunnel should clear pending repair_intents, pending=%v err=%v", pending, err)
 	}
 }
 
@@ -2552,5 +2571,38 @@ func TestRolledBackReportDoesNotWakeRouter(t *testing.T) {
 	WaitRelayDrain()
 	if w.Code != http.StatusInternalServerError || len(wake.snapshot()) != 0 || len(resume.resumed) != 0 {
 		t.Fatalf("response=%d wake=%d resume=%d", w.Code, len(wake.snapshot()), len(resume.resumed))
+	}
+}
+
+func TestHandleReport_MobileWakeSkippedWhenMobileLifecycleDisabled(t *testing.T) {
+	d, _ := db.Open(filepath.Join(t.TempDir(), "h.db"))
+	defer d.Close()
+	tok := "abab33abab33abab33abab33abab33abab33abab33abab33abab33abab33abab"
+	uid, _ := d.Users().InsertWithKind("client-h", tok, "1.1.1.1", "nwg0", db.KindMobile)
+	lastSeen := time.Date(2026, 5, 15, 14, 0, 0, 0, time.UTC)
+	if _, err := d.SQL().Exec(`UPDATE users SET last_seen_at = ? WHERE id = ?`, lastSeen, uid); err != nil {
+		t.Fatal(err)
+	}
+	wake := &fakeWakeNotifier{}
+	h := NewMux(Deps{
+		Logger:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		DB:                      d,
+		Dispatcher:              &fakeDisp{},
+		Resumer:                 &fakeResumer{},
+		WakeNotifier:            wake,
+		MobileLifecycleDisabled: true,
+	})
+	body := []byte(`{"ts":"2026-05-15T14:31:00Z","agent_version":"t","resumed":true,"checks":[{"name":"tunnels","status":"ok"}]}`)
+	req := httptest.NewRequest("POST", "/v1/report", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status: %d body=%s", w.Code, w.Body.String())
+	}
+	WaitRelayDrain()
+	if got := len(wake.snapshot()); got != 0 {
+		t.Fatalf("wake card sent despite MobileLifecycleDisabled: %d", got)
 	}
 }

@@ -78,8 +78,8 @@ func TestMiniappProvisionInstallRunsJobAndHidesSecrets(t *testing.T) {
 	if err := json.Unmarshal(env.relay.capturedJobJSON(), &captured); err != nil {
 		t.Fatal(err)
 	}
-	if captured.TerminalPassword != miniappReviveRoot || captured.Password != miniappRevivePanel || captured.APIKey != miniappReviveKey {
-		t.Fatalf("учётные данные не дошли до движка")
+	if captured.TerminalPassword != miniappReviveRoot || captured.Password != miniappRevivePanel || captured.APIKey != miniappReviveKey || !captured.RequirePublicPanel {
+		t.Fatalf("учётные данные или SSRF-защита не дошли до движка: require_public_panel=%v", captured.RequirePublicPanel)
 	}
 	u, err := env.d.Users().GetByNickname("router-new")
 	if err != nil || stringValue(u.AWGMURL) != "https://panel.example.com" {

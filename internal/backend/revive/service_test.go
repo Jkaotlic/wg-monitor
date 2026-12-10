@@ -629,3 +629,27 @@ func TestSchedule_NormalizedStoredMatchAndInvalidAskedURL(t *testing.T) {
 		}
 	})
 }
+
+func TestLastJobPersistsAcrossServiceRestart(t *testing.T) {
+	env := newEnv(t)
+	if _, err := env.svc.Schedule(context.Background(), env.router, fixtureRequest()); err != nil {
+		t.Fatal(err)
+	}
+	env.svc.setJob(env.router, "job-revive-persist-1")
+
+	v1, err := env.svc.StatusFor(env.router)
+	if err != nil || v1 == nil || v1.LastJobID != "job-revive-persist-1" {
+		t.Fatalf("before restart: %+v err=%v", v1, err)
+	}
+
+	cfg := env.svc.cfg
+	cfg.Key = append([]byte(nil), env.key...)
+	restarted, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New on restart: %v", err)
+	}
+	v2, err := restarted.StatusFor(env.router)
+	if err != nil || v2 == nil || v2.LastJobID != "job-revive-persist-1" {
+		t.Fatalf("after restart: %+v err=%v", v2, err)
+	}
+}

@@ -3,6 +3,7 @@ package revive
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -489,22 +490,43 @@ func (s *Service) agentFresh(u *db.User, now time.Time) bool {
 	return u.LastSeenAt != nil && now.Sub(u.LastSeenAt.UTC()) < s.cfg.AgentFreshWindow
 }
 
+func reviveLastJobKey(routerID int64) string {
+	return fmt.Sprintf("revive_last_job:%d", routerID)
+}
+
 func (s *Service) setJob(routerID int64, jobID string) {
 	s.jobsMu.Lock()
 	s.jobs[routerID] = jobEntry{id: jobID, since: s.now()}
-	if jobID != "" && jobID != jobLaunching && s.lastJobs != nil {
+	persist := jobID != "" && jobID != jobLaunching
+	if persist && s.lastJobs != nil {
 		s.lastJobs[routerID] = jobID
 	}
 	s.jobsMu.Unlock()
+	if persist && s.cfg.DB != nil {
+		_ = s.cfg.DB.KV().Set(reviveLastJobKey(routerID), jobID)
+	}
 }
 
 func (s *Service) lastJob(routerID int64) string {
 	s.jobsMu.Lock()
-	defer s.jobsMu.Unlock()
-	if s.lastJobs == nil {
-		return ""
+	if s.lastJobs != nil {
+		if id := s.lastJobs[routerID]; id != "" {
+			s.jobsMu.Unlock()
+			return id
+		}
 	}
-	return s.lastJobs[routerID]
+	s.jobsMu.Unlock()
+	if s.cfg.DB != nil {
+		if id, err := s.cfg.DB.KV().Get(reviveLastJobKey(routerID)); err == nil && id != "" {
+			s.jobsMu.Lock()
+			if s.lastJobs != nil {
+				s.lastJobs[routerID] = id
+			}
+			s.jobsMu.Unlock()
+			return id
+		}
+	}
+	return ""
 }
 
 func (s *Service) clearLastJob(routerID int64) {
@@ -513,6 +535,9 @@ func (s *Service) clearLastJob(routerID int64) {
 		delete(s.lastJobs, routerID)
 	}
 	s.jobsMu.Unlock()
+	if s.cfg.DB != nil {
+		_ = s.cfg.DB.KV().Set(reviveLastJobKey(routerID), "")
+	}
 }
 
 func (s *Service) job(routerID int64) (string, bool) {

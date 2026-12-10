@@ -24,7 +24,7 @@ func TestBuildExternalReachCheckFailsClosedWhenNoDefaultRouteTunnel(t *testing.T
 		switch r.URL.Path {
 		case "/api/settings/get":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
-		case "/api/singbox/router/status":
+		case "/api/singbox/router/status", "/api/awgm-route/status", "/api/firc/status":
 			http.NotFound(w, r)
 		case "/api/tunnels/all":
 			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[{"id":"Wireguard0","name":"nl","interfaceName":"nwg0","enabled":true,"defaultRoute":false}],"external":[],"system":[]}}`))
@@ -63,11 +63,11 @@ func TestBuildExternalReachCheckRecoversWhenDefaultRouteAppears(t *testing.T) {
 
 	var calls atomic.Int32
 	awgm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/singbox/router/status" {
+		switch r.URL.Path {
+		case "/api/singbox/router/status", "/api/awgm-route/status", "/api/firc/status":
 			http.NotFound(w, r)
 			return
-		}
-		if r.URL.Path == "/api/settings/get" {
+		case "/api/settings/get":
 			// No authoritative routeTag in this fixture → callers keep the
 			// first-defaultRoute heuristic. Handled separately so the call
 			// counter below only advances on /api/tunnels/all.
@@ -157,8 +157,62 @@ func TestPickDefaultRouteIfacePrefersRouteTagOverFirstListed(t *testing.T) {
 	}))
 	defer awgm.Close()
 
-	got := pickDefaultRouteIface(context.Background(), awgmgr.New(awgm.URL), nil)
-	if got != "nwg3" {
-		t.Fatalf("pickDefaultRouteIface=%q, want nwg3 (authoritative routeTag awg12), not nwg0 (first-listed)", got)
+	got, err := pickDefaultRouteIface(context.Background(), awgmgr.New(awgm.URL), nil)
+	if err != nil || got != "nwg3" {
+		t.Fatalf("pickDefaultRouteIface=(%q, %v), want (nwg3, nil)", got, err)
+	}
+}
+
+func TestDefaultRouteExternalReachSkipsWhenAWGMRouteActive(t *testing.T) {
+	awgm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/singbox/router/status", "/api/firc/status":
+			http.NotFound(w, r)
+		case "/api/settings/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
+		case "/api/awgm-route/status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"enabled":true,"active":true,"mode":"firc"}}`))
+		default:
+			t.Fatalf("unexpected awgm path %s", r.URL.Path)
+		}
+	}))
+	defer awgm.Close()
+
+	check := buildExternalReachCheck(&agent.Config{
+		ExternalReach: agent.ExternalReachConfig{
+			BindToDefault: true,
+			Targets:       []agent.ExternalReachTarget{{Name: "local", URL: "http://127.0.0.1:1"}},
+		},
+	}, awgmgr.New(awgm.URL), nil)
+	got := check.Run(context.Background(), checks.Deps{})
+	if got.Status != "ok" || got.Details["skipped"] != true || got.Details["reason"] != "awgm_route_active" {
+		t.Fatalf("expected awgm-route skip OK, got %+v", got)
+	}
+}
+
+func TestDefaultRouteExternalReachUnverifiedWhenAWGManagerUnavailable(t *testing.T) {
+	awgm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/singbox/router/status", "/api/firc/status", "/api/awgm-route/status":
+			http.NotFound(w, r)
+		case "/api/settings/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
+		case "/api/tunnels/all":
+			http.Error(w, "down", http.StatusServiceUnavailable)
+		default:
+			t.Fatalf("unexpected awgm path %s", r.URL.Path)
+		}
+	}))
+	defer awgm.Close()
+
+	check := buildExternalReachCheck(&agent.Config{
+		ExternalReach: agent.ExternalReachConfig{
+			BindToDefault: true,
+			Targets:       []agent.ExternalReachTarget{{Name: "local", URL: "http://127.0.0.1:1"}},
+		},
+	}, awgmgr.New(awgm.URL), nil)
+	got := check.Run(context.Background(), checks.Deps{})
+	if got.Status != "ok" || got.Details["unverified"] != true || got.Details["reason"] != "awgm_unavailable" {
+		t.Fatalf("expected unverified awgm_unavailable, got %+v", got)
 	}
 }

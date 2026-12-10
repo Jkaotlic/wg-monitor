@@ -329,6 +329,10 @@ func miniappCarrier(tunnels []miniappTunnel, hd miniappHydraDetails, tr miniappT
 
 // Unknown checks and missing run state carry no verdict. A disabled tunnel
 // can legitimately report an OK check while carrying no traffic.
+func isTunnelRunningState(state string) bool {
+	return state == "running" || state == "up"
+}
+
 func miniappTunnelAlive(t *miniappTunnel, now time.Time) *bool {
 	observed, err := time.Parse(time.RFC3339, t.TS)
 	if err != nil || !miniappObservationFresh(observed, now) {
@@ -337,7 +341,7 @@ func miniappTunnelAlive(t *miniappTunnel, now time.Time) *bool {
 	if t.Status == "fail" || (t.Enabled != nil && !*t.Enabled) {
 		return new(false)
 	}
-	if t.RunState != "running" && t.RunState != "up" {
+	if !isTunnelRunningState(t.RunState) {
 		if t.RunState == "" || t.RunState == "unknown" {
 			return nil
 		}
@@ -464,7 +468,7 @@ func miniappBypassByRules(tunnels []miniappTunnel, hd miniappHydraDetails) (bool
 // разовый перезапуск и агент держит за ним правила (run_grace): такой
 // отчёт не повод говорить «напрямую».
 func miniappTunnelCarriesRules(t *miniappTunnel) bool {
-	return t.RunState == "running" || t.RunGrace
+	return isTunnelRunningState(t.RunState) || t.RunGrace
 }
 
 // miniappPolicyCarrier -- VPN-туннель, который несёт обход по сводке политик
@@ -521,7 +525,7 @@ func miniappPolicyReserve(tunnels []miniappTunnel, p *wire.PolicyBrief, now time
 			continue
 		}
 		configured = append(configured, l.TunnelID)
-		if t := miniappTunnelByID(tunnels, l.TunnelID); t != nil && t.RunState == "running" {
+		if t := miniappTunnelByID(tunnels, l.TunnelID); t != nil && isTunnelRunningState(t.RunState) {
 			if alive := miniappTunnelAlive(t, now); alive != nil && *alive {
 				ready = append(ready, l.TunnelID)
 			}

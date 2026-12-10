@@ -204,6 +204,14 @@ func (r *Repairs) editNotice(parent context.Context, row db.NotificationDelivery
 			base, keys = text, markup
 		}
 	}
+	if strings.TrimSpace(base) == "" {
+		if n.Phase == phaseProgress {
+			r.setNotice(row, "superseded", now, false)
+			return
+		}
+		r.sendNotice(parent, row, n, now)
+		return
+	}
 	if n.Phase == phaseDone {
 		keys = appRowsOnly(keys)
 	}

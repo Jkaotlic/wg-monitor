@@ -326,3 +326,25 @@ func TestDNSSplit_ForeignRUResolverAndEngineStates(t *testing.T) {
 		t.Fatalf("foreign_verdict = %v, want %q", got.Details["foreign_verdict"], foreignRUResolver)
 	}
 }
+
+func TestDNSSplit_DoesNotEmitStaleGroupsWhenEndpointsFail(t *testing.T) {
+	c := &DNSSplit{
+		Zones:      []string{"ru"},
+		YandexHost: testYandexHost,
+		Endpoints: func(context.Context) ([]keenetic.DNSEndpoint, error) {
+			return nil, errors.New("ndmc read failed")
+		},
+		Engine: func(context.Context) DNSEngineInfo {
+			return DNSEngineInfo{
+				Engine:       "hrdns",
+				HRDNSRunning: true,
+				Groups:       []hrdns.GroupSummary{{Name: "vpn", Providers: []string{"cloudflare"}, Transport: "doh", Interface: "nwg0", Domains: 12}},
+			}
+		},
+		Resolve: resolvesOK,
+	}
+	got := c.Run(context.Background(), Deps{})
+	if _, hasVPNDNS := got.Details["vpn_dns"]; hasVPNDNS {
+		t.Fatalf("stale vpn_dns emitted when endpoints failed: %+v", got.Details["vpn_dns"])
+	}
+}

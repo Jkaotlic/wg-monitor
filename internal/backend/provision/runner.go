@@ -104,15 +104,16 @@ func (d Deps) nowFn() time.Time {
 // field (Hint in particular is built by hintFor, which never even receives
 // RawToken — see hintFor's own doc comment).
 type StartReq struct {
-	Kind          JobKind
-	Nickname      string
-	RelayPath     string
-	JobJSON       []byte
-	RawToken      string
-	ExtraSecrets  []string
-	Version       string
-	InstallBudget time.Duration
-	VerifyBudget  time.Duration
+	Kind             JobKind
+	Nickname         string
+	RelayPath        string
+	JobJSON          []byte
+	RawToken         string
+	ExtraSecrets     []string
+	Version          string
+	InstallBudget    time.Duration
+	VerifyBudget     time.Duration
+	SkipVerifyOnline bool
 
 	// CommitToken, when non-nil, is invoked exactly once by the worker the
 	// moment the config_written marker is applied — i.e. the router has just
@@ -286,6 +287,22 @@ func (d Deps) run(jobID string, req StartReq) {
 			}
 		}
 	})
+
+	if req.SkipVerifyOnline {
+		d.Store.Update(jobID, func(j *Job) {
+			for i := range j.Steps {
+				if j.Steps[i].Name == StepVerifyOnline {
+					j.Steps[i].Status = StepDone
+					j.Steps[i].Detail = "агент переведён на другой сервер — проверка на этом сервере пропущена"
+				}
+			}
+			j.State = StateSuccess
+		})
+		if d.Logger != nil {
+			d.Logger.Info("provision job succeeded", "job_id", jobID, "nickname", req.Nickname, "kind", req.Kind, "verify_online", "skipped")
+		}
+		return
+	}
 
 	// verify_online gets its own budget/context, independent of installCtx:
 	// InstallBudget bounds the relay subprocess, VerifyBudget bounds this

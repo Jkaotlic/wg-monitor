@@ -190,6 +190,13 @@ func TestRepairWorkerDoesNotMutateAfterNewerSuccessfulReport(t *testing.T) {
 	if launches != 0 {
 		t.Fatal("worker attempted repair even though the newer verified report was successful")
 	}
+	// While incident stays hard after a single transient ok, a subsequent fail
+	// must still run repair from the deferred intent.
+	sendRepairReport(t, mux, token, now.Add(2*time.Minute), check, "fail")
+	drainAutoRepairIntents(t.Context(), deps, now.Add(2*time.Minute+5*time.Second))
+	if launches != 1 {
+		t.Fatalf("expected deferred repair intent to launch after subsequent fail while still hard, got %d launches", launches)
+	}
 }
 
 func sendRepairReport(t *testing.T, mux http.Handler, token string, now time.Time, check, status string) {

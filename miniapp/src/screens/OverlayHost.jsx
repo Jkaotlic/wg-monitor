@@ -264,7 +264,7 @@ function OverlayHostContent({ nav, dispatch, routers, isAdmin, refreshRouters })
           </Overlay>
         )
       }
-      return <PackagesScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} onClose={toManage} />
+      return <PackagesScreen key={nav.routerID} routerID={nav.routerID} routerName={current?.nickname} asleep={asleep} agentVersion={current?.agent_version} onClose={toManage} />
     // v0.57: смена порта при блокировке и свободное место -- как пакеты:
     // админские экраны «Обслуживания», адрес может открыть и не-админ.
     case 'porthop':

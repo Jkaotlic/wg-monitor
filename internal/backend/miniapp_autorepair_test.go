@@ -10,6 +10,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/awg3panel"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/linkrepair"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // autorepairEnv -- кабинетное окружение (владелец 100, оператор 555, админ
@@ -781,6 +782,40 @@ func TestAutorepair_PutKeepSourceRejectedWhenDisabled(t *testing.T) {
 	s, _, _ := repo.Get(env.ownedID, "awg12")
 	if s.Enabled || s.Provider != "awg3" || s.Option != "main/awg1" || s.UpdatedBy != cabOperator {
 		t.Fatalf("отказ тронул запись: %+v", s)
+	}
+}
+
+func TestAutorepair_KeepSourceAndDisableCannotEscalateReissue(t *testing.T) {
+	env := autorepairEnv(t)
+	seedAutorepairTunnel(t, env, "awg12", "Дача")
+	repo := env.d.TunnelRepairSettings()
+	if err := repo.Put(db.TunnelRepairSetting{
+		UserID: env.ownedID, TunnelID: "awg12", TunnelName: "Дача", Enabled: true,
+		Provider: "awg3", Option: "main/awg1", AllowRelocate: true, UpdatedBy: cabOperator,
+		Policy: &wire.AutoRepairPolicy{Failover: true, Restart: true, Reissue: false, Failback: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/v1/miniapp/routers/{id}/tunnels/awg12/autorepair"
+
+	// keep_source без policy не должен сбрасывать Reissue=false в nil (= default true).
+	rec := env.do(t, cabOwner, http.MethodPut, path, `{"enabled":true,"keep_source":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("keep_source: код %d: %s", rec.Code, rec.Body.String())
+	}
+	s, ok, _ := repo.Get(env.ownedID, "awg12")
+	if !ok || s.Policy == nil || s.Policy.Reissue {
+		t.Fatalf("keep_source без policy включил/обнулил Reissue: %+v", s.Policy)
+	}
+
+	// Выключение не должно давать поднять Reissue=true оператору без права awg3.
+	rec = env.do(t, cabOwner, http.MethodPut, path, `{"enabled":false,"policy":{"failover":true,"restart":true,"reissue":true,"failback":true}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable with reissue=true: код %d: %s", rec.Code, rec.Body.String())
+	}
+	s, ok, _ = repo.Get(env.ownedID, "awg12")
+	if !ok || s.Enabled || s.Policy == nil || s.Policy.Reissue {
+		t.Fatalf("выключение с policy подняло Reissue=true: %+v", s.Policy)
 	}
 }
 

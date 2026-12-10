@@ -31,6 +31,12 @@ import (
 // A record; anything else is an error, so an empty NOERROR reads as "the
 // resolver cannot resolve", same as ProbeDoH.
 func ProbeDoT(ctx context.Context, addr, sni, domain string, cfg *tls.Config, timeout time.Duration) ([]string, error) {
+	return ProbeDoTWithDialer(ctx, addr, sni, domain, cfg, nil, timeout)
+}
+
+// ProbeDoTWithDialer is ProbeDoT routed through netDialer when non-nil (for
+// binding per-tunnel DNS probes to a specific VPN Linux interface).
+func ProbeDoTWithDialer(ctx context.Context, addr, sni, domain string, cfg *tls.Config, netDialer *net.Dialer, timeout time.Duration) ([]string, error) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -63,7 +69,7 @@ func ProbeDoT(ctx context.Context, addr, sni, domain string, cfg *tls.Config, ti
 		tc = cfg.Clone()
 	}
 	tc.ServerName = sni
-	dialer := &tls.Dialer{Config: tc}
+	dialer := &tls.Dialer{NetDialer: netDialer, Config: tc}
 	var conn net.Conn
 	host, _, splitErr := net.SplitHostPort(addr)
 	preferV4 := splitErr == nil

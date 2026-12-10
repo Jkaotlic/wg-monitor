@@ -9,7 +9,7 @@ function line(name, available, installed) {
 export function maintenanceNotice(versions) {
   if (!versions) return null
   const lines = (versions.rows ?? []).filter((r) => r?.available).map((r) => line(r.name || r.component, r.available, r.installed))
-  if (versions.agent?.available) lines.push(line('Агент wg-monitor', versions.agent.available, versions.agent.installed))
+  if (versions.agent?.available && !versions.agent?.hidden) lines.push(line('Агент wg-monitor', versions.agent.available, versions.agent.installed))
   const reboot = Boolean(versions.reboot_hint)
   if (!reboot && lines.length === 0) return null
   return {

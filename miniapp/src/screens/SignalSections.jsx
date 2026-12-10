@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { fetchRouterFacts } from '../api.js'
 import { useCommand } from '../useCommand.js'
 import { exitLine, wanView, hooksRow, nativeDNSView, logsView, pingFailsLine, SIGNAL_TEXTS } from '../signals.js'
+import { isRunningState } from '../trafficPath.js'
 import { Section } from '../ui/Section.jsx'
 import { DataRow } from '../ui/DataRow.jsx'
 
@@ -77,7 +78,7 @@ export function ExitIPSection({ routerID, tunnels = [], deadline }) {
   const aliveRef = useRef(true)
   useLayoutEffect(() => () => { aliveRef.current = false }, [])
   if (!facts?.supported || !facts.exit) return null
-  const list = tunnels.filter((t) => t.run_state === 'running' || facts.exit.tunnels?.[t.tunnel_id])
+  const list = tunnels.filter((t) => isRunningState(t.run_state) || facts.exit.tunnels?.[t.tunnel_id])
   if (!list.length) return null
   const run = (id) => {
     setProbing(id)
@@ -91,7 +92,7 @@ export function ExitIPSection({ routerID, tunnels = [], deadline }) {
     <Section title="Каждый VPN-туннель">
       <div class="card card-rows">
         {list.map((t) => {
-          const running = t.run_state === 'running'
+          const running = isRunningState(t.run_state)
           const line = exitLine(facts, t.tunnel_id, { running })
           return (
             // Предупреждение -- под строкой, а не третьей ячейкой её ряда:

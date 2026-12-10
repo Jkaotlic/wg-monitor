@@ -122,3 +122,27 @@ func TestDNSOpen_RejectsUnspecifiedStubAndLeadingDash(t *testing.T) {
 		t.Fatalf("expected leading dash rejected before nslookup, got st=%q calls=%v", stDash, fDash.calls)
 	}
 }
+
+func TestDNSOpen_PrefersIPv4AndFallsBackAcrossAddresses(t *testing.T) {
+	var dialed []string
+	swapDial(t, func(_ string, addr string, _ time.Duration) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		if addr == "198.51.100.10:443" {
+			return nil, errors.New("connection refused")
+		}
+		return fakeConn{}, nil
+	})
+	// IPv6 listed first, then two IPv4 addresses (first fails, second succeeds).
+	out := "Server: 127.0.0.1\nAddress 1: 127.0.0.1\n\nName: dual.example\n" +
+		"Address 1: 2001:db8::1\n" +
+		"Address 2: 198.51.100.10\n" +
+		"Address 3: 198.51.100.20\n"
+	f := &fakeResolveExec{out: out}
+	st, msg := DNSOpen(context.Background(), f.exec, "dual.example")
+	if st != "ok" || !strings.Contains(msg, "198.51.100.20") {
+		t.Fatalf("expected ok on fallback IPv4 198.51.100.20, got st=%q msg=%q", st, msg)
+	}
+	if len(dialed) != 2 || dialed[0] != "198.51.100.10:443" || dialed[1] != "198.51.100.20:443" {
+		t.Fatalf("expected IPv4 order without IPv6 first, got %v", dialed)
+	}
+}

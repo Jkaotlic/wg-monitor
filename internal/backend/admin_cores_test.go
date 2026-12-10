@@ -146,6 +146,21 @@ func TestStartRepairRepoint_WithoutHTTP(t *testing.T) {
 	if captured.TerminalPassword != "rootpw" || !strings.Contains(captured.BootstrapScript, "https://other.example.com") {
 		t.Fatalf("job: %+v", captured)
 	}
+
+	var lastSeenCalls int
+	d.PublicBaseURL = "https://self.example.com"
+	d.Provision.LastSeen = func(string) (time.Time, bool) {
+		lastSeenCalls++
+		return time.Time{}, false
+	}
+	jobID2, _, serr := startRepairRepoint(d, "bronya", u, repointInput{RootPassword: "rootpw", NewBackendURL: "https://other.example.com/"})
+	if serr != nil || jobID2 == "" {
+		t.Fatalf("repoint to different server: jobID=%q serr=%+v", jobID2, serr)
+	}
+	job2 := waitForProvisionTerminal(t, d.Provision.Store, jobID2, time.Second)
+	if job2.State != provision.StateSuccess || lastSeenCalls != 0 {
+		t.Fatalf("job2=%+v lastSeenCalls=%d, want success without local VerifyOnline", job2, lastSeenCalls)
+	}
 }
 
 func TestRepointInputHidesSecretsWhenPrinted(t *testing.T) {

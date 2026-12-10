@@ -122,24 +122,30 @@ agent:
   nickname: %s
   interval_sec: 60
 
+awg_manager:
+  base_url: http://127.0.0.1:2222
+
 checks:
-  awg:
-    interface: %s
-    expected_exit_ip: %s
-    handshake_max_age_sec: 180
-    # marker_url defaults to http://www.gstatic.com/generate_204 — uncomment to override
-    # marker_url: http://www.gstatic.com/generate_204
-    # routing_probe_url defaults to https://1.1.1.1/cdn-cgi/trace — uncomment to override
-    # routing_probe_url: https://1.1.1.1/cdn-cgi/trace
   dns:
     auto_discover: true        # discover endpoints from /bin/ndmc on Keenetic
     test_domain: example.com
-    fail_threshold: 1
     # Optional manual endpoints in addition to auto-discovered ones:
     # endpoints:
     #   - { type: doh, url: "https://dns.example/dns-query" }
     #   - { type: plain, host: 1.1.1.1, port: 53, ndms_name: Wireguard0 }
-`, o.BackendURL, rawToken, o.Nickname, o.AWGIface, o.ExpectedExitIP)
+
+external_reach:
+  enabled: true
+  bind_to_default: true
+  fail_threshold: 2
+
+state:
+  path: /opt/var/wg-monitor/state.json
+
+maintenance:
+  allow_router_reboot: true
+  allow_firmware_install: true
+`, o.BackendURL, rawToken, o.Nickname)
 	fmt.Fprintf(o.Out, "\nДальше: человек открывает бота, жмёт /start и присылает свой Telegram ID; привязать владельца -- `wg-monitor-cli bind-tg-user --nickname=%s --tg-id=N`.\n", o.Nickname)
 	return nil
 }

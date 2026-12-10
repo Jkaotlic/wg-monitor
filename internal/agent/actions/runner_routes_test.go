@@ -243,3 +243,31 @@ func TestRunner_RouteDelete_PartialFailureStatus(t *testing.T) {
 		t.Fatalf("expected non-empty warning in payload, got %+v", apply)
 	}
 }
+
+func TestRunner_RoutePolicyPromote_PassesExpectedChain(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[{"id":"awg11","name":"work","interfaceName":"opkgtun11","ndmsName":"OpkgTun11","enabled":true},{"id":"awg10","name":"main","interfaceName":"opkgtun10","ndmsName":"OpkgTun10","enabled":true}]}}`))
+		case "/api/access-policies", "/api/routing/access-policies":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"HydraRoute","interfaces":[{"name":"OpkgTun11","label":"work","order":0},{"name":"OpkgTun10","label":"main","order":1}]}]}`))
+		case "/api/routing/policy-interfaces":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		default:
+			t.Fatalf("unexpected request: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	r := &Runner{AwgClient: awgmgr.New(srv.URL)}
+	res := r.Execute(context.Background(), wire.Command{
+		ID: "p1", Action: "route_policy_promote",
+		Args: map[string]any{
+			"policy_name":    "HydraRoute",
+			"tunnel_id":      "awg10",
+			"expected_chain": []any{"awg10", "awg11"}, // stale chain
+		},
+	})
+	if res.Status != "err" || !strings.Contains(res.Output, "policy chain changed") {
+		t.Fatalf("expected stale expected_chain rejection, got status=%q output=%q", res.Status, res.Output)
+	}
+}

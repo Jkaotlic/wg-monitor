@@ -744,11 +744,9 @@ func (d Deps) prove(ctx context.Context, req StartReq, tunnelID, name string) (s
 			return "", err
 		}
 	}
-	// Пустая версия даёт false, как и в пороге мастера замены: агент, не
-	// назвавший версию, до ступени перезапуска допущен и меряется наравне.
-	if upstream.SoftwareNewerThan(req.AgentVersion, MinAgentExitProbe) {
+	if !agentCanExitProbe(req.AgentVersion) {
 		if proxy {
-			return "проверка пройдена (адрес выхода этот агент мерить не умеет)", nil
+			return "", errors.New("агент роутера старше " + MinAgentExitProbe + " и не умеет проверять выход такого VPN-туннеля")
 		}
 		return "ключами обменялся (адрес выхода этот агент мерить не умеет)", nil
 	}
@@ -789,7 +787,8 @@ func (d Deps) tryIssue(ctx context.Context, jobID, step string, req StartReq, sc
 		d.step(jobID, step, provision.StepFailed, "источник вернул пустой конфиг")
 		return false, nil, false
 	}
-	if detail, _, err := d.Probe.AnalyzeConf(ctx, req.RouterID, issued.Conf); err != nil {
+	detail, analyzedVersion, _, err := d.Probe.AnalyzeConfVersion(ctx, req.RouterID, issued.Conf)
+	if err != nil {
 		d.step(jobID, step, provision.StepFailed, detail)
 		return false, nil, false
 	}
@@ -799,7 +798,7 @@ func (d Deps) tryIssue(ctx context.Context, jobID, step string, req StartReq, sc
 	}
 	backend := issued.Backend
 	if backend == "" || backend == "nativewg" {
-		backend = wire.SelectAWGImportBackend(issued.Conf, "")
+		backend = wire.SelectAWGImportBackend(issued.Conf, analyzedVersion)
 	}
 	d.step(jobID, step, provision.StepActive, "кладу конфиг в VPN-туннель «"+names.broken+"»")
 	if _, err := d.command(ctx, req.RouterID, "tunnel_import", map[string]any{
@@ -1096,6 +1095,16 @@ func (d Deps) failover(ctx context.Context, jobID string, req StartReq, tunnelID
 	for _, c := range cands {
 		proven, err := d.promoteBackup(ctx, req, c, &rec)
 		if err != nil {
+			if ctx.Err() != nil {
+				if serr := d.saveMoved(req.Nickname, req.CheckName, rec); serr != nil {
+					d.logWarn("linkrepair: failover interruption write failed", "check", req.CheckName, "err", serr)
+				}
+				d.step(jobID, StepFailover, provision.StepFailed, errStopped.Error())
+				return moved
+			}
+			if !errors.Is(err, errNoAnswer) {
+				rec.Moves = slices.DeleteFunc(rec.Moves, func(m movedEntry) bool { return m.Policy == c.policy })
+			}
 			refused, lastErr = append(refused, c.backupNm), err
 			continue
 		}
@@ -1422,10 +1431,14 @@ func (d Deps) command(ctx context.Context, routerID int64, action string, args m
 	}
 	res, ok := d.Commands.AwaitResult(ctx, routerID, id, wait)
 	if !ok || res == nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		d.logCommandFailure(action, "no answer", "")
 		return nil, errNoAnswer
 	}
-	if res.Status != "ok" {
+	importedPartial := action == "tunnel_import" && res.Status == "partial"
+	if res.Status != "ok" && !importedPartial {
 		d.logCommandFailure(action, res.Status, res.Output)
 		return nil, errors.New(replace.RouterFailure(true, res.Status))
 	}
@@ -1509,6 +1522,9 @@ func (d Deps) findPolicies(ctx context.Context, routerID int64, tunnelID string)
 		plan.active = append(plan.active, p)
 	}
 	if len(plan.active) == 0 && !reserveSeen {
+		if tunnelActiveOutsidePolicy(snap, tunnelID) {
+			return plan, nil
+		}
 		// Причина уходит владельцу в личку: ни идентификатора, ни «политики».
 		return plan, ErrNotInAnySet
 	}
@@ -1588,6 +1604,17 @@ func (d Deps) backupsProven(ctx context.Context, req StartReq, moved []policyMov
 		}
 	}
 	return true
+}
+
+func tunnelActiveOutsidePolicy(snap wire.RouteSnapshot, tunnelID string) bool {
+	if (snap.AWGMRoute != nil && snap.AWGMRoute.Active) || (snap.SingboxRouter != nil && snap.SingboxRouter.Enabled) {
+		return true
+	}
+	if snap.DefaultEgress == tunnelID {
+		return true
+	}
+	cnt := snap.Counts[tunnelID]
+	return cnt.DNS > 0 || cnt.Static > 0 || cnt.Client > 0
 }
 
 func agentCanExitProbe(version string) bool {

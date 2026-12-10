@@ -7,7 +7,7 @@ import { autorepairBadge } from '../autorepair.js'
 import { routerHeadline } from '../routerHeadline.js'
 import { maintenanceNotice } from '../maintenanceNotice.js'
 import { pathState, backupCopy, reserveLine, deadReserveLine, withSnapshotCarrier, heroCoversReserve } from '../trafficPath.js'
-import { IncidentCard } from './RouterDetail.jsx'
+import { IncidentCard } from '../components/IncidentCard.jsx'
 import { PanelLine } from '../ui/PanelLine.jsx'
 import { Pill } from '../ui/Pill.jsx'
 import { parseRouteSnapshot, rememberCommandSnapshot, snapshotState, tunnelRuleSummary, tunnelTypeLabel, withCheckVerdict, withOpenAlarms } from '../routes.js'
@@ -238,9 +238,19 @@ export function TunnelsTab({
       .catch(() => {})
   }
   useEffect(() => {
+    let alive = true
     setAutoStates({})
     setAutoReasons({})
-    loadAutorepair()
+    listAutorepair(routerID)
+      .then((r) => {
+        if (!alive || routerRef.current !== routerID) return
+        setAutoStates(r?.tunnels ?? {})
+        setAutoReasons(r?.reasons ?? {})
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
   }, [routerID])
   useOnClose(layer === 'tunnel', loadAutorepair)
 
@@ -291,10 +301,26 @@ export function TunnelsTab({
       .catch(() => {})
   }
   useEffect(() => {
+    let alive = true
     setRouterMeta(null)
     setIncidents([])
     setVersions(null)
-    loadMeta()
+    Promise.resolve(fetchRouter(routerID))
+      .then((r) => {
+        if (!alive || routerRef.current !== routerID || !r) return
+        if (r.router) setRouterMeta(r.router)
+        setIncidents(r.incidents ?? [])
+      })
+      .catch(() => {})
+    Promise.resolve(fetchRouterVersions(routerID))
+      .then((v) => {
+        if (!alive || routerRef.current !== routerID || !v) return
+        setVersions(v)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
   }, [routerID])
 
   const [checksFailed, setChecksFailed] = useState(false)
@@ -327,10 +353,15 @@ export function TunnelsTab({
     }
   }, [routerID, result, checksRefreshSeq])
 
+  const activeIncidents = checks?.incidents ?? incidents
+  const updateIncident = (updated) => {
+    setIncidents((prev) => prev.map((x) => (x.check_name === updated.check_name ? updated : x)))
+    setChecks((prev) => (prev?.incidents ? { ...prev, incidents: prev.incidents.map((x) => (x.check_name === updated.check_name ? updated : x)) } : prev))
+  }
   const freshnessOptions = useTunnelFreshness(checks?.clockOffsetMs)
   const shown = withOpenAlarms(
     withCheckVerdict(snapshot, checks, { failed: checksFailed, ...freshnessOptions }),
-    checks?.incidents,
+    activeIncidents,
   )
   // Несущего называет сервер тем же правилом, что экран «Роутер» (B1):
   // traffic из того же ответа /events, что и проверки.
@@ -352,7 +383,7 @@ export function TunnelsTab({
   const evidenceCopy = statusEvidenceCopy(evidence)
   const evidenceUncertain = ['degraded', 'stale', 'unknown'].includes(evidence?.state)
   // Тревоги -- в подпись строк: строка говорит то же, что считает счёт (Fix 2).
-  const list = tunnelList(shown, checks?.incidents)
+  const list = tunnelList(shown, activeIncidents)
   const listByID = new Map(list.map((t) => [t.id, t]))
   const typeByID = new Map((checks?.tunnels ?? []).map((row) => [row?.tunnel_id, row?.tunnel_type]))
   const overviewRows = tunnelOverviewRows(view).filter((t) => listByID.has(t.id))
@@ -364,7 +395,7 @@ export function TunnelsTab({
     ? routerHeadline({
         router: routerMeta,
         traffic: effectiveTraffic,
-        incidents,
+        incidents: activeIncidents,
         tunnels: checks?.tunnels ?? [],
         reserveOnlyAlert: reserveOnlyAlert ?? routerMeta.reserve_only_alert,
         evidence,
@@ -373,17 +404,17 @@ export function TunnelsTab({
     : null
   const routerPath = pathState({
     traffic: effectiveTraffic,
-    incidents,
+    incidents: activeIncidents,
     tunnels: checks?.tunnels ?? [],
     stale: headline?.stale ?? false,
     evidence,
     freshness: freshnessOptions,
   })
-  const backupLine = reserveLine({ traffic: effectiveTraffic, tunnels: checks?.tunnels ?? [], incidents, via: routerPath.via, freshness: freshnessOptions })
+  const backupLine = reserveLine({ traffic: effectiveTraffic, tunnels: checks?.tunnels ?? [], incidents: activeIncidents, via: routerPath.via, freshness: freshnessOptions })
   const deadReserve = backupLine ? null : deadReserveLine({
     traffic: effectiveTraffic,
     tunnels: checks?.tunnels ?? [],
-    incidents,
+    incidents: activeIncidents,
     via: routerPath.via,
     freshness: freshnessOptions,
     reserveOnlyAlert: reserveOnlyAlert ?? routerMeta?.reserve_only_alert,
@@ -398,7 +429,7 @@ export function TunnelsTab({
           heroCovers: heroCoversReserve(deadReserve, headline?.check),
         })
       : null
-  const primaryIncidentCheck = incidents.find((i) => i.check_name.startsWith('tunnel_'))?.check_name
+  const primaryIncidentCheck = activeIncidents.find((i) => i.check_name.startsWith('tunnel_'))?.check_name
   const maint = maintenanceNotice(versions)
   const spaceCheck = (checks?.checks ?? []).find((c) => c.check_name === 'entware_space')
   const spaceLow = Boolean(isAdmin && onOpenSpace && spaceCheck && (spaceCheck.status === 'fail' || spaceCheck.details?.low === true))
@@ -415,7 +446,9 @@ export function TunnelsTab({
   // человека работу, которую мог сделать сам. Ряд роутер ведёт всё равно;
   // кнопка осталась способом пересчитать принудительно.
   const traffic = useCommand(routerID)
-  const trafficOut = traffic.result?.status === 'ok' ? trafficSummary(traffic.result.output) : null
+  const [trafficFor, setTrafficFor] = useState('')
+  const trafficKeyRef = useRef('')
+  const trafficRunRef = useRef(0)
 
   // Заменить можно только то, что сервер найдёт: старт замены сверяет
   // old_tunnel_id с событиями tunnel_<id> этого роутера. Событие видно в checks.tunnels.
@@ -439,8 +472,29 @@ export function TunnelsTab({
   const openReplaceCabinet = (tab) => openLayer('cabinet', { tab, returnTo: 'replace', returnParams: layerParams })
   const readingTarget = ['idle', 'loading'].includes(phase) || (snapshot && !checks && !checksFailed)
   const activeTunnelID = view.active?.id
+  const activeTrafficKey = activeTunnelID ? `${routerID}:${activeTunnelID}` : ''
+  trafficKeyRef.current = activeTrafficKey
+  const trafficOut = trafficFor === activeTrafficKey && traffic.result?.status === 'ok' ? trafficSummary(traffic.result.output) : null
   useEffect(() => {
-    if (activeTunnelID) traffic.run('tunnel_traffic', { tunnel_id: activeTunnelID, period: '24h' }, deadline)
+    let alive = true
+    const runID = ++trafficRunRef.current
+    setTrafficFor('')
+    if (!activeTunnelID) {
+      return () => {
+        alive = false
+        trafficRunRef.current++
+      }
+    }
+    const key = `${routerID}:${activeTunnelID}`
+    Promise.resolve(traffic.run('tunnel_traffic', { tunnel_id: activeTunnelID, period: '24h' }, deadline)).then(() => {
+      if (alive && routerRef.current === routerID && trafficKeyRef.current === key && trafficRunRef.current === runID) {
+        setTrafficFor(key)
+      }
+    })
+    return () => {
+      alive = false
+      trafficRunRef.current++
+    }
   }, [routerID, activeTunnelID])
 
   // Включение и выключение идёт по идентификатору туннеля (tunnel_power,
@@ -562,17 +616,17 @@ export function TunnelsTab({
         </div>
       )}
 
-      {incidents.length > 0 && (
+      {activeIncidents.length > 0 && (
         <section class="section" style="margin-top:0;margin-bottom:12px">
           <h2 class="section-title">Активные тревоги</h2>
           <ul class="list-reset card-stack">
-            {incidents.map((inc) => (
+            {activeIncidents.map((inc) => (
               <IncidentCard
                 key={inc.check_name}
                 routerID={routerID}
                 incident={inc}
                 whySuppressed={inc.check_name === headline?.check}
-                onUpdate={(updated) => setIncidents((prev) => prev.map((x) => (x.check_name === updated.check_name ? updated : x)))}
+                onUpdate={updateIncident}
                 asleep={asleep}
                 onDone={refreshStatusAndChecks}
                 onRepair={(p) => openLayer?.('repair', p)}
@@ -815,9 +869,20 @@ export function TunnelsTab({
       )}
 
       {view.active && (() => {
-        const failText = traffic.error || (traffic.result && traffic.result.status !== 'ok' ? 'Роутер не отдал обмен за сутки — попробуйте ещё раз.' : '')
+        const failText = trafficFor === activeTrafficKey
+          ? (traffic.error || (traffic.result && traffic.result.status !== 'ok' ? 'Роутер не отдал обмен за сутки — попробуйте ещё раз.' : ''))
+          : ''
         const tv = trafficView(trafficOut, { busy: traffic.busy, error: failText })
-        const again = () => traffic.run('tunnel_traffic', { tunnel_id: view.active.id, period: '24h' }, deadline)
+        const again = () => {
+          const key = activeTrafficKey
+          const runID = ++trafficRunRef.current
+          setTrafficFor('')
+          Promise.resolve(traffic.run('tunnel_traffic', { tunnel_id: view.active.id, period: '24h' }, deadline)).then(() => {
+            if (routerRef.current === routerID && trafficKeyRef.current === key && trafficRunRef.current === runID) {
+              setTrafficFor(key)
+            }
+          })
+        }
         return (
           <Section title="Обмен за сутки">
             <div class={tv.invite ? 'card traffic-invite' : 'card'}>
@@ -839,6 +904,7 @@ export function TunnelsTab({
 
       {layer === 'tunnel' && (
         <TunnelScreen
+          key={detailID}
           routerID={routerID}
           asleep={asleep}
           snapshot={snapshot}

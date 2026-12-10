@@ -358,34 +358,35 @@ func analyzeForeign(eps []keenetic.DNSEndpoint, ok bool) (verdict string, provid
 }
 
 func collectVPNDNS(eps []keenetic.DNSEndpoint, ok bool, groups []hrdns.GroupSummary) []VPNDNSItem {
+	if !ok {
+		return nil
+	}
 	var out []VPNDNSItem
-	if ok {
-		type ifaceKey struct {
-			iface     string
-			transport string
+	type ifaceKey struct {
+		iface     string
+		transport string
+	}
+	seen := make(map[ifaceKey]int)
+	for _, ep := range eps {
+		if ep.NDMSName == "" {
+			continue
 		}
-		seen := make(map[ifaceKey]int)
-		for _, ep := range eps {
-			if ep.NDMSName == "" {
-				continue
+		prov := endpointProvider(ep)
+		k := ifaceKey{iface: ep.NDMSName, transport: ep.Type}
+		if idx, exists := seen[k]; exists {
+			if !slices.Contains(out[idx].Providers, prov) {
+				out[idx].Providers = append(out[idx].Providers, prov)
+				sort.Strings(out[idx].Providers)
 			}
-			prov := endpointProvider(ep)
-			k := ifaceKey{iface: ep.NDMSName, transport: ep.Type}
-			if idx, exists := seen[k]; exists {
-				if !slices.Contains(out[idx].Providers, prov) {
-					out[idx].Providers = append(out[idx].Providers, prov)
-					sort.Strings(out[idx].Providers)
-				}
-				continue
-			}
-			seen[k] = len(out)
-			out = append(out, VPNDNSItem{
-				Scope:     "vpn",
-				Iface:     ep.NDMSName,
-				Transport: ep.Type,
-				Providers: []string{prov},
-			})
+			continue
 		}
+		seen[k] = len(out)
+		out = append(out, VPNDNSItem{
+			Scope:     "vpn",
+			Iface:     ep.NDMSName,
+			Transport: ep.Type,
+			Providers: []string{prov},
+		})
 	}
 	for _, g := range groups {
 		out = append(out, VPNDNSItem{

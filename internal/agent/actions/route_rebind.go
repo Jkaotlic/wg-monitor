@@ -43,11 +43,16 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 	dstIface := dst.Iface
 	dstDNSBindID := routeDNSBindID(dst)
 	srcAliases := routeAliasSet(src.Aliases)
+	settings, _ := c.Settings(ctx)
+	activeDefID := activeDefaultTunnelID(settings)
 	srcIsDefaultRoute := src.DefaultRoute
+	if activeDefID != "" {
+		srcIsDefaultRoute = strings.EqualFold(src.ID, activeDefID)
+	}
 	defaultIface := ""
 	knownIfaces := map[string]bool{}
 	if srcIsOther {
-		knownIfaces, defaultIface, err = routeKnownIfaces(ctx, c)
+		knownIfaces, defaultIface, err = routeKnownIfaces(ctx, c, activeDefID)
 		if err != nil {
 			return "", fmt.Errorf("resolve WAN/system sources: %w", err)
 		}
@@ -72,22 +77,8 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 	// флагом defaultRoute помечены все четыре туннеля разом.
 	policyOwnsBinding, policiesErr := hrPoliciesWithOwnChain(ctx, c)
 
-	for _, r := range dns {
-		if !r.ReadOnly {
-			continue
-		}
-		// Local files store policy names in HRPolicyName and direct interface
-		// targets in Routes. Catch a direct target even on a non-default tunnel.
-		target := strings.TrimSpace(r.HRPolicyName)
-		if target == "" && len(r.Routes) > 0 {
-			target = strings.TrimSpace(firstNonEmptyRoute(r.Routes[0].Interface, r.Routes[0].TunnelID))
-		}
-		directSource := routeBindMatches(target, srcAliases)
-		legacyDefault := srcIsDefaultRoute && isMovableHRNeoFallthrough(r) && !policyOwnsBinding[strings.ToLower(target)]
-		otherSource := srcIsOther && routeBindIsOther(target, knownIfaces) && !(isMovableHRNeoFallthrough(r) && defaultIface != "")
-		if directSource || legacyDefault || otherSource {
-			return "", fmt.Errorf("%s: DNS rule %q: %w", wire.RouteRebindReadOnlyMarker, r.ID, awgmgr.ErrHRNeoRulesReadOnly)
-		}
+	if conflictID, conflict := findReadOnlyRebindConflict(dns, srcAliases, srcIsDefaultRoute, srcIsOther, defaultIface, knownIfaces, policyOwnsBinding); conflict {
+		return "", fmt.Errorf("%s: DNS rule %q: %w", wire.RouteRebindReadOnlyMarker, conflictID, awgmgr.ErrHRNeoRulesReadOnly)
 	}
 
 	hrTouched := false
@@ -113,6 +104,45 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 	return string(b), nil
 }
 
+func findReadOnlyRebindConflict(dns []awgmgr.DNSRoute, srcAliases map[string]bool, srcIsDefaultRoute, srcIsOther bool, defaultIface string, knownIfaces, policyOwnsBinding map[string]bool) (string, bool) {
+	for _, r := range dns {
+		if !r.ReadOnly {
+			continue
+		}
+		// Local files store policy names in HRPolicyName, policy interfaces in
+		// HRPolicyInterfaces, and direct interface targets in Routes.
+		hrName := strings.TrimSpace(r.HRPolicyName)
+		directSource := hrName != "" && routeBindMatches(hrName, srcAliases)
+		legacyDefault := srcIsDefaultRoute && isMovableHRNeoFallthrough(r) && !policyOwnsBinding[strings.ToLower(hrName)]
+		otherSource := srcIsOther && hrName != "" && routeBindIsOther(hrName, knownIfaces) && !(isMovableHRNeoFallthrough(r) && defaultIface != "")
+		for _, iface := range r.HRPolicyInterfaces {
+			trimmed := strings.TrimSpace(iface)
+			if trimmed == "" {
+				continue
+			}
+			if routeBindMatches(trimmed, srcAliases) {
+				directSource = true
+			}
+			if srcIsOther && routeBindIsOther(trimmed, knownIfaces) {
+				otherSource = true
+			}
+		}
+		for _, entry := range r.Routes {
+			if routeBindMatches(entry.Interface, srcAliases) || routeBindMatches(entry.TunnelID, srcAliases) {
+				directSource = true
+			}
+			target := strings.TrimSpace(firstNonEmptyRoute(entry.Interface, entry.TunnelID))
+			if srcIsOther && routeBindIsOther(target, knownIfaces) {
+				otherSource = true
+			}
+		}
+		if directSource || legacyDefault || otherSource {
+			return r.ID, true
+		}
+	}
+	return "", false
+}
+
 func getTunnel(ctx context.Context, c *awgmgr.Client, id string) (*awgmgr.Tunnel, error) {
 	var env awgmgr.Envelope[awgmgr.Tunnel]
 	if err := c.GetEnv(ctx, "/api/tunnels/get?id="+url.QueryEscape(id), &env); err != nil {
@@ -124,9 +154,10 @@ func getTunnel(ctx context.Context, c *awgmgr.Client, id string) (*awgmgr.Tunnel
 	return &env.Data, nil
 }
 
-func routeKnownIfaces(ctx context.Context, c *awgmgr.Client) (map[string]bool, string, error) {
+func routeKnownIfaces(ctx context.Context, c *awgmgr.Client, activeDefID string) (map[string]bool, string, error) {
 	known := map[string]bool{}
-	defaultIface := ""
+	activeDefaultIface := ""
+	fallbackDefaultIface := ""
 	tunnels, err := c.TunnelsAll(ctx)
 	if err != nil {
 		return nil, "", err
@@ -139,8 +170,11 @@ func routeKnownIfaces(ctx context.Context, c *awgmgr.Client) (map[string]bool, s
 		for _, alias := range ep.Aliases {
 			known[alias] = true
 		}
-		if ep.DefaultRoute && defaultIface == "" {
-			defaultIface = ep.Iface
+		if activeDefID != "" && strings.EqualFold(t.ID, activeDefID) && activeDefaultIface == "" {
+			activeDefaultIface = ep.Iface
+		}
+		if ep.DefaultRoute && fallbackDefaultIface == "" {
+			fallbackDefaultIface = ep.Iface
 		}
 	}
 	if routing, err := c.RoutingTunnels(ctx); err == nil {
@@ -152,6 +186,10 @@ func routeKnownIfaces(ctx context.Context, c *awgmgr.Client) (map[string]bool, s
 				}
 			}
 		}
+	}
+	defaultIface := activeDefaultIface
+	if defaultIface == "" {
+		defaultIface = fallbackDefaultIface
 	}
 	return known, defaultIface, nil
 }

@@ -2,6 +2,8 @@ package backend
 
 import (
 	"encoding/json"
+	"net"
+	"net/url"
 	"strings"
 )
 
@@ -179,9 +181,99 @@ type miniappVPNDNSItem struct {
 	Domains   int      `json:"domains,omitempty"`
 }
 
+type miniappDNSEndpoint struct {
+	Type       string `json:"type,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Skipped    bool   `json:"skipped,omitempty"`
+	SkipReason string `json:"skip_reason,omitempty"`
+	Reachable  bool   `json:"reachable"`
+	Err        string `json:"err,omitempty"`
+	RKNStatus  string `json:"rkn_status,omitempty"`
+}
+
+func isCGNATIP(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+}
+
+func sanitizeMiniappDNSIP(ip net.IP) (string, bool) {
+	if ip == nil {
+		return "", false
+	}
+	if ip.IsLoopback() {
+		return "локальный DNS", true
+	}
+	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || isCGNATIP(ip) {
+		return "внутренний DNS", true
+	}
+	return "", false
+}
+
+func sanitizeMiniappDNSTarget(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://") {
+		u, err := url.Parse(s)
+		if err != nil || u.Host == "" {
+			return "DoH-сервер"
+		}
+		if label, internal := sanitizeMiniappDNSIP(net.ParseIP(u.Hostname())); internal {
+			return label
+		}
+		return u.Host
+	}
+	host := s
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		host = h
+	}
+	if label, internal := sanitizeMiniappDNSIP(net.ParseIP(strings.Trim(host, "[]"))); internal {
+		return label
+	}
+	return s
+}
+
+func sanitizeMiniappDNSError(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(low, "hrdns_not_running") || strings.Contains(low, "hrdns") && strings.Contains(low, "not running"):
+		return "HydraRoute DNS не запущен"
+	case strings.Contains(low, "operation not permitted") || strings.Contains(low, "eperm"):
+		return "заблокировано файрволом роутера"
+	case strings.Contains(low, "permission denied"):
+		return "нет доступа"
+	case strings.Contains(low, "no such host"):
+		return "адрес сервера не найден"
+	case strings.Contains(low, "connection refused"):
+		return "сервер отклонил подключение"
+	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out") || strings.Contains(low, "deadline exceeded"):
+		return "сервер не ответил вовремя"
+	case strings.Contains(low, "x509") || strings.Contains(low, "certificate") || strings.Contains(low, "tls"):
+		return "ошибка защищённого соединения"
+	case strings.Contains(low, "eof") || strings.Contains(low, "connection reset"):
+		return "соединение оборвалось"
+	case strings.Contains(low, "network is unreachable") || strings.Contains(low, "no route to host"):
+		return "сеть недоступна"
+	case strings.Contains(low, "ru upstreams unreachable"):
+		return "российские серверы DNS не отвечают"
+	default:
+		return "ошибка проверки DNS"
+	}
+}
+
 func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 	var strKeys, boolKeys []string
 	switch checkName {
+	case "dns", "dns_ru":
+		// handled below via unverified/error allowlist (+ endpoints_detail for dns)
 	case "dns_split":
 		strKeys = []string{"resolves", "route", "route_tunnel", "checked_at", "engine", "foreign_verdict", "foreign_route", "foreign_route_tunnel"}
 		boolKeys = []string{"hrdns_running"}
@@ -201,6 +293,48 @@ func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 		return nil
 	}
 	out := map[string]any{}
+	if checkName == "dns" || checkName == "dns_ru" {
+		var unverified bool
+		if v, ok := raw["unverified"]; ok && json.Unmarshal(v, &unverified) == nil && unverified {
+			out["unverified"] = true
+		}
+		var errMsg string
+		if v, ok := raw["error"]; ok && json.Unmarshal(v, &errMsg) == nil {
+			if clean := sanitizeMiniappDNSError(errMsg); clean != "" {
+				out["error"] = clean
+			}
+		}
+		if checkName == "dns" {
+			var eps []struct {
+				Type       string `json:"type"`
+				Target     string `json:"target"`
+				Skipped    bool   `json:"skipped"`
+				SkipReason string `json:"skip_reason"`
+				Reachable  bool   `json:"reachable"`
+				Err        string `json:"err"`
+				RKNStatus  string `json:"rkn_status"`
+			}
+			if v, ok := raw["endpoints_detail"]; ok && json.Unmarshal(v, &eps) == nil && len(eps) > 0 {
+				safe := make([]miniappDNSEndpoint, 0, len(eps))
+				for _, ep := range eps {
+					safe = append(safe, miniappDNSEndpoint{
+						Type:       ep.Type,
+						Target:     sanitizeMiniappDNSTarget(ep.Target),
+						Skipped:    ep.Skipped,
+						SkipReason: ep.SkipReason,
+						Reachable:  ep.Reachable,
+						Err:        sanitizeMiniappDNSError(ep.Err),
+						RKNStatus:  ep.RKNStatus,
+					})
+				}
+				out["endpoints_detail"] = safe
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
 	for _, k := range strKeys {
 		var s string
 		if v, ok := raw[k]; ok && json.Unmarshal(v, &s) == nil && s != "" {

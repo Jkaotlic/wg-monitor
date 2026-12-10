@@ -61,6 +61,20 @@ function ruleTargets(rule) {
 // подтверждение в шите, и каждая обратима другой кнопкой этого же экрана.
 // rebindFrom -- VPN-туннель, с экрана которого пришли переносить правила:
 // выбор цели открывается сам, как только есть снимок.
+export function mutateBlockReason(snapshot) {
+  if (!snapshot) return ''
+  if (snapshot.singbox_router?.active || snapshot.singbox_router?.enabled) {
+    return 'Маршрут выбирает sing-box — изменение правил на этом экране недоступно.'
+  }
+  if (snapshot.awgm_route?.active || snapshot.awgm_route?.enabled) {
+    return 'Маршрут выбирает AWGM Route (firc) — изменение правил на этом экране недоступно.'
+  }
+  if (snapshot.warnings?.length) {
+    return 'Снимок неполный — менять маршруты по нему нельзя.'
+  }
+  return ''
+}
+
 export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer = 'routes', layerParams = {}, openLayer, closeLayer }) {
   const { busy, result, error, run } = useCommand(routerID)
   // Роль -- для кнопок HydraRoute Neo: запуск и остановка у владельца и админа,
@@ -354,7 +368,11 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
                   ? ` «${t.tunnelName}» сейчас не отвечает на проверку: порядок сменится сразу, а трафик пойдёт через него, как только связь восстановится.`
                   : ''),
             action: 'route_policy_promote',
-            args: { policy_name: t.policyName, tunnel_id: t.tunnelID },
+            args: {
+              policy_name: t.policyName,
+              tunnel_id: t.tunnelID,
+              ...(Array.isArray(t.expectedChain) && t.expectedChain.length ? { expected_chain: t.expectedChain } : {}),
+            },
             buttonLabel: 'Сделать главным',
             commandLabel: 'смена главного VPN-туннеля',
             asleep,
@@ -379,12 +397,8 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
   // Менять маршруты по неполной картине нельзя. Серая неактивная кнопка тут
   // не годится: она не объясняет, почему нельзя, -- поэтому кнопок просто
   // нет, а причина сказана словами ниже.
-  const canMutate =
-    Boolean(openSheet) &&
-    snapshot != null &&
-    !(snapshot.warnings?.length) &&
-    !snapshot.singbox_router?.enabled &&
-    !snapshot.awgm_route?.active
+  const blockReason = mutateBlockReason(snapshot)
+  const canMutate = Boolean(openSheet) && snapshot != null && !blockReason
 
   const transferSources = tunnels.filter((t) => canRebindTunnel(t) && rebindTargets(rows, t.id).length > 0)
   if (other && rebindTargets(rows, other.id).length > 0) transferSources.push(other)
@@ -492,14 +506,8 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
         </Section>
       )}
 
-      {snapshot && !canMutate && openSheet && (
-        <p class="admin-note">
-          {snapshot.singbox_router?.active || snapshot.singbox_router?.enabled
-            ? 'Маршрут выбирает sing-box — изменение правил на этом экране недоступно.'
-            : snapshot.awgm_route?.active || snapshot.awgm_route?.enabled
-              ? 'Маршрут выбирает AWGM Route (firc) — изменение правил на этом экране недоступно.'
-              : 'Снимок неполный — менять маршруты по нему нельзя.'}
-        </p>
+      {blockReason && openSheet && (
+        <p class="admin-note">{blockReason}</p>
       )}
 
       {/* Вопрос «а этот сайт куда?». Только чтение, поэтому виден и без

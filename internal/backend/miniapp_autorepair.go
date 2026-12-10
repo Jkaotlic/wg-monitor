@@ -499,6 +499,9 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 			if (found && cur.Enabled) || req.Policy != nil {
 				cur.UserID, cur.TunnelID, cur.Enabled = routerID, tid, false
 				if req.Policy != nil {
+					if found && cur.Provider == RepairProviderAwg3 && !miniappCanIssueAwg3(d, tg, routerID, miniappAutorepairPanelOf(cur.Option)) {
+						req.Policy.Reissue = cur.Policy == nil || cur.Policy.Reissue
+					}
 					cur.Policy = req.Policy
 				}
 				if err := repo.Put(cur); err != nil {
@@ -529,7 +532,12 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 				}
 				next.Provider, next.Option, next.AllowRelocate, next.UpdatedBy =
 					cur.Provider, cur.Option, cur.AllowRelocate, cur.UpdatedBy
-				if next.Policy != nil {
+				if next.Policy == nil {
+					if cur.Policy != nil {
+						cp := *cur.Policy
+						next.Policy = &cp
+					}
+				} else {
 					// Re-enabling an existing provider's issuance belongs to
 					// a person who can issue from that provider.
 					next.Policy.Reissue = cur.Policy == nil || cur.Policy.Reissue

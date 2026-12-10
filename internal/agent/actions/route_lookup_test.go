@@ -578,6 +578,9 @@ func TestRouteLookup_AWGMRouteActiveNote(t *testing.T) {
 		awgmRoute: &awgmgr.AWGMRouteStatus{Installed: true, Enabled: true, Active: true, Mode: "firc"},
 	}
 	res := lookupRoute("example.com", in, noExpand(t))
+	if res.Verdict != wire.LookupViaUnknown {
+		t.Fatalf("expected LookupViaUnknown when awgm-route is active, got %q", res.Verdict)
+	}
 	if !slices.Contains(res.Notes, "awgm_route_active") {
 		t.Fatalf("expected awgm_route_active note, got %+v", res.Notes)
 	}

@@ -455,7 +455,7 @@ func (p *Poller) tick(ctx context.Context) {
 			continue
 		}
 		check := p.lastKnownCheck(sh.UserID, sh.CheckName)
-		if unverified, _ := check.Details["unverified"].(bool); sh.CheckName == "dns" && unverified {
+		if unverified, _ := check.Details["unverified"].(bool); unverified {
 			continue
 		}
 		// The heartbeat watcher owns the first offline notice, including retries.

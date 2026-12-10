@@ -19,6 +19,7 @@ import { ExitIPSection, WANSection } from './SignalSections.jsx'
 import { PingCheckSection, InspectSection } from './CheckToolsSections.jsx'
 import { ExitCompareSection } from './ExitCompare.jsx'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
+import { currentStatusEvidence } from '../statusEvidence.js'
 import { EvidenceSummary } from '../components/EvidenceSummary.jsx'
 
 // Диагностика отвечает на вопрос «что из этого следует», а не «какая проверка
@@ -110,6 +111,7 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
   const rows = checkRows({ ...data, tunnelCounts })
   const tunnelsAlive = tunnelCounts.working
   const tunnelsUnchecked = tunnelCounts.unchecked
+  const liveEvidence = currentStatusEvidence(data.evidence, freshness.nowMs)
   const parsedReport = report.result?.status === 'ok' ? parseDiag(report.result.output) : null
   const runRecheck = () => recheck.run('force_recheck', {}, deadline).then((res) => { if (res?.status === 'ok') load() })
   const split = dnsSplitView(data.checks, { silent, agentVersion: data.router?.agent_version })
@@ -127,7 +129,7 @@ export function DiagTab({ routerID, asleep, isAdmin = false, openSheet }) {
         {rows.length} {pluralRu(rows.length, 'вопрос', 'вопроса', 'вопросов')} роутеру
         {age != null ? ` · последний отчёт ${agoText(age)}` : ''}
       </p>
-      <EvidenceSummary evidence={data.evidence} />
+      <EvidenceSummary evidence={liveEvidence} />
 
       <div class="stat-grid">
         <Stat

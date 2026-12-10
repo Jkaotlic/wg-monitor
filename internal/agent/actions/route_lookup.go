@@ -113,6 +113,11 @@ func lookupRoute(domain string, in routeInputs, expand func(tag string) ([]strin
 		res.Notes = []string{lookupNoteSingboxRouter}
 		return res
 	}
+	if in.awgmRoute != nil && in.awgmRoute.IsActive() {
+		res.Verdict = wire.LookupViaUnknown
+		res.Notes = []string{lookupNoteAWGMRoute}
+		return res
+	}
 
 	snap, env := routeSnapshotBase(in.hr, in.tunnels, in.routing, activeDefaultTunnelID(in.settings), in.policies, in.polIfaces, in.policiesUnknown)
 	// hr == nil -- состояние движка не прочиталось. Объявить его правила
@@ -195,9 +200,6 @@ func lookupRoute(domain string, in routeInputs, expand func(tag string) ([]strin
 			notes.add(lookupNoteIPRulesUnchecked)
 			break
 		}
-	}
-	if in.awgmRoute != nil && in.awgmRoute.IsActive() {
-		notes.add(lookupNoteAWGMRoute)
 	}
 
 	if len(res.Matches) == 0 {

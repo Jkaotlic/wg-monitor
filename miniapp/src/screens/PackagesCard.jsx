@@ -19,7 +19,7 @@ import {
 // Любой ответ агента несёт свежий статус -- карточка его и рисует.
 // canRun -- рисовать ли «Запустить сейчас» (по умолчанию -- как у задания):
 // экран «Свободное место» держит свою кнопку очистки и прячет эту.
-export function PackagesCard({ kind, routerID, asleep, canRun }) {
+export function PackagesCard({ kind, routerID, asleep, canRun, agentVersion = '' }) {
   const job = PACKAGE_JOBS[kind]
   const runnable = canRun ?? job.canRun
   const cmd = useCommand(routerID)
@@ -31,7 +31,7 @@ export function PackagesCard({ kind, routerID, asleep, canRun }) {
   const touched = useRef(false)
 
   function run(next) {
-    const action = packagesAction(kind, next)
+    const action = packagesAction(kind, next, agentVersion)
     if (!action || cmd.busy) return
     if (next === 'install' && !normalizeHHMM(time)) return
     setVerb(next)

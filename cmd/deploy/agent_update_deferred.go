@@ -110,6 +110,10 @@ def heartbeat_fresh(agent, now):
     age = (now - ts).total_seconds()
     return age <= FRESH_SECONDS and age >= -FUTURE_SKEW_SECONDS
 
+def record_enqueued(queue, name, cfg, now_unix):
+    cfg["enqueued_at_unix"] = now_unix
+    write_atomic(queue, name, (json.dumps(cfg, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode())
+
 def process_job(queue, name):
     cfg = json.loads(read_safe(queue, name))
     now_unix = int(time.time())
@@ -151,13 +155,21 @@ def process_job(queue, name):
         log("agent %s already has a recent pending enqueue" % nick)
         return
 
+    if (agent.get("pending_version") or "").strip() == target:
+        record_enqueued(queue, name, cfg, now_unix)
+        log("agent %s already has pending %s" % (nick, target))
+        return
+
     deploy_url = base + "/v1/wizard/agents/" + urllib.parse.quote(nick, safe="") + "/deploy"
-    status, _ = request_json("POST", deploy_url, token, {"target_version": target})
+    status, resp = request_json("POST", deploy_url, token, {"target_version": target})
+    if status == 409 and isinstance(resp, dict) and "deploy_pending" in str(resp.get("error", "")):
+        record_enqueued(queue, name, cfg, now_unix)
+        log("agent %s already has pending deploy (%s)" % (nick, resp.get("error", "")))
+        return
     if status != 202:
         log("deploy enqueue failed for %s status=%s" % (nick, status))
         return
-    cfg["enqueued_at_unix"] = now_unix
-    write_atomic(queue, name, (json.dumps(cfg, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode())
+    record_enqueued(queue, name, cfg, now_unix)
     log("enqueued self_update for %s -> %s" % (nick, target))
 
 def main():

@@ -815,3 +815,35 @@ func TestOpkgCronScript_ReusedPidOldLockTakenOver(t *testing.T) {
 		}
 	})
 }
+
+func TestParseDfOptOutput_BusyboxWrappedLine(t *testing.T) {
+	wrapped := "Filesystem           1K-blocks      Used Available Use% Mounted on\n/dev/sda1\n                       1000000    200000    800000  20% /opt\n"
+	free, total, err := parseDfOptOutput([]byte(wrapped))
+	if err != nil {
+		t.Fatalf("parseDfOptOutput wrapped: %v", err)
+	}
+	if free != 800000 || total != 1000000 {
+		t.Fatalf("got free=%d total=%d, want 800000 / 1000000", free, total)
+	}
+}
+
+func TestOpkgRunner_DeadPIDLockClearedBeforeTTL(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "opkg.lock")
+	// 99999999 is not a live process; even fresh mtime must be treated as abandoned.
+	if err := os.WriteFile(lockPath, []byte("pid=99999999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &OpkgRunner{
+		LockPath: lockPath,
+		LockTTL:  25 * time.Minute,
+	}
+	if _, _, held := r.lockHeldFresh(); held {
+		t.Fatal("fresh lock owned by dead PID should not block")
+	}
+	if err := r.releaseStaleLock(); err != nil {
+		t.Fatalf("releaseStaleLock: %v", err)
+	}
+	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
+		t.Fatalf("dead-PID lock was not removed: %v", err)
+	}
+}

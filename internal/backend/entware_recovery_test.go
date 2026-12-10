@@ -26,8 +26,8 @@ func TestEntwareRecoveryRequiresVerifiedRelayResultAndWorksForOldAgent(t *testin
 				if err := json.Unmarshal(body, &job); err != nil {
 					t.Fatal(err)
 				}
-				if job["terminal_password"] != nil || job["mode"] != "entware_recover" {
-					t.Error("root/terminal path used")
+				if job["terminal_password"] != nil || job["mode"] != "entware_recover" || job["require_public_panel"] != true {
+					t.Error("root/terminal path used or require_public_panel missing")
 				}
 				nonce := job["recovery_nonce"].(string)
 				line("secret arbitrary untrusted panel output")

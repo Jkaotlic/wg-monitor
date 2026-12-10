@@ -48,14 +48,15 @@ type scriptCommander struct {
 	policyChains ReportChains
 	lastSnapshot string
 
-	noBackup    bool                                       // в наборе только awg12
-	reserve     bool                                       // awg12 -- резерв: первым в цепочке стоит живой awg10
-	carrierDown bool                                       // вместе с reserve: первое звено awg10 тоже лежит
-	snapshot    string                                     // ответ route_status вместо обычного
-	extra       []wire.RoutePolicySummary                  // наборы правил сверх основного
-	silent      map[string]bool                            // действия, на которые роутер молчит
-	refuse      map[string]bool                            // действия, которым агент отказывает
-	on          map[string]func(c *scriptCommander, n int) // крючок на n-й вызов действия (под замком)
+	noBackup      bool                                       // в наборе только awg12
+	reserve       bool                                       // awg12 -- резерв: первым в цепочке стоит живой awg10
+	carrierDown   bool                                       // вместе с reserve: первое звено awg10 тоже лежит
+	snapshot      string                                     // ответ route_status вместо обычного
+	extra         []wire.RoutePolicySummary                  // наборы правил сверх основного
+	silent        map[string]bool                            // действия, на которые роутер молчит
+	refuse        map[string]bool                            // действия, которым агент отказывает
+	partialImport bool                                       // tunnel_import отвечает Status="partial"
+	on            map[string]func(c *scriptCommander, n int) // крючок на n-й вызов действия (под замком)
 }
 
 func newScript() *scriptCommander {
@@ -122,7 +123,11 @@ func (c *scriptCommander) AwaitResult(_ context.Context, _ int64, id string, _ t
 	case "check_direct":
 		out = exitDirect
 	}
-	return &wire.CommandResult{ID: id, Status: "ok", Output: out}, true
+	status := "ok"
+	if c.partialImport && action == "tunnel_import" {
+		status = "partial"
+	}
+	return &wire.CommandResult{ID: id, Status: status, Output: out}, true
 }
 
 func (c *scriptCommander) setReserve(v bool) {
@@ -2723,5 +2728,81 @@ func TestLadder_ProxyTunnelSkipsHandshake(t *testing.T) {
 	job, final := e.run(t, req)
 	if job.State != provision.StateSuccess || final.Kind != "done" {
 		t.Fatalf("state=%s hint=%q final=%+v", job.State, job.Hint, final)
+	}
+}
+
+func TestLadder_ProxyOldAgentRefusesFakeSuccess(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	fixOn(e.cmd, "tunnel_restart", 1, false)
+	req := ladderReq()
+	req.AgentVersion = "v0.46.0"
+	req.TunnelType = "vless"
+	job, final := e.run(t, req)
+	if job.State == provision.StateSuccess || final.Kind == "done" {
+		t.Fatalf("proxy tunnel <v0.47.0 must not claim success without exit probe: state=%s final=%+v", job.State, final)
+	}
+}
+
+func TestLadder_AllowsAWGMRouteAndIndividualRulesOutsidePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		snap wire.RouteSnapshot
+	}{
+		{
+			name: "awgm_route active",
+			snap: wire.RouteSnapshot{AWGMRoute: &wire.AWGMRouteStatus{Installed: true, Enabled: true, Active: true}},
+		},
+		{
+			name: "tunnel dns rules",
+			snap: wire.RouteSnapshot{Counts: map[string]wire.TunnelCounts{"awg12": {DNS: 2}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tunnelActiveOutsidePolicy(tc.snap, "awg12") {
+				t.Fatal("expected tunnelActiveOutsidePolicy == true")
+			}
+		})
+	}
+}
+
+func TestCommand_PartialTunnelImportAcceptedAndCtxCancelNotNoAnswer(t *testing.T) {
+	e := newLadder(t, nil)
+	e.cmd.partialImport = true
+	if _, err := e.d.command(context.Background(), 1, "tunnel_import", map[string]any{}); err != nil {
+		t.Fatalf("expected partial tunnel_import accepted, got %v", err)
+	}
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.d.command(cctx, 1, "route_status", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on canceled ctx, got %v", err)
+	}
+}
+
+func TestLadder_FailoverDropsExplicitlyRefusedMove(t *testing.T) {
+	e := newLadder(t, &Setting{Enabled: true})
+	d := e.d
+	e.cmd.refuse = map[string]bool{"route_policy_promote": true}
+	plan := policyPlan{
+		active: []wire.RoutePolicySummary{{
+			Name: "HydraRoute",
+			Interfaces: []wire.RoutePolicyInterface{
+				{Bind: "OpkgTun12", TunnelID: "awg12", Role: "active"},
+				{Bind: "OpkgTun13", TunnelID: "awg13", Role: "fallback"},
+			},
+		}},
+		chains: ReportChains{"hydraroute": {"awg12", "awg13"}},
+	}
+	req := ladderReq()
+	req.Nickname = "routed"
+	job := d.Store.Create(KindLinkRepair, req.Nickname, Steps())
+	var log []string
+	names := lineNames{broken: "awg12"}
+	d.failover(context.Background(), job.ID, req, "awg12", plan, &names, &log)
+	rec, found, err := d.loadMoved(req.Nickname, req.CheckName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found && len(rec.Moves) != 0 {
+		t.Fatalf("explicitly refused move should be dropped from rec.Moves, got %+v", rec.Moves)
 	}
 }

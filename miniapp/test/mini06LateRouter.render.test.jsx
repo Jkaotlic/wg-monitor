@@ -18,7 +18,7 @@ const BEFORE = [{ check_name: 'dns_split', ts: '2025-09-11T14:00:00Z', details: 
 vi.mock('../src/api.js', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchRouter: () => new Promise((resolve, reject) => mocks.fetches.push({ resolve, reject })),
-  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.66.10-rc4' }),
+  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.68.0' }),
   fetchRouterChecks: () => Promise.resolve({ checks: mocks.calls++ === 0 ? BEFORE : mocks.after, tunnels: [] }),
 }))
 vi.mock('../src/useCommand.js', async () => {

@@ -165,16 +165,17 @@ func miniappProvisionHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		jobID, version, serr := startProvisionInstall(r.Context(), d, provisionInstallCoreParams{
-			Nickname:     nickname,
-			AgentKind:    agentKind,
-			AWGMURL:      awgmURL,
-			AWGMAuth:     awgmAuth,
-			RootPassword: req.RootPassword,
-			AWGMLogin:    strings.TrimSpace(req.AWGMLogin),
-			AWGMPassword: req.AWGMPassword,
-			AWGMAPIKey:   req.AWGMAPIKey,
-			Version:      miniappAgentVersionOrServer(req.Version),
-			Existing:     existing,
+			Nickname:           nickname,
+			AgentKind:          agentKind,
+			AWGMURL:            awgmURL,
+			AWGMAuth:           awgmAuth,
+			RootPassword:       req.RootPassword,
+			AWGMLogin:          strings.TrimSpace(req.AWGMLogin),
+			AWGMPassword:       req.AWGMPassword,
+			AWGMAPIKey:         req.AWGMAPIKey,
+			Version:            miniappAgentVersionOrServer(req.Version),
+			RequirePublicPanel: true,
+			Existing:           existing,
 			// Строки нового роутера до коммита токена нет -- пароль root для
 			// авто-оживления сохраняется там же, где она появляется.
 			AfterCommit: func(userID int64) {

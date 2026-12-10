@@ -73,7 +73,13 @@ func AutoRepairHint(database *db.DB) func(userID int64, checkName string) bool {
 			return false
 		}
 		s, found, err := database.TunnelRepairSettings().Get(userID, tid)
-		return err == nil && found && s.Enabled
+		if err != nil || !found || !s.Enabled {
+			return false
+		}
+		if s.Policy == nil {
+			return true
+		}
+		return s.Policy.Restart || s.Policy.Reissue
 	}
 }
 

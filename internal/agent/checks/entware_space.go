@@ -73,15 +73,17 @@ func (e *EntwareSpaceCheck) Run(ctx context.Context, _ Deps) wire.Check {
 
 	out, err := execFn(ctx, "df", "-k", "/opt")
 	if err != nil {
-		chk := OK("entware_space", now, map[string]any{"unavailable": true})
-		e.store(now, chk)
-		return chk
+		return Unverified("entware_space", now, "df /opt unavailable", map[string]any{
+			"unavailable": true,
+			"error":       err.Error(),
+		})
 	}
 	freeKB, totalKB, err := parseDfOptKB(out)
 	if err != nil {
-		chk := OK("entware_space", now, map[string]any{"unavailable": true})
-		e.store(now, chk)
-		return chk
+		return Unverified("entware_space", now, "df /opt unavailable", map[string]any{
+			"unavailable": true,
+			"error":       err.Error(),
+		})
 	}
 
 	freePct := int64(0)

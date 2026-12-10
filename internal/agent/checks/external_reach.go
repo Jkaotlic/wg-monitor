@@ -65,9 +65,10 @@ func (c ExternalReachCheck) Run(ctx context.Context, _ Deps) wire.Check {
 	}
 
 	type result struct {
-		ok     bool
-		err    string
-		status int // HTTP status when a response arrived; 0 on transport error
+		ok           bool
+		inconclusive bool
+		err          string
+		status       int // HTTP status when a response arrived; 0 on transport error
 	}
 	results := make([]result, len(c.Targets))
 	var wg sync.WaitGroup
@@ -85,6 +86,10 @@ func (c ExternalReachCheck) Run(ctx context.Context, _ Deps) wire.Check {
 			req.Header.Set("User-Agent", "wg-monitor/external-reach")
 			resp, err := httpc.Do(req)
 			if err != nil {
+				if probeInconclusive(ctx, err) {
+					results[i] = result{inconclusive: true, err: err.Error()}
+					return
+				}
 				results[i] = result{ok: false, err: err.Error()}
 				return
 			}
@@ -116,9 +121,12 @@ func (c ExternalReachCheck) Run(ctx context.Context, _ Deps) wire.Check {
 	var failed []map[string]any
 	var degraded []map[string]any
 	var okNames []string
+	inconclusiveCount := 0
 	for i, r := range results {
 		t := c.Targets[i]
 		switch {
+		case r.inconclusive:
+			inconclusiveCount++
 		case !r.ok:
 			failed = append(failed, map[string]any{
 				"name": t.Name,
@@ -140,6 +148,9 @@ func (c ExternalReachCheck) Run(ctx context.Context, _ Deps) wire.Check {
 		"targets_ok":     okNames,
 		"threshold":      threshold,
 	}
+	if inconclusiveCount > 0 {
+		details["inconclusive_count"] = inconclusiveCount
+	}
 	if len(degraded) > 0 {
 		details["targets_degraded"] = degraded
 	}
@@ -150,6 +161,9 @@ func (c ExternalReachCheck) Run(ctx context.Context, _ Deps) wire.Check {
 		return Fail(c.Name(), start,
 			fmt.Sprintf("%d/%d targets unreachable", len(failed), len(c.Targets)),
 			details)
+	}
+	if inconclusiveCount > 0 && (len(failed)+inconclusiveCount >= threshold || len(failed)+len(okNames)+len(degraded) == 0) {
+		return Unverified(c.Name(), start, "check timed out before enough probes completed", details)
 	}
 	return OK(c.Name(), start, details)
 }

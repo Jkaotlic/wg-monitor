@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,5 +238,54 @@ func TestReadActiveDNSVia_OverrideOtherReturnsNoDNSProxyAndErrorKeepsEngine(t *t
 	}
 	if errEng.Engine != "override_other" {
 		t.Fatalf("engine after ndmc error = %+v, want preserved override_other", errEng)
+	}
+}
+
+func TestRunningConfigCache_CoalescesConcurrentReadsAndInvalidates(t *testing.T) {
+	var reads atomic.Int32
+	c := newRunningConfigCache(5*time.Second, func(context.Context) ([]keenetic.DNSEndpoint, checks.DNSEngineInfo, error) {
+		reads.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		return []keenetic.DNSEndpoint{{Type: "dot", Host: "1.1.1.1", Port: 853}}, checks.DNSEngineInfo{Engine: "keenetic"}, nil
+	})
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			eps, eng, err := c.get(context.Background())
+			if err != nil || len(eps) != 1 || eng.Engine != "keenetic" {
+				t.Errorf("unexpected result: eps=%+v eng=%+v err=%v", eps, eng, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if reads.Load() != 1 {
+		t.Fatalf("expected 1 coalesced read, got %d", reads.Load())
+	}
+	c.Invalidate()
+	if _, _, err := c.get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 2 {
+		t.Fatalf("expected read after Invalidate, got %d", reads.Load())
+	}
+}
+
+func TestReadActiveDNSVia_ErrorClearsStaleGroups(t *testing.T) {
+	prev := checks.DNSEngineInfo{
+		Engine:       "hrdns",
+		HRDNSRunning: true,
+		Groups:       []hrdns.GroupSummary{{Name: "vpn", Interface: "nwg0"}},
+	}
+	old := lastDNSEngine.Swap(&prev)
+	defer lastDNSEngine.Store(old)
+
+	_, eng, err := readActiveDNSVia(context.Background(), failingCmdRunner{err: errors.New("ndmc down")}, nil)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if eng.Engine != "hrdns" || len(eng.Groups) != 0 {
+		t.Fatalf("expected Engine preserved without stale Groups, got %+v", eng)
 	}
 }

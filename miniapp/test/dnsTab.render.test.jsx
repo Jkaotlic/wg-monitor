@@ -205,6 +205,28 @@ describe('DNSTab: раздельный DNS, RKN-вердикты и эталон
 
     cleanup(root)
   })
+
+  it('показывает unverified предупреждение и ошибки dns и dns_ru без endpoints_detail', async () => {
+    mocks.checks = {
+      checks: [
+        { check_name: 'dns', status: 'unknown', details: { unverified: true, error: 'HydraRoute DNS не запущен' } },
+        { check_name: 'dns_ru', status: 'fail', details: { error: 'российские серверы DNS не отвечают' } },
+      ],
+    }
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    await act(async () => {
+      render(<DNSTab routerID={2} routerName="Дача" asleep={false} isAdmin={false} openSheet={() => {}} />, root)
+    })
+    await flush()
+    await flush()
+
+    expect(root.querySelector('.status-strip').textContent).toContain('Есть проблемы с DNS')
+    expect(root.textContent).toContain('HydraRoute DNS не запущен')
+    expect(root.textContent).toContain('Русские DNS-апстримы: российские серверы DNS не отвечают')
+
+    cleanup(root)
+  })
 })
 
 describe('Header & ManageTab: Парк в шапке и диагностика из Настроек', () => {

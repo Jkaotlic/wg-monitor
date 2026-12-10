@@ -2,9 +2,11 @@ package callbacks
 
 import (
 	"context"
+	"strings"
+	"testing"
+
 	"github.com/Jkaotlic/wg-monitor/internal/backend/provision"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/tg"
-	"testing"
 )
 
 type recoveryFake struct{ calls int }
@@ -33,5 +35,13 @@ func TestEntwareRecoverRequiresAdminDMConfirmation(t *testing.T) {
 	r.HandleCallback(context.Background(), q)
 	if ops.calls != 1 {
 		t.Fatalf("confirmation used %d times", ops.calls)
+	}
+	key := "entware-confirm:" + strings.TrimPrefix(data, "ewrec:")
+	if v, err := d.KV().Get(key); err != nil || v != "" {
+		t.Fatalf("entware confirm key should be deleted after use: v=%q err=%v", v, err)
+	}
+	var cnt int
+	if err := d.SQL().QueryRow(`SELECT count(*) FROM tg_state WHERE key = ?`, key).Scan(&cnt); err != nil || cnt != 0 {
+		t.Fatalf("expected tg_state row deleted, count=%d err=%v", cnt, err)
 	}
 }

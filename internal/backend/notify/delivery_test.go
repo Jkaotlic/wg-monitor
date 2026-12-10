@@ -243,3 +243,18 @@ func TestOlderRepairRetryCannotOverwriteNewResult(t *testing.T) {
 	}
 	t.Fatal("owner's repair card was never edited")
 }
+
+func TestEditNoticeWithEmptyBaseFallsBackToSendWithoutBlankingCard(t *testing.T) {
+	ctx := context.Background()
+	d, router := threadSetup(t)
+	now := time.Now().UTC()
+	sender := &threadTG{}
+	r := newTestRepairs(d, sender, fakeTexts{"", alertKB(), false}, func() time.Time { return now })
+	r.Begin(ctx, router, threadCheck).Done(ctx, "VPN восстановлен")
+	if len(sender.edits) != 0 {
+		t.Fatalf("editMessageText called with empty base: %+v", sender.edits)
+	}
+	if len(sender.sends) != 2 || !strings.Contains(sender.sends[0].text, "VPN восстановлен") || !strings.Contains(sender.sends[1].text, "VPN восстановлен") {
+		t.Fatalf("expected fallback sends to both recipients with repair outcome, got sends=%+v", sender.sends)
+	}
+}

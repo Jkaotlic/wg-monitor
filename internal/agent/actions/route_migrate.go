@@ -114,6 +114,9 @@ func prepareRouteMigrate(ctx context.Context, c *awgmgr.Client, req wire.RouteMi
 	if sb, sberr := c.EffectiveSingboxRouter(ctx); sberr == nil && sb != nil && sb.Active {
 		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate: router routes via sing-box (deviceMode %q) — HR-Neo routes do not take effect here", sb.DeviceMode)
 	}
+	if ar, arErr := c.AWGMRouteStatus(ctx); arErr == nil && ar != nil && ar.IsActive() {
+		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate: router routes via awgm-route (mode %q) — HR-Neo routes do not take effect here", ar.Mode)
+	}
 	hrActive, err := hrNeoAPIActive(ctx, c)
 	if err != nil {
 		return wire.RouteMigratePlan{}, awgmgr.StaticRoute{}, routeEndpoint{}, fmt.Errorf("route_migrate_plan: %w", err)

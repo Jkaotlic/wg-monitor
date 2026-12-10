@@ -112,6 +112,26 @@ func TestMiniappPingcheckToggleResolvesTunnelAndKeepsChoice(t *testing.T) {
 	}
 }
 
+func TestMiniappPingcheckToggleAllowsTunnelWithoutNDMSName(t *testing.T) {
+	d, ownedID, _, telegramUserID := seedMiniappFleet(t)
+	seedMiniappTunnelEvent(t, d, ownedID, "Proxy0", "")
+	sink := &dashboardActionSink{}
+	h := NewMux(Deps{DB: d, TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999, CommandSink: sink})
+
+	rec := postMiniappCommand(t, h, ownedID, telegramUserID,
+		`{"action":"pingcheck_toggle","args":{"tunnel_id":"Proxy0","enable":false}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("want 202, got %d: %s", rec.Code, rec.Body.String())
+	}
+	args := sink.enqueued[0].Args
+	if args["tunnel_id"] != "Proxy0" || args["enable"] != false {
+		t.Fatalf("args = %+v", args)
+	}
+	if _, hasNDMS := args["ndms_name"]; hasNDMS {
+		t.Fatalf("unexpected ndms_name for proxy/opkg tunnel: %+v", args)
+	}
+}
+
 // Фаза F: обмен по туннелю. tunnel_id тот же самый -- разрешается из событий
 // этого роутера; period -- выбор человека, единственное, что едет от клиента.
 func TestMiniappTunnelTrafficResolvesTunnelAndKeepsPeriod(t *testing.T) {

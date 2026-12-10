@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/tg"
 )
 
@@ -149,10 +150,21 @@ func silenceQuery(from, chat, uid int64) *tg.CallbackQuery {
 	}
 }
 
+func seedHardCheck(t *testing.T, d *db.DB, uid int64, checkName string) {
+	t.Helper()
+	hs := time.Now().Add(-time.Minute).UTC()
+	if err := d.State().Save(uid, checkName, db.IncidentState{
+		UserID: uid, CheckName: checkName, CurrentStatus: "hard", ConsecutiveFails: 3, HardSince: &hs,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Решение 3: право «Тише на час» -- по роли на роутере, а не по привязке
 // владельца. Оператор роутера без владельца глушит тревогу из своей лички.
 func TestSilence_OperatorOfOwnerlessRouter(t *testing.T) {
 	d, uid := newTestDB(t)
+	seedHardCheck(t, d, uid, "awg_handshake")
 	if err := d.RouterOperators().Add(uid, 200, 42); err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +185,7 @@ func TestSilence_OperatorOfOwnerlessRouter(t *testing.T) {
 func TestSilence_OwnerAndAdminAllowed(t *testing.T) {
 	for _, from := range []int64{100, 42} {
 		d, uid := newTestDB(t)
+		seedHardCheck(t, d, uid, "awg_handshake")
 		_ = d.Users().SetTelegramUserID(uid, 100)
 		f := &fakeRouterTG{}
 		NewRouter(d, f, Config{AdminUserID: 42}).HandleCallback(context.Background(), silenceQuery(from, from, uid))
@@ -199,6 +212,30 @@ func TestSilence_StrangerAndUnknownRouterRejected(t *testing.T) {
 	}
 	if len(f.answers) != 2 || f.answers[0] != "это не твой роутер" || f.answers[1] != "Ошибка: роутер не найден" || len(f.edits) != 0 {
 		t.Fatalf("answers=%q edits=%q", f.answers, f.edits)
+	}
+}
+
+func TestSilence_NonHardRejectedAndNilCallbackSafe(t *testing.T) {
+	d, uid := newTestDB(t)
+	_ = d.Users().SetTelegramUserID(uid, 100)
+	if err := d.State().Save(uid, "awg_handshake", db.IncidentState{
+		UserID: uid, CheckName: "awg_handshake", CurrentStatus: "ok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRouterTG{}
+	r := NewRouter(d, f, Config{AdminUserID: 42})
+	r.HandleCallback(context.Background(), nil) // must not panic
+	r.HandleCallback(context.Background(), silenceQuery(100, 100, uid))
+	st, err := d.State().Get(uid, "awg_handshake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.SilencedUntil != nil {
+		t.Fatalf("non-hard check should not be silenced: %+v", st)
+	}
+	if len(f.answers) != 1 || !strings.Contains(f.answers[0], "не активна") {
+		t.Fatalf("expected non-active error toast, got %q", f.answers)
 	}
 }
 
@@ -261,6 +298,7 @@ func TestParse_OnlySilence(t *testing.T) {
 func TestSilence_LineNamesWhoPressed(t *testing.T) {
 	for from, want := range map[int64]string{100: "(владелец)", 200: "(оператор)", 42: "(админ)"} {
 		d, uid := newTestDB(t)
+		seedHardCheck(t, d, uid, "awg_handshake")
 		_ = d.Users().SetTelegramUserID(uid, 100)
 		if err := d.RouterOperators().Add(uid, 200, 42); err != nil {
 			t.Fatal(err)

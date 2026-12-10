@@ -54,6 +54,8 @@ var spoofIPs = map[string]struct{}{
 type DNS struct {
 	Endpoints        []keenetic.DNSEndpoint
 	EndpointProvider func(context.Context) ([]keenetic.DNSEndpoint, error)
+	EngineProvider   func(context.Context) DNSEngineInfo
+	LocalProbe       func(ctx context.Context, server, name string) error
 	TestDomain       string
 	FailThreshold    int
 	IfaceDialFn      func(iface string) *net.Dialer
@@ -109,15 +111,73 @@ func (c DNS) Run(ctx context.Context, _ Deps) wire.Check {
 		}
 	}
 
+	var eng DNSEngineInfo
+	if c.EngineProvider != nil {
+		eng = c.EngineProvider(ctx)
+	}
+	if eng.Engine == "hrdns" && !eng.HRDNSRunning {
+		return Fail(c.Name(), start, "hrdns (HydraRoute DNS) is not running while opkg dns-override is active", map[string]any{
+			"engine":        "hrdns",
+			"hrdns_running": false,
+			"reason":        "hrdns_not_running",
+			"endpoints":     len(endpoints),
+		})
+	}
+
 	if len(endpoints) == 0 {
+		if endpointProviderErr != nil {
+			details := map[string]any{
+				"endpoints": 0, "note": "no DNS endpoints discovered/configured",
+				"discovery_error": redact.DoHText(endpointProviderErr.Error()),
+			}
+			if eng.Engine != "" {
+				details["engine"] = eng.Engine
+			}
+			// CHK-02: настройки не прочитались -- проверять было нечего, и
+			// «ok» тут было бы неправдой.
+			return Unverified(c.Name(), start, "dns endpoints could not be read", details)
+		}
+		if eng.Engine == "override_other" {
+			domain := strings.TrimSpace(c.TestDomain)
+			if domain == "" {
+				domain = "example.com"
+			}
+			localProbe := c.LocalProbe
+			if localProbe == nil {
+				timeout := c.PerProbeTimeout
+				localProbe = func(pctx context.Context, server, name string) error {
+					_, perr := ProbePlainDNS(pctx, server, dnsFQDN(name), nil, timeout)
+					return perr
+				}
+			}
+			perr := localProbe(ctx, localResolver, domain)
+			details := map[string]any{
+				"engine":         "override_other",
+				"local_resolver": localResolver,
+				"endpoints":      1,
+			}
+			switch {
+			case perr == nil || ServerAnswered(perr):
+				details["local_ok"] = true
+				details["failed_count"] = 0
+				return OK(c.Name(), start, details)
+			case probeInconclusive(ctx, perr):
+				details["local_ok"] = false
+				return Unverified(c.Name(), start, "local DNS override probe timed out", details)
+			default:
+				details["local_ok"] = false
+				details["failed_count"] = 1
+				details["local_err"] = perr.Error()
+				return Fail(c.Name(), start,
+					fmt.Sprintf("local DNS (%s) unreachable under opkg dns-override: %v", localResolver, perr),
+					details)
+			}
+		}
 		details := map[string]any{
 			"endpoints": 0, "note": "no DNS endpoints discovered/configured",
 		}
-		if endpointProviderErr != nil {
-			// CHK-02: настройки не прочитались -- проверять было нечего, и
-			// «ok» тут было бы неправдой.
-			details["discovery_error"] = redact.DoHText(endpointProviderErr.Error())
-			return Unverified(c.Name(), start, "dns endpoints could not be read", details)
+		if eng.Engine != "" {
+			details["engine"] = eng.Engine
 		}
 		return OK(c.Name(), start, details)
 	}
@@ -255,6 +315,9 @@ func (c DNS) Run(ctx context.Context, _ Deps) wire.Check {
 	if endpointProviderErr != nil {
 		details["discovery_error"] = redact.DoHText(endpointProviderErr.Error())
 	}
+	if eng.Engine != "" {
+		details["engine"] = eng.Engine
+	}
 	if probed == 0 {
 		// Все адреса пропущены (нет интерфейса, проверка не успела) --
 		// ни один резолвер не опрошен, «ok» было бы неправдой (CHK-02).
@@ -352,22 +415,55 @@ func (c DNS) PrepareProbe(ctx context.Context) func(context.Context, keenetic.DN
 	}
 }
 
+func (c DNS) dialerFor(ep keenetic.DNSEndpoint) *net.Dialer {
+	if linuxIface := c.resolveIface(ep.NDMSName); linuxIface != "" && c.IfaceDialFn != nil {
+		return c.IfaceDialFn(linuxIface)
+	}
+	return nil
+}
+
+func (c DNS) httpClientFor(ep keenetic.DNSEndpoint, base *http.Client) (*http.Client, func()) {
+	d := c.dialerFor(ep)
+	if d == nil {
+		return base, func() {}
+	}
+	var tr *http.Transport
+	if base != nil {
+		if bt, ok := base.Transport.(*http.Transport); ok && bt != nil {
+			tr = bt.Clone()
+		}
+	}
+	if tr == nil {
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+			tr = dt.Clone()
+		} else {
+			tr = &http.Transport{}
+		}
+	}
+	tr.DialContext = d.DialContext
+	tr.Proxy = nil
+	tr.DisableKeepAlives = true
+	var timeout time.Duration
+	if base != nil {
+		timeout = base.Timeout
+	}
+	return &http.Client{Transport: tr, Timeout: timeout}, tr.CloseIdleConnections
+}
+
 // probeOne runs the basic reachability A-query for `domain` over `ep`.
 func (c DNS) probeOne(ctx context.Context, ep keenetic.DNSEndpoint, domain string, httpc *http.Client) error {
 	switch ep.Type {
 	case "plain":
-		var dialer *net.Dialer
-		if linuxIface := c.resolveIface(ep.NDMSName); linuxIface != "" && c.IfaceDialFn != nil {
-			dialer = c.IfaceDialFn(linuxIface)
-		}
-		_, err := ProbePlainDNS(ctx, net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port)), dnsFQDN(domain), dialer, c.PerProbeTimeout)
+		_, err := ProbePlainDNS(ctx, net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port)), dnsFQDN(domain), c.dialerFor(ep), c.PerProbeTimeout)
 		return err
 	case "doh":
-		_, err := ProbeDoH(ctx, ep.URL, domain, httpc, c.PerProbeTimeout)
+		client, closeIdle := c.httpClientFor(ep, httpc)
+		defer closeIdle()
+		_, err := ProbeDoH(ctx, ep.URL, domain, client, c.PerProbeTimeout)
 		return err
 	case "dot":
 		addr, sni := dotTarget(ep)
-		_, err := ProbeDoT(ctx, addr, sni, domain, c.TLSConfig, c.PerProbeTimeout)
+		_, err := ProbeDoTWithDialer(ctx, addr, sni, domain, c.TLSConfig, c.dialerFor(ep), c.PerProbeTimeout)
 		return err
 	default:
 		return fmt.Errorf("unknown transport %q", ep.Type)
@@ -379,11 +475,7 @@ func (c DNS) probeOne(ctx context.Context, ep keenetic.DNSEndpoint, domain strin
 func (c DNS) resolveIPs(ctx context.Context, ep keenetic.DNSEndpoint, domain string, httpc *http.Client) ([]string, error) {
 	switch ep.Type {
 	case "plain":
-		var dialer *net.Dialer
-		if linuxIface := c.resolveIface(ep.NDMSName); linuxIface != "" && c.IfaceDialFn != nil {
-			dialer = c.IfaceDialFn(linuxIface)
-		}
-		ips, err := ProbePlainDNS(ctx, net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port)), dnsFQDN(domain), dialer, c.PerProbeTimeout)
+		ips, err := ProbePlainDNS(ctx, net.JoinHostPort(strings.Trim(ep.Host, "[]"), strconv.Itoa(ep.Port)), dnsFQDN(domain), c.dialerFor(ep), c.PerProbeTimeout)
 		if err != nil {
 			return nil, err
 		}
@@ -393,12 +485,14 @@ func (c DNS) resolveIPs(ctx context.Context, ep keenetic.DNSEndpoint, domain str
 		}
 		return out, nil
 	case "doh":
-		return ProbeDoH(ctx, ep.URL, domain, httpc, c.PerProbeTimeout)
+		client, closeIdle := c.httpClientFor(ep, httpc)
+		defer closeIdle()
+		return ProbeDoH(ctx, ep.URL, domain, client, c.PerProbeTimeout)
 	case "dot":
 		// Without this branch a reachable DoT upstream would error here and be
 		// scored RKN-"suspect" — a false alarm moved, not removed.
 		addr, sni := dotTarget(ep)
-		return ProbeDoT(ctx, addr, sni, domain, c.TLSConfig, c.PerProbeTimeout)
+		return ProbeDoTWithDialer(ctx, addr, sni, domain, c.TLSConfig, c.dialerFor(ep), c.PerProbeTimeout)
 	default:
 		return nil, fmt.Errorf("transport %q not supported for RKN probe", ep.Type)
 	}

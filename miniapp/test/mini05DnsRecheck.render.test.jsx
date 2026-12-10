@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({ checksCalls: 0, answers: {}, errors: {} }))
 
 vi.mock('../src/api.js', async (importOriginal) => ({
   ...(await importOriginal()),
-  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.66.10-rc4' }),
+  fetchRouterSettings: () => Promise.resolve({ role: 'admin', agent_version: 'v0.68.0' }),
   fetchRouterChecks: () => {
     mocks.checksCalls++
     return Promise.resolve({ checks: [], tunnels: [] })

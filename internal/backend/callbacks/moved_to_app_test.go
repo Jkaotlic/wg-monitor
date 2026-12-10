@@ -45,7 +45,7 @@ func TestConfDocumentIsDeletedAndAnswered(t *testing.T) {
 			if !ok || kb.InlineKeyboard[0][0].WebApp == nil || kb.InlineKeyboard[0][0].WebApp.URL != "https://wgmon.example.com/miniapp/" {
 				t.Fatalf("кнопка: %+v", f.rkSends[0].markup)
 			}
-			if text := f.rkSends[0].text; !strings.Contains(text, "в приложении") || !strings.Contains(text, "Файл удалён") {
+			if text := f.rkSends[0].text; !strings.Contains(text, "в приложении") || !strings.Contains(text, "Новый VPN-туннель") || !strings.Contains(text, "Загрузить .conf") || !strings.Contains(text, "Файл удалён") {
 				t.Fatalf("ответ: %q", text)
 			}
 		})

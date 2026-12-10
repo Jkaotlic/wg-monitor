@@ -851,3 +851,29 @@ func TestMiniappFleetWatchdogMaybeDeliveredSeparateFromErrors(t *testing.T) {
 		t.Fatalf("«могло дойти» попало в последнюю ошибку: %s", body)
 	}
 }
+
+func TestMiniappFleetBackendUpdateAvailableUsesReleaseTagOrder(t *testing.T) {
+	old := serverVersion
+	t.Cleanup(func() { SetVersion(old) })
+
+	for _, tc := range []struct {
+		name   string
+		server string
+		latest string
+		want   bool
+	}{
+		{name: "stable supersedes rc", server: "v0.70.3-rc1", latest: "v0.70.3", want: true},
+		{name: "rc does not supersede stable", server: "v0.70.3", latest: "v0.70.3-rc1", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			SetVersion(tc.server)
+			stubLatestVersion(t, tc.latest)
+			d, _, _, _ := seedMiniappFleet(t)
+			h := NewMux(Deps{DB: d, TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999})
+			got := fleetResponse(t, fleetRequest(t, h, 999))
+			if got.Backend.UpdateAvailable != tc.want {
+				t.Fatalf("server=%q latest=%q: UpdateAvailable=%v, want %v", tc.server, tc.latest, got.Backend.UpdateAvailable, tc.want)
+			}
+		})
+	}
+}

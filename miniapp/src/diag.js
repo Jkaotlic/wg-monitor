@@ -395,6 +395,19 @@ export function checkRows({ checks = [], tunnels = [], tunnelCounts = null, inci
       })
       continue
     }
+    if (c.check_name === 'entware_space') {
+      const answer = silent ? 'не знаем' : c.status === 'fail' ? 'мало' : c.details?.low === true ? 'заканчивается' : c.status === 'ok' ? 'хватает' : 'нет'
+      const tone = silent ? 'muted' : c.status === 'fail' ? 'danger' : c.details?.low === true ? 'warn' : c.status === 'ok' ? 'ok' : 'danger'
+      rows.push({
+        key: c.check_name,
+        title: checkLabel(c.check_name),
+        code: c.check_name,
+        answer,
+        tone,
+        value: measuredAt(c.ts, clock),
+      })
+      continue
+    }
     rows.push({
       key: c.check_name,
       title: checkLabel(c.check_name),

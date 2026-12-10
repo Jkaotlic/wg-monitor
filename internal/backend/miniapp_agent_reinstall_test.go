@@ -85,8 +85,8 @@ func TestMiniappAgentReinstallStartsJob(t *testing.T) {
 	if err := json.Unmarshal(env.relay.capturedJobJSON(), &captured); err != nil {
 		t.Fatal(err)
 	}
-	if captured.TerminalPassword != miniappReviveRoot || captured.BaseURL != "https://panel.example.com" {
-		t.Fatalf("задание relay: base=%q", captured.BaseURL)
+	if captured.TerminalPassword != miniappReviveRoot || captured.BaseURL != "https://panel.example.com" || !captured.RequirePublicPanel {
+		t.Fatalf("задание relay: base=%q require_public_panel=%v", captured.BaseURL, captured.RequirePublicPanel)
 	}
 	assertNoReviveSecrets(t, "ответ", rec.Body.String())
 	assertNoReviveSecrets(t, "журнал", env.logs.String())
@@ -137,8 +137,8 @@ func TestMiniappAgentRepoint(t *testing.T) {
 	if err := json.Unmarshal(env.relay.capturedJobJSON(), &captured); err != nil {
 		t.Fatal(err)
 	}
-	if captured.TerminalPassword != miniappReviveRoot || !strings.Contains(captured.BootstrapScript, "'https://other.example.com'") {
-		t.Fatalf("скрипт не на новый адрес")
+	if captured.TerminalPassword != miniappReviveRoot || !captured.RequirePublicPanel || !strings.Contains(captured.BootstrapScript, "'https://other.example.com'") {
+		t.Fatalf("скрипт/guard не на новый адрес: require_public_panel=%v", captured.RequirePublicPanel)
 	}
 	assertNoReviveSecrets(t, "ответ", rec.Body.String())
 	assertNoReviveSecrets(t, "журнал", env.logs.String())

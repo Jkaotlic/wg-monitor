@@ -76,8 +76,12 @@ export function carrierLine({ traffic, tunnels }) {
 // Жив ли VPN-туннель -- по слову САМОГО РОУТЕРА (run_state), а не по вердикту
 // проверки: `status` в проекции несёт «ok|fail» конечного автомата, и путать
 // их значит рисовать зелёную ветку там, где VPN-туннель остановлен.
+export function isRunningState(state) {
+  return state === 'running' || state === 'up'
+}
+
 function isRunning(t) {
-  return t?.run_state === 'running' || t?.run_state === 'up'
+  return isRunningState(t?.run_state)
 }
 
 // Годен ли VPN-туннель нести трафик: поднят, проверка не провалена и тревоги

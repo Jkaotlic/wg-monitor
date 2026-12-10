@@ -73,23 +73,41 @@ func DNSOpen(ctx context.Context, exec ExecFunc, domain string) (status, output 
 		return "err", b.String()
 	}
 
-	addr := addrs[0]
-	conn, dialErr := dialDNSOpen(ctx, net.JoinHostPort(addr, "443"))
-	if dialErr != nil {
-		return "partial", fmt.Sprintf(
-			"Имя %s разрешилось в %s, но сайт не открыл соединение на 443.\nОшибка: %v\n\n"+
-				"Имя работает — дело в маршруте или блокировке, а не в DNS.\n",
-			domain, addr, dialErr)
+	const maxDNSOpenDialAddrs = 4
+	limit := len(addrs)
+	if limit > maxDNSOpenDialAddrs {
+		limit = maxDNSOpenDialAddrs
 	}
-	_ = conn.Close()
-	return "ok", fmt.Sprintf("Имя %s разрешилось в %s, сайт открылся (TCP 443).\n", domain, addr)
+	var lastAddr string
+	var lastErr error
+	for _, addr := range addrs[:limit] {
+		if ctx.Err() != nil {
+			if lastErr == nil {
+				lastAddr = addr
+				lastErr = ctx.Err()
+			}
+			break
+		}
+		conn, dialErr := dialDNSOpen(ctx, net.JoinHostPort(addr, "443"))
+		if dialErr == nil {
+			_ = conn.Close()
+			return "ok", fmt.Sprintf("Имя %s разрешилось в %s, сайт открылся (TCP 443).\n", domain, addr)
+		}
+		lastAddr = addr
+		lastErr = dialErr
+	}
+	return "partial", fmt.Sprintf(
+		"Имя %s разрешилось в %s, но сайт не открыл соединение на 443.\nОшибка: %v\n\n"+
+			"Имя работает — дело в маршруте или блокировке, а не в DNS.\n",
+		domain, lastAddr, lastErr)
 }
 
-// parseNslookupAddrs достаёт адреса из вывода nslookup. Первым там идёт сам
-// сервер (петля), поэтому петлевые адреса пропускаем: иначе проверка радостно
-// открывала бы сама себя.
+// parseNslookupAddrs достаёт адреса из вывода nslookup (сначала IPv4, затем
+// IPv6, без повторов). Первым там идёт сам сервер (петля), поэтому петлевые
+// адреса пропускаем: иначе проверка радостно открывала бы сама себя.
 func parseNslookupAddrs(out string) []string {
-	var addrs []string
+	var v4, v6 []string
+	seen := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "Address") {
@@ -104,9 +122,18 @@ func parseNslookupAddrs(out string) []string {
 			if ip == nil || ip.IsLoopback() || ip.IsUnspecified() {
 				continue
 			}
-			addrs = append(addrs, ip.String())
+			s := ip.String()
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			if ip.To4() != nil {
+				v4 = append(v4, s)
+			} else {
+				v6 = append(v6, s)
+			}
 			break
 		}
 	}
-	return addrs
+	return append(v4, v6...)
 }

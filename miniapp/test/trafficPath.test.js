@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { deadReserveLine, pathState } from '../src/trafficPath.js'
+import { deadReserveLine, isRunningState, pathState } from '../src/trafficPath.js'
 
 // Форма линии -- как её отдаёт бэкенд (internal/backend/miniapp_tunnels.go):
 // run_state -- слово роутера о туннеле, status -- вердикт проверки. Путать их
@@ -111,4 +111,11 @@ it('отказ туннеля другой политики не означае�
   const traffic = { carrier_tunnel_id: 'main', carrier_basis: 'policy', fallback_tunnel_ids: ['spare'] }
   const tunnels = [{ tunnel_id: 'other', run_state: 'running', status: 'fail' }]
   expect(deadReserveLine({ traffic, tunnels })).toBeUndefined()
+})
+
+it('isRunningState считает running и up запущенными состояниями', () => {
+  expect(isRunningState('running')).toBe(true)
+  expect(isRunningState('up')).toBe(true)
+  expect(isRunningState('stopped')).toBe(false)
+  expect(isRunningState('')).toBe(false)
 })

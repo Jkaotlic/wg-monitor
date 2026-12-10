@@ -20,4 +20,7 @@ describe('подсветка обслуживания на главном экр
     expect(n.title).toBe('Есть обновления')
     expect(n.lines).toEqual(['Прошивка: 5.02.A.9 (сейчас 5.02.A.8)', 'Агент wg-monitor: v0.43.0 (сейчас v0.41.0)'])
   })
+  it('скрытая новость агента (hidden: true) не показывается', () => {
+    expect(maintenanceNotice({ rows: [], agent: { installed: 'v0.41.0', available: 'v0.43.0', hidden: true } })).toBe(null)
+  })
 })

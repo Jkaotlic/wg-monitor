@@ -384,4 +384,10 @@ describe('dns_ru на вкладке «Проверки»', () => {
     expect(hydra.tone).toBe('muted')
     expect(hydra.value).toBe('маршрутом занят AWGM Route · 7 правил')
   })
+  it('entware_space различает хватает, заканчивается (low) и мало (fail)', () => {
+    const one = (c) => rowsByKey(checkRows({ checks: [c], tunnels: [], router: ROUTER })).entware_space
+    expect(one({ check_name: 'entware_space', status: 'ok', ts: at })).toMatchObject({ answer: 'хватает', tone: 'ok' })
+    expect(one({ check_name: 'entware_space', status: 'ok', ts: at, details: { low: true } })).toMatchObject({ answer: 'заканчивается', tone: 'warn' })
+    expect(one({ check_name: 'entware_space', status: 'fail', ts: at })).toMatchObject({ answer: 'мало', tone: 'danger' })
+  })
 })

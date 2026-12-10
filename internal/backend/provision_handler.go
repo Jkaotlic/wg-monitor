@@ -316,7 +316,8 @@ type provisionInstallCoreParams struct {
 	AWGMAPIKey   string
 	Version      string
 	// AllowDowngrade overrides the anti-downgrade rejection below.
-	AllowDowngrade bool
+	AllowDowngrade     bool
+	RequirePublicPanel bool
 	// Existing is the row as it stood before this request: nil for a
 	// brand-new nickname (dashboardHandleProvisionInstall only — it allows
 	// registering while installing); always non-nil for
@@ -407,21 +408,22 @@ func startProvisionInstall(ctx context.Context, d Deps, p provisionInstallCorePa
 	}
 
 	job := awgmInstallJob{
-		BaseURL:           p.AWGMURL,
-		APIKey:            strings.TrimSpace(p.AWGMAPIKey),
-		Login:             strings.TrimSpace(p.AWGMLogin),
-		Password:          p.AWGMPassword,
-		TerminalUser:      defaultProvisionTerminalUser,
-		TerminalPassword:  p.RootPassword,
-		Mode:              "bootstrap_install",
-		Nickname:          nickname,
-		TargetVersion:     version,
-		BackendURL:        backendURL,
-		RawToken:          rawToken,
-		ReleaseBase:       backendURL + "/v1/releases/download",
-		InitScript:        installtmpl.InitScript(),
-		Checksums:         sums,
-		DownloadResolveIP: d.PublicIP,
+		BaseURL:            p.AWGMURL,
+		RequirePublicPanel: p.RequirePublicPanel,
+		APIKey:             strings.TrimSpace(p.AWGMAPIKey),
+		Login:              strings.TrimSpace(p.AWGMLogin),
+		Password:           p.AWGMPassword,
+		TerminalUser:       defaultProvisionTerminalUser,
+		TerminalPassword:   p.RootPassword,
+		Mode:               "bootstrap_install",
+		Nickname:           nickname,
+		TargetVersion:      version,
+		BackendURL:         backendURL,
+		RawToken:           rawToken,
+		ReleaseBase:        backendURL + "/v1/releases/download",
+		InitScript:         installtmpl.InitScript(),
+		Checksums:          sums,
+		DownloadResolveIP:  d.PublicIP,
 	}
 	jobJSON, err := json.Marshal(job)
 	if err != nil {
@@ -554,11 +556,12 @@ func dashboardRepairHandler(d Deps) http.HandlerFunc {
 // repointInput -- учётные данные перенаправления. Только в памяти, в журнал
 // не попадает ни одно поле.
 type repointInput struct {
-	RootPassword  string
-	NewBackendURL string
-	AWGMLogin     string
-	AWGMPassword  string
-	AWGMAPIKey    string
+	RootPassword       string
+	NewBackendURL      string
+	AWGMLogin          string
+	AWGMPassword       string
+	AWGMAPIKey         string
+	RequirePublicPanel bool
 }
 
 func (repointInput) String() string       { return "repointInput{скрыто}" }
@@ -581,27 +584,31 @@ func startRepairRepoint(d Deps, nickname string, user *db.User, in repointInput)
 			"agent has no AWG Manager URL — repoint runs over the awg-manager terminal, set awgm_url first"}
 	}
 	job := awgmReviveJob{
-		BaseURL:          awgmURL,
-		APIKey:           strings.TrimSpace(in.AWGMAPIKey),
-		Login:            strings.TrimSpace(in.AWGMLogin),
-		Password:         in.AWGMPassword,
-		TerminalUser:     defaultProvisionTerminalUser,
-		TerminalPassword: in.RootPassword,
-		BootstrapScript:  buildReviveScript(newURL),
-		Mode:             "", // default relay mode: run_bootstrap over the terminal
+		BaseURL:            awgmURL,
+		RequirePublicPanel: in.RequirePublicPanel,
+		APIKey:             strings.TrimSpace(in.AWGMAPIKey),
+		Login:              strings.TrimSpace(in.AWGMLogin),
+		Password:           in.AWGMPassword,
+		TerminalUser:       defaultProvisionTerminalUser,
+		TerminalPassword:   in.RootPassword,
+		BootstrapScript:    buildReviveScript(newURL),
+		Mode:               "", // default relay mode: run_bootstrap over the terminal
 	}
 	jobJSON, err := json.Marshal(job)
 	if err != nil {
 		return "", "", &repairStartError{http.StatusInternalServerError, errCodeInternal, err.Error()}
 	}
+	base := strings.TrimRight(strings.TrimSpace(d.PublicBaseURL), "/")
+	skipVerify := base != "" && !strings.EqualFold(strings.TrimRight(newURL, "/"), base)
 	jobID, err = d.Provision.Start(provision.StartReq{
-		Kind:          provision.KindRepairRepoint,
-		Nickname:      nickname,
-		RelayPath:     d.AWGMRelayPath,
-		JobJSON:       jobJSON,
-		ExtraSecrets:  []string{in.RootPassword, in.AWGMPassword, strings.TrimSpace(in.AWGMAPIKey)},
-		InstallBudget: provisionInstallBudget,
-		VerifyBudget:  provisionVerifyBudget,
+		Kind:             provision.KindRepairRepoint,
+		Nickname:         nickname,
+		RelayPath:        d.AWGMRelayPath,
+		JobJSON:          jobJSON,
+		ExtraSecrets:     []string{in.RootPassword, in.AWGMPassword, strings.TrimSpace(in.AWGMAPIKey)},
+		InstallBudget:    provisionInstallBudget,
+		VerifyBudget:     provisionVerifyBudget,
+		SkipVerifyOnline: skipVerify,
 	})
 	if err != nil {
 		return "", "", provisionEngineStartError(err)

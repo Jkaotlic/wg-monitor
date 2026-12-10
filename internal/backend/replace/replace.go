@@ -495,9 +495,11 @@ func (d Deps) finish(ctx context.Context, jobID string, req StartReq, state *run
 // туннелю, новый туннель -- в выключенное. Новый туннель НЕ удаляется:
 // удаление необратимо, а разбираться с ним человек будет на своём экране.
 func (d Deps) rollback(ctx context.Context, jobID string, req StartReq, state *runState, cause error) {
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	notes := []string{}
 	if state.Rebound && req.OldTunnelID != "" && state.NewTunnelID != "" {
-		if _, err := d.command(ctx, req.RouterID, "route_rebind", map[string]any{
+		if _, err := d.command(rollbackCtx, req.RouterID, "route_rebind", map[string]any{
 			"src_tunnel_id": state.NewTunnelID,
 			"dst_tunnel_id": req.OldTunnelID,
 		}); err != nil {
@@ -507,7 +509,7 @@ func (d Deps) rollback(ctx context.Context, jobID string, req StartReq, state *r
 		}
 	}
 	if state.Promoted && req.OldTunnelID != "" && req.PolicyName != "" {
-		if _, err := d.command(ctx, req.RouterID, "route_policy_promote", map[string]any{
+		if _, err := d.command(rollbackCtx, req.RouterID, "route_policy_promote", map[string]any{
 			"policy_name": req.PolicyName,
 			"tunnel_id":   req.OldTunnelID,
 		}); err != nil {
@@ -517,7 +519,7 @@ func (d Deps) rollback(ctx context.Context, jobID string, req StartReq, state *r
 		}
 	}
 	if state.Imported && state.NewTunnelID != "" {
-		if _, err := d.command(ctx, req.RouterID, "tunnel_power", map[string]any{
+		if _, err := d.command(rollbackCtx, req.RouterID, "tunnel_power", map[string]any{
 			"tunnel_id": state.NewTunnelID,
 			"on":        false,
 		}); err != nil {
@@ -543,7 +545,7 @@ func (d Deps) rollback(ctx context.Context, jobID string, req StartReq, state *r
 		j.State = provision.StateFailed
 		j.Hint = hint
 	})
-	d.notify(ctx, req.RouterID, "Замена конфига не удалась.\n"+hint)
+	d.notify(rollbackCtx, req.RouterID, "Замена конфига не удалась.\n"+hint)
 }
 
 func (d Deps) notify(ctx context.Context, routerID int64, text string) {

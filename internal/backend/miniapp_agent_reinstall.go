@@ -90,12 +90,13 @@ func miniappAgentReinstallHandler(d Deps) http.HandlerFunc {
 		}
 		routerID := u.ID
 		jobID, version, serr := startRepairReinstall(r.Context(), d, u.Nickname, u, reinstallInput{
-			RootPassword: req.RootPassword,
-			AWGMLogin:    strings.TrimSpace(req.AWGMLogin),
-			AWGMPassword: req.AWGMPassword,
-			AWGMAPIKey:   req.AWGMAPIKey,
-			Version:      miniappAgentVersionOrServer(req.Version),
-			AfterCommit:  func() { rememberRouterCredentials(d, routerID, stored, "reinstall", adminID) },
+			RootPassword:       req.RootPassword,
+			AWGMLogin:          strings.TrimSpace(req.AWGMLogin),
+			AWGMPassword:       req.AWGMPassword,
+			AWGMAPIKey:         req.AWGMAPIKey,
+			Version:            miniappAgentVersionOrServer(req.Version),
+			RequirePublicPanel: true,
+			AfterCommit:        func() { rememberRouterCredentials(d, routerID, stored, "reinstall", adminID) },
 		})
 		if serr != nil {
 			if d.Logger != nil {
@@ -140,11 +141,12 @@ func miniappAgentRepointHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		jobID, newURL, serr := startRepairRepoint(d, u.Nickname, u, repointInput{
-			RootPassword:  req.RootPassword,
-			NewBackendURL: req.NewBackendURL,
-			AWGMLogin:     req.AWGMLogin,
-			AWGMPassword:  req.AWGMPassword,
-			AWGMAPIKey:    req.AWGMAPIKey,
+			RootPassword:       req.RootPassword,
+			NewBackendURL:      req.NewBackendURL,
+			AWGMLogin:          req.AWGMLogin,
+			AWGMPassword:       req.AWGMPassword,
+			AWGMAPIKey:         req.AWGMAPIKey,
+			RequirePublicPanel: true,
 		})
 		if serr != nil {
 			if d.Logger != nil {

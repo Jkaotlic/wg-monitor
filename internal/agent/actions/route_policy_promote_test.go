@@ -2,6 +2,7 @@ package actions
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,5 +190,37 @@ func TestRoutePolicyPromote_RefusalStaysRefusal(t *testing.T) {
 	if _, err := RoutePolicyPromoteJSON(context.Background(), awgmgr.New(srv.URL),
 		wire.RoutePolicyPromoteRequest{PolicyName: "HydraRoute", TunnelID: "awg10"}); err == nil {
 		t.Fatal("отказ роутера назван успехом")
+	}
+}
+
+func TestRoutePolicyPromote_SortsAfterInterfacesByOrder(t *testing.T) {
+	applied := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/access-policies/permit"):
+			applied = true
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case strings.HasPrefix(r.URL.Path, "/api/tunnels/all"):
+			_, _ = w.Write([]byte(promoteTunnelsJSON))
+		case strings.Contains(r.URL.RawQuery, "refresh=true") && applied:
+			// Simulate API returning elements unsorted by array order, while order=0 is OpkgTun10.
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"HydraRoute","interfaces":[{"name":"OpkgTun11","order":10},{"name":"OpkgTun10","order":0}]}]}`))
+		default:
+			_, _ = w.Write([]byte(policyChainJSON("OpkgTun11", "OpkgTun10")))
+		}
+	}))
+	defer srv.Close()
+
+	out, err := RoutePolicyPromoteJSON(context.Background(), awgmgr.New(srv.URL),
+		wire.RoutePolicyPromoteRequest{PolicyName: "HydraRoute", TunnelID: "awg10"})
+	if err != nil {
+		t.Fatalf("expected promotion sorted by Order to succeed: %v", err)
+	}
+	var sum wire.RoutePolicySummary
+	if err := json.Unmarshal([]byte(out), &sum); err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Interfaces) < 2 || sum.Interfaces[0].Bind != "OpkgTun10" {
+		t.Fatalf("expected OpkgTun10 first after Order sort, got %+v", sum.Interfaces)
 	}
 }

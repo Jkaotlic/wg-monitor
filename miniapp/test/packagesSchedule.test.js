@@ -31,6 +31,8 @@ describe('действия и аргументы', () => {
   it('имена действий агента; «Запустить сейчас» -- только у очистки', () => {
     expect(packagesAction('opkg', 'status')).toBe('opkg_cron_status')
     expect(packagesAction('opkg', 'install')).toBe('opkg_inventory_install')
+    expect(packagesAction('opkg', 'install', 'v0.67.9')).toBe('opkg_cron_install')
+    expect(packagesAction('opkg', 'install', 'v0.68.0')).toBe('opkg_inventory_install')
     expect(packagesAction('opkg', 'logs')).toBe('opkg_cron_logs')
     expect(packagesAction('opkg', 'remove')).toBe('opkg_cron_remove')
     expect(packagesAction('opkg', 'run')).toBe('')

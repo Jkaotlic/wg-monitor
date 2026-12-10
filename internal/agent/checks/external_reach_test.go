@@ -124,3 +124,23 @@ func TestExternalReach_TransportErrorIsUnreachable(t *testing.T) {
 		t.Fatalf("dead endpoint: expected fail, got %s", got.Status)
 	}
 }
+
+func TestExternalReach_CanceledParentCtxIsUnverifiedNotFail(t *testing.T) {
+	srv := statusServer(200)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c := ExternalReachCheck{
+		Targets:         []ExternalReachTarget{{Name: "svc", URL: srv.URL}},
+		FailThreshold:   1,
+		PerProbeTimeout: 2 * time.Second,
+	}
+	got := c.Run(ctx, Deps{})
+	if got.Status != "ok" || got.Details["unverified"] != true {
+		t.Fatalf("canceled ctx should yield ok+unverified, got %+v", got)
+	}
+	if got.Details["inconclusive_count"] != 1 {
+		t.Fatalf("expected inconclusive_count=1, got %+v", got.Details)
+	}
+}

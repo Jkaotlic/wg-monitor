@@ -135,6 +135,29 @@ func TestTickDefersDNSRealertWhileLatestCheckIsUnverified(t *testing.T) {
 	}
 }
 
+func TestTickDefersAnyCheckRealertWhileLatestCheckIsUnverified(t *testing.T) {
+	d, uid := newTestDB(t)
+	f := &fakeTG{}
+	p := NewPoller(d, f, Config{RealertEvery: time.Hour})
+	now := time.Date(2026, 5, 26, 10, 0, 0, 0, time.UTC)
+	p.SetNow(func() time.Time { return now })
+	hardSince := now.Add(-2 * time.Hour)
+	for _, check := range []string{"dns_ru", "hydraroute"} {
+		if err := d.State().Save(uid, check, db.IncidentState{
+			CurrentStatus: "hard", ConsecutiveFails: 3, HardSince: &hardSince, LastAlertAt: &hardSince,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Events().Insert(uid, check, "ok", `{"unverified":true}`, now.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.tick(context.Background())
+	if f.count() != 0 {
+		t.Fatalf("unverified check must not produce reminder, got %d", f.count())
+	}
+}
+
 func TestTickStaleHardSendsRealert(t *testing.T) {
 	d, uid := newTestDB(t)
 	f := &fakeTG{}

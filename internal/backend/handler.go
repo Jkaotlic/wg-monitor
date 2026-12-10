@@ -505,9 +505,10 @@ type Deps struct {
 	// limit (API-06). Zero disables. Recommended: 0.2 r/s + burst 5 = "1 every
 	// 5s sustained, burst of 5". /v1/cmd is naturally long-poll-bounded so we
 	// limit only the write path.
-	ReportRatePerSec float64
-	ReportBurst      int
-	MobileWakeAfter  time.Duration
+	ReportRatePerSec        float64
+	ReportBurst             int
+	MobileWakeAfter         time.Duration
+	MobileLifecycleDisabled bool
 	// DashboardStaleAfter* controls operator-console online/sleeping/offline
 	// labels. Zero uses heartbeat defaults: static 5m, mobile 30m.
 	DashboardStaleAfterStatic time.Duration
@@ -1049,7 +1050,7 @@ func reportHandler(d Deps) http.HandlerFunc {
 		// агентом под этим именем отбрасывается.
 		rep.Checks = slices.DeleteFunc(rep.Checks, func(c wire.Check) bool { return c.Name == bypassLeakCheck })
 
-		notifyWake := reportIsFresh && shouldNotifyMobileWake(user, ts, mobileWakeAfter(d))
+		notifyWake := !d.MobileLifecycleDisabled && reportIsFresh && shouldNotifyMobileWake(user, ts, mobileWakeAfter(d))
 		if notifyWake && offlineAlertOpen(d, uid) {
 			// M-3: при heartbeat.mobile_lifecycle=false мобильный роутер
 			// уходит в обычную тревогу «не на связи», и ответ на неё --
@@ -1318,10 +1319,26 @@ func reportHandler(d Deps) http.HandlerFunc {
 				next.ConsecutiveFails = 0
 				next.ConsecutiveOKs = prev.ConsecutiveOKs + 1
 				next.HardSince = nil
+				next.LastAlertAt = nil
+				next.LastAlertMsgID = nil
+				next.SilencedUntil = nil
+				next.AckedUntil = nil
 				next.Acked = false
 				if err := d.DB.State().Save(uid, c.Name, next); err != nil {
 					d.Logger.Warn("state.Save disabled tunnel clear", "nickname", nick, "check", c.Name, "err", err)
 				} else {
+					if err := d.DB.AlertMessages().Clear(uid, c.Name); err != nil {
+						d.Logger.Warn("alert_messages.Clear disabled tunnel", "nickname", nick, "check", c.Name, "err", err)
+					}
+					if err := d.DB.RepairIntents().Delete(uid, c.Name); err != nil {
+						d.Logger.Warn("repair_intents.Delete disabled tunnel", "nickname", nick, "check", c.Name, "err", err)
+					}
+					if d.LinkRepair != nil && strings.HasPrefix(c.Name, miniappTunnelPrefix) {
+						if d.LinkRepair.Attempts.KV != nil {
+							_ = d.LinkRepair.Attempts.Clear(nick, c.Name)
+						}
+						d.LinkRepair.ClearMoveSaid(nick, c.Name)
+					}
 					d.Logger.Info("silently cleared disabled tunnel incident",
 						"nickname", nick, "check", c.Name,
 						"prev_status", prev.CurrentStatus,

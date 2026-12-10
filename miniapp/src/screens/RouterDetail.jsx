@@ -352,7 +352,15 @@ export function RouterDetail({ id, panelURL, reserveOnlyAlert, openSheet, onTab,
 
   const spaceCheck = (checks ?? []).find((c) => c.check_name === 'entware_space')
   const spaceLow = Boolean(isAdmin && onOpenSpace && spaceCheck && (spaceCheck.status === 'fail' || spaceCheck.details?.low === true))
-  const dnsBad = Boolean(isAdmin && onOpenDNSReset && (checks ?? []).some((c) => (c.check_name === 'dns_split' || c.check_name === 'dns_ru') && c.status === 'fail'))
+  const dnsCheckList = checks ?? []
+  const dnsSplitRow = dnsCheckList.find((c) => c.check_name === 'dns_split')
+  const dnsBad = Boolean(
+    isAdmin &&
+      onOpenDNSReset &&
+      (dnsCheckList.some((c) => (c.check_name === 'dns' || c.check_name === 'dns_ru' || c.check_name === 'resolver_guard') && c.status === 'fail') ||
+        dnsSplitRow?.details?.hrdns_running === false ||
+        dnsSplitRow?.details?.resolves === 'fail'),
+  )
 
   const quickFixBlock =
     spaceLow || dnsBad ? (

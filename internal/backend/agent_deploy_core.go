@@ -107,7 +107,7 @@ func agentDeployCore(d Deps, u *db.User, target string, opts agentDeployOpts) (r
 		// раскатку и, проснувшись, ставил бы старьё (18.09: bronya и
 		// caredns-oldcar ждали v0.37 при бэкенде v0.42). Та же или более старая
 		// версия -- прежний отказ: повтор безопасен.
-		if opts.RolloutID != "" || !isVersionDowngrade(pending, targetVersion) {
+		if (opts.RolloutID != "" && current.RolloutID == "") || !isVersionDowngrade(pending, targetVersion) {
 			return agentDeployResult{}, &agentDeployError{http.StatusConflict, deployErrPending, "agent already has pending deploy " + pending}
 		}
 		// Снимаем только ту отметку, которую видели: если её уже переписали,

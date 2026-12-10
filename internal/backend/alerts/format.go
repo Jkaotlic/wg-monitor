@@ -541,6 +541,16 @@ func recoveryHeadline(checkName string, d map[string]any) string {
 	case "dns":
 		return "Роутер снова находит сайты по имени"
 	case "hydraroute":
+		awgmRouteOn, _ := boolOrFalse(d, "awgm_route_enabled")
+		awgmRouteActive, _ := boolOrFalse(d, "awgm_route_active")
+		sbOn, _ := boolOrFalse(d, "singbox_router_enabled")
+		sbActive, _ := boolOrFalse(d, "singbox_router_active")
+		switch {
+		case awgmRouteOn || awgmRouteActive:
+			return "Система маршрутизации AWGM Route снова работает"
+		case sbOn || sbActive:
+			return "Маршрутизация sing-box на роутере снова работает"
+		}
 		return hydraRouteExplained + " снова работает"
 	case "awg_manager":
 		return "Панель управления роутера снова отвечает"

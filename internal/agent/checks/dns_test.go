@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -841,5 +843,119 @@ func TestDNS_ResolveIfaceMatchesLinuxIfaceName(t *testing.T) {
 	}
 	if got.Details["skipped_count"] != 1 {
 		t.Fatalf("skipped_count = %v, want 1 (only nwg99 skipped)", got.Details["skipped_count"])
+	}
+}
+
+func TestDNS_OpkgOverrideAndHRDNSStopped(t *testing.T) {
+	t.Run("hrdns stopped fails even with endpoints", func(t *testing.T) {
+		chk := DNS{
+			Endpoints: []keenetic.DNSEndpoint{{Type: "plain", Host: "127.0.0.1", Port: 1}},
+			EngineProvider: func(context.Context) DNSEngineInfo {
+				return DNSEngineInfo{Engine: "hrdns", HRDNSRunning: false}
+			},
+		}
+		got := chk.Run(context.Background(), Deps{})
+		if got.Status != "fail" || got.Details["reason"] != "hrdns_not_running" || got.Details["hrdns_running"] != false {
+			t.Fatalf("expected hrdns fail, got %+v", got)
+		}
+	})
+
+	t.Run("override_other ok on ServerAnswered or nil", func(t *testing.T) {
+		for _, probeErr := range []error{nil, &DNSReplyError{Prefix: "plain: ", RCode: dnsmessage.RCodeNameError}} {
+			var gotServer, gotDomain string
+			chk := DNS{
+				TestDomain: "example.com",
+				EngineProvider: func(context.Context) DNSEngineInfo {
+					return DNSEngineInfo{Engine: "override_other"}
+				},
+				LocalProbe: func(_ context.Context, server, name string) error {
+					gotServer, gotDomain = server, name
+					return probeErr
+				},
+			}
+			got := chk.Run(context.Background(), Deps{})
+			if got.Status != "ok" || got.Details["engine"] != "override_other" || got.Details["local_ok"] != true {
+				t.Fatalf("override_other ok expected, got %+v", got)
+			}
+			if gotServer != "127.0.0.1:53" || gotDomain != "example.com" {
+				t.Fatalf("probed (%q, %q), want (127.0.0.1:53, example.com)", gotServer, gotDomain)
+			}
+		}
+	})
+
+	t.Run("override_other fail on local refusal/timeout", func(t *testing.T) {
+		chk := DNS{
+			TestDomain: "example.com",
+			EngineProvider: func(context.Context) DNSEngineInfo {
+				return DNSEngineInfo{Engine: "override_other"}
+			},
+			LocalProbe: func(context.Context, string, string) error {
+				return errors.New("connection refused")
+			},
+		}
+		got := chk.Run(context.Background(), Deps{})
+		if got.Status != "fail" || got.Details["local_ok"] != false || got.Details["failed_count"] != 1 {
+			t.Fatalf("override_other fail expected, got %+v", got)
+		}
+	})
+
+	t.Run("override_other unverified on canceled ctx", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		chk := DNS{
+			TestDomain: "example.com",
+			EngineProvider: func(context.Context) DNSEngineInfo {
+				return DNSEngineInfo{Engine: "override_other"}
+			},
+			LocalProbe: func(pctx context.Context, _ string, _ string) error {
+				return pctx.Err()
+			},
+		}
+		got := chk.Run(ctx, Deps{})
+		if got.Status != "ok" || got.Details["unverified"] != true {
+			t.Fatalf("override_other unverified expected, got %+v", got)
+		}
+	})
+}
+
+func TestDNS_DoTAndDoHBindToVPNInterface(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query, err := base64.RawURLEncoding.DecodeString(r.URL.Query().Get("dns"))
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(buildDoHResponse(t, query, dnsmessage.RCodeSuccess, [4]byte{198, 51, 100, 10}, true))
+	}))
+	defer srv.Close()
+
+	var mu sync.Mutex
+	var dialedIfaces []string
+	chk := DNS{
+		Endpoints: []keenetic.DNSEndpoint{
+			{Type: "dot", Host: "127.0.0.1", Port: 1, NDMSName: "Wireguard4"},
+			{Type: "doh", URL: srv.URL + "/dns-query", NDMSName: "Wireguard4"},
+		},
+		TestDomain:      "example.com",
+		RKNTestDomains:  []string{"one.example.com"},
+		PerProbeTimeout: 300 * time.Millisecond,
+		HTTPClient:      srv.Client(),
+		IfaceDialFn: func(iface string) *net.Dialer {
+			mu.Lock()
+			dialedIfaces = append(dialedIfaces, iface)
+			mu.Unlock()
+			return &net.Dialer{Timeout: 200 * time.Millisecond}
+		},
+		IfaceMapProvider: func(context.Context) (map[string]string, error) {
+			return map[string]string{"Wireguard4": "nwg4"}, nil
+		},
+	}
+	got := chk.Run(context.Background(), Deps{})
+	if len(dialedIfaces) < 3 {
+		t.Fatalf("expected DoT reachability + DoH reachability + DoH RKN to use IfaceDialFn, got %v (details=%+v)", dialedIfaces, got.Details)
+	}
+	if !slices.Contains(dialedIfaces, "nwg4") {
+		t.Fatalf("expected nwg4 in dialedIfaces, got %v", dialedIfaces)
 	}
 }

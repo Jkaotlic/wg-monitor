@@ -60,6 +60,7 @@ func hasSilenceButton(kb *tg.InlineKeyboardMarkup) bool {
 // нити починки сохраняет строку «скрыто до …» и не возвращает снятую кнопку.
 func TestSilenceSurvivesRepairEdit(t *testing.T) {
 	d, uid := newTestDB(t)
+	seedHardCheck(t, d, uid, "awg_handshake")
 	if err := d.Users().SetTelegramUserID(uid, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +101,7 @@ func TestSilenceSurvivesRepairEdit(t *testing.T) {
 // никто не нажимал, да ещё снимала там кнопки.
 func TestSilenceUnderReminderAnnotatesOnlyReminder(t *testing.T) {
 	d, uid := newTestDB(t)
+	seedHardCheck(t, d, uid, "awg_handshake")
 	if err := d.Users().SetTelegramUserID(uid, 100); err != nil {
 		t.Fatal(err)
 	}

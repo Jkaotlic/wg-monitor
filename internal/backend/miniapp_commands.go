@@ -256,9 +256,8 @@ var miniappTunnelArgActions = map[string]bool{
 // вовсе, и 202 на такую команду означал бы «принято» о том, что молча ничего
 // не сделает.
 var miniappNDMSRequiredActions = map[string]bool{
-	"tunnel_enable":    true,
-	"tunnel_disable":   true,
-	"pingcheck_toggle": true,
+	"tunnel_enable":  true,
+	"tunnel_disable": true,
 }
 
 var miniappJournalActions = map[string]bool{

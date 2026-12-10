@@ -1124,9 +1124,24 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		// оставили бы роутер в состоянии, которого не ждал никто.
 		r.routeMu.Lock()
 		defer r.routeMu.Unlock()
+		var expectedChain []string
+		switch raw := cmd.Args["expected_chain"].(type) {
+		case []string:
+			expectedChain = make([]string, len(raw))
+			for i, s := range raw {
+				expectedChain[i] = strings.TrimSpace(s)
+			}
+		case []any:
+			expectedChain = make([]string, 0, len(raw))
+			for _, elem := range raw {
+				s, _ := elem.(string)
+				expectedChain = append(expectedChain, strings.TrimSpace(s))
+			}
+		}
 		out, err := RoutePolicyPromoteJSON(ctx, r.AwgClient, wire.RoutePolicyPromoteRequest{
-			PolicyName: strings.TrimSpace(policy),
-			TunnelID:   strings.TrimSpace(tunnelID),
+			PolicyName:    strings.TrimSpace(policy),
+			TunnelID:      strings.TrimSpace(tunnelID),
+			ExpectedChain: expectedChain,
 		})
 		if err != nil {
 			return "err", err.Error(), payload

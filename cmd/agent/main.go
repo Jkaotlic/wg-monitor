@@ -487,6 +487,7 @@ func buildRunner(cfg *agent.Config, configPath string, awgClient *awgmgr.Client,
 // чтобы следующий отчёт рассказал о новых настройках.
 func dnsChangedHook(list []checks.Check, multi []checks.MultiCheck) func() {
 	var fns []func()
+	fns = append(fns, activeDNSCache.Invalidate)
 	for _, c := range list {
 		if split, ok := c.(*checks.DNSSplit); ok {
 			fns = append(fns, split.Invalidate)
@@ -513,7 +514,11 @@ func dnsChangedHook(list []checks.Check, multi []checks.MultiCheck) func() {
 // вопрос «роутер вообще резолвит», -- то же, что у dns.
 func buildDNSRuCheck(cfg *agent.Config, awgClient *awgmgr.Client) *checks.DNSRu {
 	return &checks.DNSRu{
-		Endpoints: readDNSEndpoints,
+		Endpoints: readCachedDNSEndpoints,
+		Engine: func(ctx context.Context) checks.DNSEngineInfo {
+			_, eng, _ := activeDNSCache.get(ctx)
+			return eng
+		},
 		// Без журнала: о недоступной карте интерфейсов в том же отчёте уже
 		// пишет проверка dns -- одной строки в журнале на отчёт достаточно.
 		PrepareProbe:    dnsProbeBase(awgClient, nil).PrepareProbe,
@@ -538,12 +543,10 @@ func buildDNSSplitCheck(awgClient *awgmgr.Client) *checks.DNSSplit {
 		Zones:      dnsref.RUZones(),
 		YandexHost: dnsref.YandexDoTHost(),
 		Canary:     dnsref.RUCanary(),
-		Endpoints:  readDNSEndpoints,
-		Engine: func(context.Context) checks.DNSEngineInfo {
-			if p := lastDNSEngine.Load(); p != nil {
-				return *p
-			}
-			return checks.DNSEngineInfo{Engine: "keenetic"}
+		Endpoints:  readCachedDNSEndpoints,
+		Engine: func(ctx context.Context) checks.DNSEngineInfo {
+			_, eng, _ := activeDNSCache.get(ctx)
+			return eng
 		},
 		Resolve: resolveVia,
 		RouteLookup: dnsSplitRouteLookup(func(ctx context.Context, host string) (string, error) {
@@ -595,6 +598,97 @@ func noteRunningConfig(rc string) {
 	setFirmwareSiteRules(rules)
 }
 
+const runningConfigCacheTTL = 5 * time.Second
+
+type runningConfigSnap struct {
+	eps []keenetic.DNSEndpoint
+	eng checks.DNSEngineInfo
+	err error
+	at  time.Time
+}
+
+type runningConfigCall struct {
+	done chan struct{}
+	snap runningConfigSnap
+}
+
+// runningConfigCache coalesces concurrent per-tick reads of `running-config`
+// across dns, dns_ru, and dns_split so one tick invokes `ndmc` once and sees
+// a coherent snapshot without racing on globals.
+type runningConfigCache struct {
+	mu       sync.Mutex
+	ttl      time.Duration
+	now      func() time.Time
+	read     func(context.Context) ([]keenetic.DNSEndpoint, checks.DNSEngineInfo, error)
+	gen      uint64
+	hasSnap  bool
+	snap     runningConfigSnap
+	inFlight *runningConfigCall
+}
+
+func newRunningConfigCache(ttl time.Duration, read func(context.Context) ([]keenetic.DNSEndpoint, checks.DNSEngineInfo, error)) *runningConfigCache {
+	return &runningConfigCache{
+		ttl:  ttl,
+		now:  time.Now,
+		read: read,
+	}
+}
+
+func (c *runningConfigCache) Invalidate() {
+	c.mu.Lock()
+	c.gen++
+	c.hasSnap = false
+	c.snap = runningConfigSnap{}
+	c.mu.Unlock()
+}
+
+func (c *runningConfigCache) get(ctx context.Context) ([]keenetic.DNSEndpoint, checks.DNSEngineInfo, error) {
+	c.mu.Lock()
+	if c.hasSnap && c.ttl > 0 && c.now().Sub(c.snap.at) < c.ttl {
+		snap := c.snap
+		c.mu.Unlock()
+		return snap.eps, snap.eng, snap.err
+	}
+	if call := c.inFlight; call != nil {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.snap.eps, call.snap.eng, call.snap.err
+		case <-ctx.Done():
+			return nil, checks.DNSEngineInfo{Engine: "keenetic"}, ctx.Err()
+		}
+	}
+	call := &runningConfigCall{done: make(chan struct{})}
+	c.inFlight = call
+	startGen := c.gen
+	c.mu.Unlock()
+
+	eps, eng, err := c.read(ctx)
+	snap := runningConfigSnap{eps: eps, eng: eng, err: err, at: c.now()}
+	call.snap = snap
+
+	c.mu.Lock()
+	if c.inFlight == call {
+		c.inFlight = nil
+	}
+	if c.gen == startGen && ctx.Err() == nil {
+		c.snap = snap
+		c.hasSnap = true
+	}
+	c.mu.Unlock()
+	close(call.done)
+	return eps, eng, err
+}
+
+var activeDNSCache = newRunningConfigCache(runningConfigCacheTTL, func(ctx context.Context) ([]keenetic.DNSEndpoint, checks.DNSEngineInfo, error) {
+	return readActiveDNSVia(ctx, checks.OSExec{}, hrdns.NewDefault())
+})
+
+func readCachedDNSEndpoints(ctx context.Context) ([]keenetic.DNSEndpoint, error) {
+	eps, _, err := activeDNSCache.get(ctx)
+	return eps, err
+}
+
 // readDNSEndpoints читает апстримы активного DNS-движка роутера (dns-proxy или hrdns при opkg dns-override).
 func readDNSEndpoints(ctx context.Context) ([]keenetic.DNSEndpoint, error) {
 	eps, _, err := readActiveDNSVia(ctx, checks.OSExec{}, hrdns.NewDefault())
@@ -619,6 +713,7 @@ func readActiveDNSVia(ctx context.Context, r keenetic.CmdRunner, hd *hrdns.Detec
 		var prev checks.DNSEngineInfo
 		if cur := lastDNSEngine.Load(); cur != nil {
 			prev = *cur
+			prev.Groups = nil
 		}
 		return nil, prev, err
 	}
@@ -732,6 +827,19 @@ func buildDNSCheck(cfg *agent.Config, awgClient *awgmgr.Client, logger *slog.Log
 	}
 
 	c := dnsProbeBase(awgClient, logger)
+	if dc.AutoDiscover {
+		endpointProvider = func(ctx context.Context) ([]keenetic.DNSEndpoint, error) {
+			eps, _, err := activeDNSCache.get(ctx)
+			if err != nil && logger != nil {
+				logger.Warn("dns auto-discover skipped", "err", err)
+			}
+			return eps, err
+		}
+		c.EngineProvider = func(ctx context.Context) checks.DNSEngineInfo {
+			_, eng, _ := activeDNSCache.get(ctx)
+			return eng
+		}
+	}
 	c.Endpoints = endpoints
 	c.EndpointProvider = endpointProvider
 	c.TestDomain = dc.TestDomain
@@ -741,7 +849,7 @@ func buildDNSCheck(cfg *agent.Config, awgClient *awgmgr.Client, logger *slog.Log
 }
 
 // dnsProbeBase -- как пробуется апстрим: транспорты, таймауты и привязка
-// plain-апстрима к интерфейсу VPN-туннеля. Одна сборка на проверки dns и
+// plain-, DoT- и DoH-апстримов к интерфейсу VPN-туннеля. Одна сборка на проверки dns и
 // dns_ru -- иначе одна и та же строка настроек пробовалась бы разными путями.
 func dnsProbeBase(awgClient *awgmgr.Client, logger *slog.Logger) checks.DNS {
 	return checks.DNS{
@@ -792,16 +900,16 @@ func dnsIfaceMapTunnelUsable(t awgmgr.Tunnel) bool {
 // tunnel marked defaultRoute=true. Empty when no such tunnel exists or
 // awg-manager is unreachable — caller is expected to fall back to the
 // system default route.
-func pickDefaultRouteIface(ctx context.Context, c *awgmgr.Client, logger *slog.Logger) string {
+func pickDefaultRouteIface(ctx context.Context, c *awgmgr.Client, logger *slog.Logger) (string, error) {
 	if c == nil {
-		return ""
+		return "", nil
 	}
 	ta, err := c.TunnelsAll(ctx)
 	if err != nil {
 		if logger != nil {
 			logger.Warn("external_reach: cannot pick default-route iface", "err", err)
 		}
-		return ""
+		return "", err
 	}
 	// Prefer the tunnel awg-manager actually routes default traffic through
 	// (settings.download.routeTag). Several tunnels can each report
@@ -816,16 +924,16 @@ func pickDefaultRouteIface(ctx context.Context, c *awgmgr.Client, logger *slog.L
 	if activeID != "" {
 		for _, t := range ta.Tunnels {
 			if t.ID == activeID && t.Enabled && t.InterfaceName != "" {
-				return t.InterfaceName
+				return t.InterfaceName, nil
 			}
 		}
 	}
 	for _, t := range ta.Tunnels {
 		if t.DefaultRoute && t.Enabled && t.InterfaceName != "" {
-			return t.InterfaceName
+			return t.InterfaceName, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 var externalReachHTTPClientForIface = func(iface string) *http.Client {
@@ -871,10 +979,30 @@ func (c defaultRouteExternalReachCheck) Run(ctx context.Context, deps checks.Dep
 				"device_mode": sb.DeviceMode,
 			})
 		}
+		arCtx, arCancel := context.WithTimeout(ctx, 5*time.Second)
+		ar, arErr := c.awgClient.AWGMRouteStatus(arCtx)
+		arCancel()
+		if arErr == nil && ar != nil && ar.IsActive() {
+			if c.logger != nil {
+				c.logger.Info("external_reach: awgm-route active — skipping router-side probe", "mode", ar.Mode)
+			}
+			return checks.OK("external_reach", start, map[string]any{
+				"skipped":     true,
+				"reason":      "awgm_route_active",
+				"routing_via": "awgm_route",
+				"mode":        ar.Mode,
+			})
+		}
 	}
 	pickCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	viaIface := pickDefaultRouteIface(pickCtx, c.awgClient, c.logger)
+	viaIface, pickErr := pickDefaultRouteIface(pickCtx, c.awgClient, c.logger)
 	cancel()
+	if pickErr != nil {
+		return checks.Unverified("external_reach", start, "awg-manager unavailable; cannot pick default-route interface", map[string]any{
+			"reason": "awgm_unavailable",
+			"error":  pickErr.Error(),
+		})
+	}
 	if viaIface == "" {
 		if c.logger != nil {
 			c.logger.Warn("external_reach: no defaultRoute tunnel found")

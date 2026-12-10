@@ -597,7 +597,11 @@ def build_agent_config(cfg, backend_url, raw_token):
         "  dns:",
         "    auto_discover: true",
         "    test_domain: \"example.com\"",
-        "    fail_threshold: 2",
+        "",
+        "external_reach:",
+        "  enabled: true",
+        "  bind_to_default: true",
+        "  fail_threshold: 2",
         "",
         "state:",
         "  path: /opt/var/wg-monitor/state.json",
@@ -1146,7 +1150,7 @@ def confirm_shell(sock):
             return out
         if login_refused(out):
             raise RelayError(ROOT_LOGIN_REFUSED)
-    raise RelayError(ROOT_LOGIN_REFUSED)
+    raise RelayError("awgm terminal shell probe timed out")
 
 def run_bootstrap(sock, cfg):
     script = cfg.get("bootstrap_script") or ""
@@ -1329,12 +1333,14 @@ def main():
         return
     op, jar = opener(cfg)
     sock = None
+    terminal_started = False
     try:
         login_if_needed(op, cfg)
         if cfg.get("mode") == "system_info":
             env = request(op, cfg, "GET", "/api/system/info")
             print(JSON_MARKER + json.dumps(env, separators=(",", ":")))
             return
+        terminal_started = True
         ensure_terminal(op, cfg)
         sock = ws_connect_with_retry(cfg, jar)
         ws_send(sock, 0x1, '{"AuthToken":""}')
@@ -1347,10 +1353,11 @@ def main():
                 sock.close()
             except Exception:
                 pass
-        try:
-            request(op, cfg, "POST", "/api/terminal/stop")
-        except Exception as e:
-            print("WARN terminal stop failed: %s" % e, file=sys.stderr)
+        if terminal_started:
+            try:
+                request(op, cfg, "POST", "/api/terminal/stop")
+            except Exception as e:
+                print("WARN terminal stop failed: %s" % e, file=sys.stderr)
 
 # BACK-01: структурная метка отказа для backend (provision.ErrMarker). Поток
 # stdout+stderr у backend один, а ошибка процесса -- голое «exit status 1»,

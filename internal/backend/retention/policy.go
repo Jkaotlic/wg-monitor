@@ -7,13 +7,17 @@ package retention
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 )
+
+var errVacuumMoreWork = errors.New("retention: more free pages remain")
 
 // Config governs periodic DB maintenance. Each field 0 disables that operation.
 type Config struct {
@@ -101,7 +105,11 @@ func (p *Policy) runLoop(ctx context.Context, name string, every, initialDelay t
 		case <-timer.C:
 		}
 		if err := fn(ctx); err != nil {
-			p.Logger.Warn("retention: operation failed", "op", name, "err", err)
+			if errors.Is(err, errVacuumMoreWork) {
+				p.Logger.Info("retention: operation needs follow-up run", "op", name, "err", err)
+			} else {
+				p.Logger.Warn("retention: operation failed", "op", name, "err", err)
+			}
 			// A failed run may already have consumed its entire retry interval.
 			// Give the report writer the full backoff after maintenance releases it.
 			next = time.Now().Add(errorRetryDelay(every))
@@ -169,6 +177,20 @@ func (p *Policy) prune(ctx context.Context) error {
 	} else {
 		orphanDeleted, _ = res.RowsAffected()
 	}
+	latestOrphansDeleted := int64(0)
+	if res, err := p.DB.SQL().ExecContext(ctx,
+		`DELETE FROM latest_events
+		  WHERE user_id NOT IN (SELECT id FROM users)
+		     OR (EXISTS (SELECT 1 FROM events e
+		                  WHERE e.user_id = latest_events.user_id AND e.ts >= ?)
+		         AND NOT EXISTS (SELECT 1 FROM events e
+		                  WHERE e.user_id = latest_events.user_id
+		                    AND e.check_name = latest_events.check_name
+		                    AND e.ts >= ?))`, orphanCutoff, orphanCutoff); err != nil {
+		p.Logger.Warn("retention: latest_events orphan prune failed", "err", err)
+	} else {
+		latestOrphansDeleted, _ = res.RowsAffected()
+	}
 	// Гранты на вход в веб-управление чистятся здесь же, а не своей
 	// горутиной: проход суточный, и второго расписания ради одной таблицы
 	// заводить незачем.
@@ -193,9 +215,9 @@ func (p *Policy) prune(ctx context.Context) error {
 		p.Logger.Warn("retention: update reminders prune failed", "err", remErr)
 		remindersDeleted = 0
 	}
-	journalCutoff := p.now().Add(-90 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	journalCutoff := p.now().Add(-90 * 24 * time.Hour).UTC()
 	journalDeleted := p.pruneTableInBatches(ctx, "operation_journal", `started_at < ?`, journalCutoff)
-	rolloutCutoff := p.now().Add(-30 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	rolloutCutoff := p.now().Add(-30 * 24 * time.Hour).UTC()
 	rolloutDeleted := p.pruneTableInBatches(ctx, "rollout_jobs", `state IN ('complete','failed','cancelled') AND updated_at < ?`, rolloutCutoff)
 	// Space reclamation runs in vacuum on its own connection. Prune will
 	// otherwise hold the same single writer connection as report ingestion.
@@ -204,6 +226,7 @@ func (p *Policy) prune(ctx context.Context) error {
 		"events_deleted", deleted,
 		"daily_flaps_deleted", flapsDeleted,
 		"incident_orphans_deleted", orphanDeleted,
+		"latest_events_orphans_deleted", latestOrphansDeleted,
 		"web_links_deleted", webLinksDeleted,
 		"update_reminders_deleted", remindersDeleted,
 		"journal_deleted", journalDeleted,
@@ -246,7 +269,7 @@ func (p *Policy) pruneTableInBatches(ctx context.Context, table, whereClause str
 // incrementally without locking the database for minutes.
 func (p *Policy) vacuum(ctx context.Context) error {
 	start := p.now()
-	maint, err := sql.Open("sqlite", "file:"+p.DB.Path()+"?_pragma=busy_timeout(100)")
+	maint, err := sql.Open("sqlite", "file:"+p.DB.Path()+"?_pragma=busy_timeout(150)")
 	if err != nil {
 		return err
 	}
@@ -272,18 +295,19 @@ func (p *Policy) vacuum(ctx context.Context) error {
 	}
 	// Keep the total page budget close to the previous 64×1000 while
 	// releasing the write lock more frequently on slow storage.
+	var afterFree int64
 	for chunk := 0; chunk < 1000; chunk++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		chunkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		_, err := maint.ExecContext(chunkCtx, "PRAGMA incremental_vacuum(64)")
-		cancel()
-		if err != nil {
+		if err := runIncrementalVacuumChunk(ctx, maint, chunk); err != nil {
+			if chunk > 0 && isSQLiteBusyErr(err) {
+				p.Logger.Info("retention: incremental_vacuum paused under write lock", "chunks", chunk, "duration_ms", p.now().Sub(start).Milliseconds())
+				return errVacuumMoreWork
+			}
 			p.Logger.Warn("retention: incremental_vacuum failed", "duration_ms", p.now().Sub(start).Milliseconds(), "err", err)
 			return err
 		}
-		var afterFree int64
 		if err := maint.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&afterFree); err != nil {
 			return fmt.Errorf("read freelist_count: %w", err)
 		}
@@ -296,8 +320,41 @@ func (p *Policy) vacuum(ctx context.Context) error {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	p.Logger.Info("retention: incremental_vacuum done", "duration_ms", p.now().Sub(start).Milliseconds())
+	p.Logger.Info("retention: incremental_vacuum done", "duration_ms", p.now().Sub(start).Milliseconds(), "freelist_left", afterFree)
+	if afterFree > 0 {
+		return errVacuumMoreWork
+	}
 	return nil
+}
+
+func runIncrementalVacuumChunk(ctx context.Context, maint *sql.DB, chunk int) error {
+	attempts := 1
+	if chunk > 0 {
+		attempts = 3
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		chunkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_, lastErr = maint.ExecContext(chunkCtx, "PRAGMA incremental_vacuum(64)")
+		cancel()
+		if lastErr == nil || !isSQLiteBusyErr(lastErr) || attempt == attempts-1 {
+			return lastErr
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return lastErr
+}
+
+func isSQLiteBusyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "locked") || strings.Contains(low, "busy")
 }
 
 func (p *Policy) checkpoint(ctx context.Context) error {

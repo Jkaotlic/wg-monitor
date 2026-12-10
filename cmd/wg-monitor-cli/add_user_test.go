@@ -31,9 +31,14 @@ func TestAddUserHappyPath(t *testing.T) {
 		t.Fatalf("add-user: %v", err)
 	}
 	got := out.String()
-	for _, want := range []string{"vasya", "Token (raw,", "config.yaml", "https://wgmonitor.example.com"} {
+	for _, want := range []string{"vasya", "Token (raw,", "config.yaml", "https://wgmonitor.example.com", "awg_manager:", "external_reach:"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("output missing %q: %s", want, got)
+		}
+	}
+	for _, dont := range []string{"fail_threshold: 1", "expected_exit_ip: 198.51.100.21"} {
+		if strings.Contains(got, dont) {
+			t.Fatalf("generated yaml unexpectedly contains deprecated %q:\n%s", dont, got)
 		}
 	}
 

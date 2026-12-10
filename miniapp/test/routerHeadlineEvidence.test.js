@@ -29,4 +29,34 @@ describe('тревога запасного при проблеме с марш�
     })
     expect(headline).toMatchObject({ tone: 'danger', check: 'dns' })
   })
+
+  it('не понижает неподтверждённую резервом тревогу туннеля до мягкого evidence', () => {
+    const headline = routerHeadline({
+      ...withReserveIncident,
+      reserveOnlyAlert: false,
+      evidence: { state: 'stale', reason_code: 'routing_evidence_stale' },
+    })
+    expect(headline).toMatchObject({ tone: 'danger', check: 'tunnel_wg1' })
+  })
+
+  it('пробрасывает check несущего при carrier_failed', () => {
+    const headline = routerHeadline({
+      ...withReserveIncident,
+      incidents: [{ check_name: 'tunnel_wg0' }],
+      reserveOnlyAlert: false,
+      evidence: { state: 'failed', reason_code: 'carrier_failed' },
+    })
+    expect(headline).toMatchObject({ tone: 'danger', check: 'tunnel_wg0', tag: 'Несущий VPN-туннель не отвечает' })
+  })
+
+  it('сохраняет честный verdict при rules_unreadable и unknown evidence', () => {
+    const headline = routerHeadline({
+      router: { reach: 'online', last_seen_age_sec: 10 },
+      traffic: { mode: 'unknown', reason: 'rules_unreadable' },
+      incidents: [],
+      tunnels: [],
+      evidence: { state: 'unknown', reason_code: 'route_control_unknown' },
+    })
+    expect(headline.verdict).toContain('Правила обхода не удалось прочитать целиком')
+  })
 })

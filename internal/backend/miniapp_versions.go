@@ -77,6 +77,7 @@ type miniappVersionsResp struct {
 type miniappAgentNews struct {
 	Installed string `json:"installed"`
 	Available string `json:"available"`
+	Hidden    bool   `json:"hidden,omitempty"`
 }
 
 // miniappUpdateComponents -- закрытый список того, про что бывает новость.
@@ -184,6 +185,17 @@ func miniappVersionsBody(r *http.Request, d Deps, routerID int64, row db.RouterV
 			d.Logger.Warn("miniapp: update reminder ensure failed", "router_id", routerID, "component", n.Component, "err", err)
 		}
 	}
+	var agentInstalled, agentAvailable string
+	var agentHasNews bool
+	if u, err := d.DB.Users().GetByID(routerID); err == nil && u != nil {
+		agentInstalled = stringValue(u.LastDeployedVersion)
+		if available, ok := AgentUpdateNews(agentInstalled); ok {
+			agentAvailable, agentHasNews = available, true
+			if err := reminders.Ensure(routerID, "agent", agentAvailable); err != nil && d.Logger != nil {
+				d.Logger.Warn("miniapp: update reminder ensure failed", "router_id", routerID, "component", "agent", "err", err)
+			}
+		}
+	}
 
 	// Что экран имеет право показать: отложенное и скрытое сюда не попадает.
 	//
@@ -232,11 +244,14 @@ func miniappVersionsBody(r *http.Request, d Deps, routerID int64, row db.RouterV
 		resp.Unknown = append(resp.Unknown, miniappUnknownRow{Component: u.Component, Reason: u.Reason})
 	}
 
-	if u, err := d.DB.Users().GetByID(routerID); err == nil && u != nil {
-		installed := stringValue(u.LastDeployedVersion)
-		if available, ok := AgentUpdateNews(installed); ok {
-			resp.Agent = &miniappAgentNews{Installed: installed, Available: available}
+	if agentHasNews {
+		hidden := !visible[newsKey("agent", agentAvailable)]
+		if !hidden {
+			if err := reminders.MarkShown(routerID, "agent", agentAvailable); err != nil && d.Logger != nil {
+				d.Logger.Warn("miniapp: update reminder mark shown failed", "router_id", routerID, "component", "agent", "err", err)
+			}
 		}
+		resp.Agent = &miniappAgentNews{Installed: agentInstalled, Available: agentAvailable, Hidden: hidden}
 	}
 
 	// Снимка нет вовсе -- ни версий, ни метки времени. Это нормальное

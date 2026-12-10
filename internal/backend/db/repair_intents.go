@@ -84,3 +84,8 @@ func (r *RepairIntentsRepo) Pending(userID int64, check string, hardSince, now t
 		userID, check, hardSince.UTC(), now.UTC()).Scan(&exists)
 	return exists, err
 }
+
+func (r *RepairIntentsRepo) Delete(userID int64, checkName string) error {
+	_, err := r.d.db.Exec(`DELETE FROM repair_intents WHERE user_id=? AND check_name=?`, userID, checkName)
+	return err
+}

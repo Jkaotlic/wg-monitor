@@ -359,4 +359,12 @@ describe('быстрые действия с маршрутами', () => {
     expect(reason.compareDocumentPosition(root.querySelector('#route-lookup-site')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     render(null, root)
   })
+
+  it('mutateBlockReason единообразно блокирует sing-box, awgm_route и неполный снимок', async () => {
+    const { mutateBlockReason } = await import('../src/screens/RoutesTab.jsx')
+    expect(mutateBlockReason({ singbox_router: { enabled: true } })).toContain('sing-box')
+    expect(mutateBlockReason({ awgm_route: { enabled: true } })).toContain('AWGM Route')
+    expect(mutateBlockReason({ warnings: ['timeout'] })).toContain('неполный')
+    expect(mutateBlockReason({ tunnels: [] })).toBe('')
+  })
 })

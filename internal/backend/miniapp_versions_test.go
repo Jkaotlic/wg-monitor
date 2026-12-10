@@ -583,13 +583,17 @@ func TestMiniappUpdateReminderAgentComponent(t *testing.T) {
 	if !found {
 		t.Fatalf("отсрочка новости агента не записана по версии сервера: %+v", list)
 	}
-	if _, resp := getVersions(t, h, ownedID, telegramUserID); resp.Agent == nil || resp.Agent.Available != "v0.57.0" {
-		t.Fatalf("экран потерял блок агента: %+v", resp.Agent)
+	if _, resp := getVersions(t, h, ownedID, telegramUserID); resp.Agent == nil || resp.Agent.Available != "v0.57.0" || !resp.Agent.Hidden {
+		t.Fatalf("отложенный агент должен возвращаться с hidden=true: %+v", resp.Agent)
 	}
 	if v, ok := AgentUpdateNews("v0.56.0"); !ok || v != "v0.57.0" {
 		t.Errorf("AgentUpdateNews(v0.56.0) = %q %v", v, ok)
 	}
 	if _, ok := AgentUpdateNews("мусор"); ok {
 		t.Error("нечитаемая версия агента -- не новость")
+	}
+	SetVersion("v0.58.0")
+	if _, resp := getVersions(t, h, ownedID, telegramUserID); resp.Agent == nil || resp.Agent.Available != "v0.58.0" || resp.Agent.Hidden {
+		t.Fatalf("новая версия сервера должна сбрасывать hidden у агента: %+v", resp.Agent)
 	}
 }

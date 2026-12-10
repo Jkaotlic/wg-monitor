@@ -55,13 +55,30 @@ func TestEntwareSpaceCheckLowWarningAndUnavailable(t *testing.T) {
 		t.Fatalf("expected ok+low for 8%% free: %+v", got)
 	}
 
+	now := time.Unix(1700000000, 0)
+	failNext := true
+	execCalls := 0
 	unavail := &EntwareSpaceCheck{
+		MinInterval: 5 * time.Minute,
+		Now:         func() time.Time { return now },
 		Exec: func(context.Context, string, ...string) ([]byte, error) {
-			return nil, errors.New("df: /opt: No such file or directory")
+			execCalls++
+			if failNext {
+				return nil, errors.New("df: /opt: No such file or directory")
+			}
+			return []byte("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/sda1 1000000 500000 500000 50% /opt\n"), nil
 		},
 	}
 	gotU := unavail.Run(context.Background(), Deps{})
-	if gotU.Status != "ok" || gotU.Details["unavailable"] != true {
-		t.Fatalf("missing /opt should be ok+unavailable: %+v", gotU)
+	if gotU.Status != "ok" || gotU.Details["unverified"] != true || gotU.Details["unavailable"] != true {
+		t.Fatalf("missing /opt should be ok+unverified+unavailable: %+v", gotU)
+	}
+
+	// Error must NOT be cached for 5 minutes: next call probes immediately.
+	failNext = false
+	now = now.Add(time.Second)
+	gotRecovered := unavail.Run(context.Background(), Deps{})
+	if execCalls != 2 || gotRecovered.Status != "ok" || gotRecovered.Details["unverified"] == true {
+		t.Fatalf("expected immediate retry after df error without waiting MinInterval: calls=%d got=%+v", execCalls, gotRecovered)
 	}
 }

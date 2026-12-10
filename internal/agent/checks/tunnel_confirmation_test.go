@@ -214,3 +214,58 @@ func TestConfirmationHandshakeUnverifiedUnknownStaysOKNotFail(t *testing.T) {
 		t.Fatalf("contradictory error field left on unverified check: %+v", out[0])
 	}
 }
+
+func TestConfirmTunnelExtractsFirstIPv4FromDualStackAddress(t *testing.T) {
+	ip := tunnelIPv4Address("fd00::1/64, 10.0.0.2/32")
+	if ip == nil || ip.String() != "10.0.0.2" {
+		t.Fatalf("expected 10.0.0.2, got %v", ip)
+	}
+	if got := tunnelIPv4Address("fd00::1/64"); got != nil {
+		t.Fatalf("expected nil for IPv6-only address, got %v", got)
+	}
+}
+
+func TestConfirmationDoesNotSuppressDeadProxyOrAddresslessTunnel(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		tu         awgmgr.Tunnel
+		results    []TunnelProbeResult
+		wantReason string
+	}{
+		{
+			name:       "vless proxy tunnel",
+			tu:         awgmgr.Tunnel{ID: "vless1", Type: "vless", Enabled: true, Status: "running", InterfaceName: "tun0"},
+			results:    []TunnelProbeResult{{Target: "cloudflare", State: "unknown", Reason: "interface_address_missing"}, {Target: "google", State: "unknown", Reason: "interface_address_missing"}},
+			wantReason: "proxy_tunnel_unconfirmable",
+		},
+		{
+			name:       "sing-box tunnel timeout",
+			tu:         awgmgr.Tunnel{ID: "sb1", Type: "sing-box", Enabled: true, Status: "running", InterfaceName: "sb0"},
+			results:    []TunnelProbeResult{{Target: "cloudflare", State: "unknown", Reason: "cancelled"}, {Target: "google", State: "unknown", Reason: "cancelled"}},
+			wantReason: "proxy_tunnel_unconfirmable",
+		},
+		{
+			name:       "wg tunnel without ipv4 address",
+			tu:         awgmgr.Tunnel{ID: "wg1", Type: "awg", Enabled: true, Status: "running", InterfaceName: "nwg1"},
+			results:    []TunnelProbeResult{{Target: "cloudflare", State: "unknown", Reason: "interface_address_missing"}, {Target: "google", State: "unknown", Reason: "interface_address_missing"}},
+			wantReason: "interface_address_missing",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Fail("tunnel_"+tc.tu.ID, time.Now(), probeFailedReason, map[string]any{"matrix_ok": false})
+			applyTunnelConfirmation(&c, tc.tu, tc.results)
+			if c.Status != "fail" {
+				t.Fatalf("dead tunnel suppressed to %q: %+v", c.Status, c)
+			}
+			if c.Details["error"] != probeFailedReason {
+				t.Fatalf("error cleared/overwritten: %+v", c.Details)
+			}
+			if c.Details["unverified"] == true {
+				t.Fatalf("must not mark unverified: %+v", c.Details)
+			}
+			if c.Details["confirmation_unavailable_reason"] != tc.wantReason {
+				t.Fatalf("confirmation_unavailable_reason=%v want=%s", c.Details["confirmation_unavailable_reason"], tc.wantReason)
+			}
+		})
+	}
+}

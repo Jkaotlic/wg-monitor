@@ -1278,7 +1278,7 @@ func TestMiniappDNSResetDeniedToOwnerAndOperator(t *testing.T) {
 // только админ; владельцу 404 и на постановке, и на опросе результата.
 func TestMiniappCommandsPackageScheduleAdminOnly(t *testing.T) {
 	d, ownedID, _, ownerID := seedMiniappFleet(t)
-	if err := d.Users().UpdateLastSeenAgentVersion(ownedID, "v0.66.10"); err != nil {
+	if err := d.Users().UpdateLastSeenAgentVersion(ownedID, "v0.68.0"); err != nil {
 		t.Fatalf("set agent version: %v", err)
 	}
 	sink := &dashboardActionSink{}
@@ -1343,5 +1343,75 @@ func TestSanitizeAgentConfigArgs_RejectsURLWithCredentials(t *testing.T) {
 	})
 	if ok || rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 rejection when awgm_base_url contains userinfo, ok=%v code=%d", ok, rec.Code)
+	}
+}
+
+func TestAgentVersionGates_V068AndDashboardDNSReset(t *testing.T) {
+	d, ownedID, _, _ := seedMiniappFleet(t)
+	user, err := d.Users().GetByID(ownedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &dashboardActionSink{}
+	h := NewMux(Deps{DB: d, CommandSink: sink, DashboardToken: "secret", TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999})
+
+	if err := d.Users().UpdateLastSeenAgentVersion(ownedID, "v0.67.2"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"opkg_inventory_install", `{"action":"opkg_inventory_install"}`},
+		{"opkg_upgrade_selected", `{"action":"opkg_upgrade_selected","args":{"packages":["curl"]}}`},
+	} {
+		rec := postMiniappCommand(t, h, ownedID, 999, tc.body)
+		if rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("agent_too_old")) {
+			t.Fatalf("%s on v0.67.2: code=%d body=%s", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+
+	if err := d.Users().UpdateLastSeenAgentVersion(ownedID, "v0.30.0"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/agents/"+user.Nickname+"/commands", bytes.NewReader([]byte(`{"action":"dns_reset","args":{"dry_run":true}}`)))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("agent_too_old")) {
+		t.Fatalf("dashboard dns_reset on v0.30.0: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(sink.enqueued) != 0 {
+		t.Fatalf("rejected commands were enqueued: %+v", sink.enqueued)
+	}
+}
+
+func TestMiniappCommand_RoutePolicyPromote_ExpectedChain(t *testing.T) {
+	d, ownedID, _, _ := seedMiniappFleet(t)
+	sink := &dashboardActionSink{}
+	h := NewMux(Deps{DB: d, CommandSink: sink, DashboardToken: "secret", TelegramBotToken: "test-bot-token", TelegramAdminUserID: 999})
+
+	rec := postMiniappCommand(t, h, ownedID, 999, `{"action":"route_policy_promote","args":{"policy_name":"HydraRoute","tunnel_id":"awg10","expected_chain":["awg11","","awg10"]}}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("valid expected_chain rejected: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(sink.enqueued) != 1 {
+		t.Fatalf("expected 1 enqueued command, got %d", len(sink.enqueued))
+	}
+	gotChain, ok := sink.enqueued[0].Args["expected_chain"].([]string)
+	if !ok || len(gotChain) != 3 || gotChain[0] != "awg11" || gotChain[1] != "" || gotChain[2] != "awg10" {
+		t.Fatalf("expected_chain normalized wrong: %#v", sink.enqueued[0].Args["expected_chain"])
+	}
+
+	for _, bad := range []string{
+		`{"action":"route_policy_promote","args":{"policy_name":"HydraRoute","tunnel_id":"awg10","expected_chain":"awg11"}}`,
+		`{"action":"route_policy_promote","args":{"policy_name":"HydraRoute","tunnel_id":"awg10","expected_chain":["bad;id"]}}`,
+		`{"action":"route_policy_promote","args":{"policy_name":"HydraRoute","tunnel_id":"awg10","expected_chain":[123]}}`,
+	} {
+		rec := postMiniappCommand(t, h, ownedID, 999, bad)
+		if rec.Code != http.StatusBadRequest || !bytes.Contains(rec.Body.Bytes(), []byte("invalid_expected_chain")) {
+			t.Fatalf("expected 400 invalid_expected_chain for %s, got code=%d body=%s", bad, rec.Code, rec.Body.String())
+		}
 	}
 }

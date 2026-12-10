@@ -34,9 +34,9 @@ func TestDNSSecondaryHTTPDispatchPreservesModeAndGatesAgent(t *testing.T) {
 		{"pre-floor RC", "v0.66.3-rc0", map[string]any{"mode": "add_secondary", "dry_run": false}, 409, nil},
 		{"unknown version", "", map[string]any{"mode": "add_secondary", "dry_run": true}, 409, nil},
 		{"unparseable version", "dev", map[string]any{"mode": "add_secondary", "dry_run": true}, 409, nil},
-		{"bound preview", "v0.66.10-rc4", map[string]any{"mode": "add_secondary_plan", "dry_run": true}, 202, map[string]any{"mode": "add_secondary_plan", "dry_run": true}},
-		{"bound apply", "v0.66.10-rc10", map[string]any{"mode": "replace_reference_plan", "plan_id": planID}, 202, map[string]any{"mode": "replace_reference_plan", "dry_run": false, "plan_id": planID}},
-		{"prior RC rejects bound mode", "v0.66.10-rc3", map[string]any{"mode": "replace_reference_plan", "plan_id": planID}, 409, nil},
+		{"bound preview", "v0.68.0", map[string]any{"mode": "add_secondary_plan", "dry_run": true}, 202, map[string]any{"mode": "add_secondary_plan", "dry_run": true}},
+		{"bound apply", "v0.68.1", map[string]any{"mode": "replace_reference_plan", "plan_id": planID}, 202, map[string]any{"mode": "replace_reference_plan", "dry_run": false, "plan_id": planID}},
+		{"prior version rejects bound mode", "v0.67.2", map[string]any{"mode": "replace_reference_plan", "plan_id": planID}, 409, nil},
 	}
 	for _, bad := range []any{"", "unknown", " add_secondary ", nil, 1, true, []any{"add_secondary"}, map[string]any{}} {
 		cases = append(cases, struct {

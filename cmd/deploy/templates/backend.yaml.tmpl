@@ -32,7 +32,6 @@ state:
   realert_tick_sec: 60
 
 heartbeat:
-  stale_after_sec: 120
   stale_after_static_sec: 180
   stale_after_mobile_sec: 3600   # legacy HARD-OFFLINE threshold; applied only if mobile_lifecycle=false
   mobile_lifecycle: true         # wake-card (🚗) on Resumed=true + one-shot sleep-info (🌙) after mobile_sleep_after_sec
@@ -56,7 +55,7 @@ retention:
   wal_checkpoint_every: 1h
 
 # Amnezia Premium cabinet helper. vpn:// keys are added in the mini app
-# (router -> Cabinet) and stored outside state.db, encrypted with revive.key.
+# (router -> Tunnels -> New VPN tunnel) and stored outside state.db, encrypted with revive.key.
 # The backup archive carries the encrypted store, but NOT revive.key itself:
 # keep a copy of /etc/wg-monitor/revive.key (or wherever revive.key_file
 # points) separately, or the restored secrets are unreadable.

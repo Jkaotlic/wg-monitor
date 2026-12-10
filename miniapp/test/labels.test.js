@@ -288,3 +288,11 @@ describe('tunnel_power partial', () => {
     expect(commandRefreshesList('dns_reset', 'partial')).toBe(false)
   })
 })
+
+describe('entware_space в checkState', () => {
+  it('отличает норму, нехватку (low) и провал (fail)', () => {
+    expect(checkState({ check_name: 'entware_space', status: 'ok' })).toEqual({ label: 'места хватает', tone: 'ok' })
+    expect(checkState({ check_name: 'entware_space', status: 'ok', details: { low: true } })).toEqual({ label: 'место заканчивается', tone: 'warn' })
+    expect(checkState({ check_name: 'entware_space', status: 'fail' })).toEqual({ label: 'мало места', tone: 'danger' })
+  })
+})

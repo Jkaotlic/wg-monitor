@@ -372,7 +372,7 @@ func (r *Reporter) sendOnceLocked(ctx context.Context, trigger string, kick bool
 		// сна потерял бы Resumed=true.
 		r.lastReportAt = now
 		r.lastDeliveredStartAt = start
-		r.lastMaintenanceCheck = maintenanceCheck(results)
+		r.lastMaintenanceCheck = maintenanceCheck(results, r.hasCheck("external_reach"))
 	}
 	r.consecutiveAuthRejects = 0
 	r.lastAuthErrorAt = time.Time{}

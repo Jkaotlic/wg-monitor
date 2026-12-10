@@ -189,3 +189,15 @@ func TestWakeCheckLabelHydraRouteProvenVsUnproven(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderWakeReport_SkipsUnverifiedChecks(t *testing.T) {
+	checks := []wire.Check{
+		{Name: "tunnels", Status: "ok"},
+		{Name: "dns_ru", Status: "fail", Details: map[string]any{"unverified": true}},
+		{Name: "agent_heartbeat", Status: "ok"},
+	}
+	card := RenderWakeReport("client-h", checks)
+	if card.Badge != "🚗" || card.Details != "" {
+		t.Fatalf("unverified check should not pollute wake failure list: %+v", card)
+	}
+}

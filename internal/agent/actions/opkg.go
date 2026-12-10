@@ -276,6 +276,9 @@ func parseDfOptOutput(out []byte) (free, total int64, err error) {
 	}
 	// Busybox df: "Filesystem 1024-blocks Used Available Capacity Mounted on"
 	fields := strings.Fields(lines[1])
+	if len(fields) == 1 && len(lines) >= 3 {
+		fields = append(fields, strings.Fields(lines[2])...)
+	}
 	if len(fields) < 4 {
 		return 0, 0, fmt.Errorf("unexpected df fields: %q", lines[1])
 	}
@@ -563,6 +566,24 @@ func humanKB(kb int64) string {
 	return fmt.Sprintf("%.1f MB", mb)
 }
 
+func opkgLockFileOwner(path string) (pid int, alive bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if rest, ok := strings.CutPrefix(line, "pid="); ok {
+			p, err := strconv.Atoi(strings.TrimSpace(rest))
+			if err != nil || p <= 0 {
+				return 0, false
+			}
+			return p, processAlive(p)
+		}
+	}
+	return 0, false
+}
+
 func (o *OpkgRunner) lockHeldFresh() (path string, age time.Duration, ok bool) {
 	st, err := os.Stat(o.LockPath)
 	if err != nil {
@@ -570,6 +591,9 @@ func (o *OpkgRunner) lockHeldFresh() (path string, age time.Duration, ok bool) {
 	}
 	age = o.now().Sub(st.ModTime())
 	if age < o.LockTTL {
+		if pid, alive := opkgLockFileOwner(o.LockPath); pid > 0 && !alive {
+			return "", age, false
+		}
 		return o.LockPath, age, true
 	}
 	return "", age, false
@@ -583,7 +607,9 @@ func (o *OpkgRunner) releaseStaleLock() error {
 	if err != nil {
 		return err
 	}
-	if o.now().Sub(st.ModTime()) < o.LockTTL {
+	pid, alive := opkgLockFileOwner(o.LockPath)
+	deadOwner := pid > 0 && !alive
+	if o.now().Sub(st.ModTime()) < o.LockTTL && !deadOwner {
 		return nil
 	}
 	if err := os.Remove(o.LockPath); err != nil && !errors.Is(err, os.ErrNotExist) {

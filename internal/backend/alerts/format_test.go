@@ -1587,3 +1587,15 @@ func TestDNSAlertIgnoresSkippedAndMixedFailureDoesNotBlameTunnel(t *testing.T) {
 		t.Fatalf("expected human EPERM label and «DNS» hint in:\n%s", got)
 	}
 }
+
+func TestRecoveryHeadline_DistinguishesRoutingEngines(t *testing.T) {
+	if got := recoveryHeadline("hydraroute", map[string]any{"awgm_route_active": true}); !strings.Contains(got, "AWGM Route") {
+		t.Fatalf("expected AWGM Route recovery headline, got %q", got)
+	}
+	if got := recoveryHeadline("hydraroute", map[string]any{"singbox_router_enabled": true}); !strings.Contains(got, "sing-box") {
+		t.Fatalf("expected sing-box recovery headline, got %q", got)
+	}
+	if got := recoveryHeadline("hydraroute", map[string]any{"installed": true, "running": true}); !strings.Contains(got, "HydraRoute") {
+		t.Fatalf("expected HydraRoute fallback headline, got %q", got)
+	}
+}

@@ -723,8 +723,25 @@ describe('promoteTargets', () => {
   // интерфейса -- другая операция с другим радиусом поражения.
   it('предлагает звенья цепочки, кроме уже активного', () => {
     expect(promoteTargets(SNAP, 'awg11')).toEqual([
-      { policyName: 'HydraRoute', tunnelID: 'awg10', tunnelName: 'main', live: 'down', checkFailed: false, checkStale: false, checkUnverified: false, switchedOff: true },
+      { policyName: 'HydraRoute', tunnelID: 'awg10', tunnelName: 'main', expectedChain: ['awg11', 'awg10'], live: 'down', checkFailed: false, checkStale: false, checkUnverified: false, switchedOff: true },
     ])
+  })
+
+  it('сохраняет нетуннельные звенья пустыми строками в expectedChain', () => {
+    const snap = {
+      policy_model: true,
+      tunnels: SNAP.tunnels,
+      policies: [{
+        name: 'HydraRoute',
+        active_tunnel_id: 'awg11',
+        interfaces: [
+          { bind: 'OpkgTun11', name: 'work', role: 'active', tunnel_id: 'awg11' },
+          { bind: 'ISP', name: 'ISP', role: 'fallback' },
+          { bind: 'OpkgTun10', name: 'main', role: 'unavailable', tunnel_id: 'awg10' },
+        ],
+      }],
+    }
+    expect(promoteTargets(snap, 'awg11')[0].expectedChain).toEqual(['awg11', '', 'awg10'])
   })
 
   // Снимок старого агента политик не читает, и кнопку рисовать не на чем.

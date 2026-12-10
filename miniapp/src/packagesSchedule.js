@@ -6,6 +6,7 @@
 // статусом (wire.OpkgCronStatus / wire.EntwareCleanStatus): карточка после
 // каждого ответа просто перерисовывает состояние.
 import { AGENT_OLDER_THAN_APP } from './labels.js'
+import { agentAtLeast } from './agentConfig.js'
 import { MAINT_TEXTS } from './maintenance.js'
 import { stampText } from './stamp.js'
 
@@ -31,10 +32,12 @@ export const PACKAGE_JOBS = {
 
 const VERBS = new Set(['status', 'install', 'logs', 'remove'])
 
-export function packagesAction(kind, verb) {
+export function packagesAction(kind, verb, agentVersion = '') {
   const job = PACKAGE_JOBS[kind]
   if (!job) return ''
-  if (kind === 'opkg' && verb === 'install') return 'opkg_inventory_install'
+  if (kind === 'opkg' && verb === 'install') {
+    return agentVersion && !agentAtLeast(agentVersion, 'v0.68.0') ? 'opkg_cron_install' : 'opkg_inventory_install'
+  }
   if (VERBS.has(verb) || (verb === 'run' && job.canRun)) return `${job.prefix}_${verb}`
   return ''
 }

@@ -67,5 +67,11 @@ func TestDeferredAgentUpdateServiceUsesPrivateOpsDirectory(t *testing.T) {
 }
 
 func TestDeferredAgentUpdateRunnerPythonCompiles(t *testing.T) {
-	compileDeferredPython(t, renderDeferredAgentUpdateRunnerScript())
+	got := renderDeferredAgentUpdateRunnerScript()
+	for _, want := range []string{"pending_version", "deploy_pending", "409", "record_enqueued"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("runner script missing %q", want)
+		}
+	}
+	compileDeferredPython(t, got)
 }

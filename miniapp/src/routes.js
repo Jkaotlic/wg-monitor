@@ -8,7 +8,7 @@
 
 import { TUNNEL_EVENT_FRESH_MS, tunnelEventFresh } from './tunnelFreshness.js'
 import { rulesCount, pluralRu } from './labels.js'
-import { withSnapshotCarrier } from './trafficPath.js'
+import { isRunningState, withSnapshotCarrier } from './trafficPath.js'
 
 // Жив ли туннель прямо сейчас. Судить об этом можно ТОЛЬКО по status:
 // поле enabled в снимке отвечает на другой вопрос -- годится ли интерфейс
@@ -75,7 +75,7 @@ export function withCheckVerdict(snapshot, events, { failed = false, nowMs = Dat
   // его работающим; строка, «Порядок подхвата» и «Маршруты» -- тоже.
   // Выключенный настройкой не трогаем.
   const passing = new Set(
-    freshRows.filter((t) => t?.status === 'ok' && t?.run_state === 'running').map((t) => t.tunnel_id),
+    freshRows.filter((t) => t?.status === 'ok' && isRunningState(t?.run_state)).map((t) => t.tunnel_id),
   )
   const reported = new Set(eventRows.map((t) => t?.tunnel_id))
   if (!snapshot || (!requireTimestamp && failing.size === 0 && unchecked.size === 0 && passing.size === 0 && stale.size === 0) || !Array.isArray(snapshot.tunnels)) return snapshot
@@ -632,6 +632,7 @@ export function promoteTargets(snapshot, activeTunnelID) {
   const out = []
   for (const p of snapshot.policies ?? []) {
     if (p.active_tunnel_id !== activeTunnelID) continue
+    const expectedChain = (p.interfaces ?? []).map((it) => it.tunnel_id ?? '')
     for (const link of p.interfaces ?? []) {
       // Звено без tunnel_id -- это провайдер или мост, а не наш туннель:
       // route_policy_promote адресует звено именно туннелем, и назвать
@@ -642,6 +643,7 @@ export function promoteTargets(snapshot, activeTunnelID) {
         policyName: p.name,
         tunnelID: link.tunnel_id,
         tunnelName: t?.name || link.name || link.tunnel_id,
+        expectedChain,
         live: t ? tunnelLive(t) : 'unknown',
         checkFailed: Boolean(t?.check_failed),
         switchedOff: t ? tunnelSwitchedOff(t) : false,

@@ -19,7 +19,7 @@ func TestMiniappEventsCarriesCheckFacts(t *testing.T) {
 	d, ownedID, _, telegramUserID := seedMiniappFleet(t)
 	now := time.Now()
 	seed := map[string]string{
-		"dns":            `{"endpoints":3,"failed_count":1,"skipped_count":0,"rkn_probed":2,"rkn_suspect":0,"endpoints_detail":[{"target":"1.1.1.1"}]}`,
+		"dns":            `{"endpoints":3,"failed_count":1,"skipped_count":0,"rkn_probed":2,"rkn_suspect":0,"endpoints_detail":[{"type":"dot","target":"1.1.1.1:853","reachable":true,"rkn_status":"clean"},{"type":"plain","target":"192.168.0.1:53","ndms_name":"ISP","reachable":false,"err":"write udp 192.168.0.1:555->192.168.0.1:53: operation not permitted"}]}`,
 		"hydraroute":     `{"installed":true,"running":true,"routes_hrneo":26,"routes_ndms":2,"routes_static":0,"active_backend":"hydraroute","singbox_router_active":false}`,
 		"awg_manager":    `{"version":"2.17.2","firmware":"4.3.7","keenetic_os":"4.3.7","router_ip":"192.168.0.1","base_url":"http://192.168.0.1:2222"}`,
 		"external_reach": `{"targets_total":3,"targets_failed":[{"name":"ya.ru","err":"timeout"}],"targets_ok":["google.com","cloudflare.com"],"via_interface":"ISP"}`,
@@ -80,10 +80,13 @@ func TestMiniappEventsCarriesCheckFacts(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	for _, leak := range []string{"192.168.0.1", "2222", "ISP", "endpoints_detail"} {
+	for _, leak := range []string{"192.168.0.1", "2222", "ISP"} {
 		if strings.Contains(body, leak) {
 			t.Fatalf("топология %q утекла в мини-апп: %s", leak, body)
 		}
+	}
+	if !strings.Contains(body, `"1.1.1.1:853"`) || !strings.Contains(body, "внутренний DNS") || !strings.Contains(body, "заблокировано файрволом роутера") {
+		t.Fatalf("safe dns endpoints_detail missing in response: %s", body)
 	}
 }
 
@@ -411,5 +414,24 @@ func TestMiniappCheckFactsFrom_HydraClientRoutesAndAutolist(t *testing.T) {
 	arEnabled := miniappCheckFactsFrom("hydraroute", `{"awgm_route_enabled":true,"awgm_route_mode":"tproxy","awgm_route_version":"1.2.3","singbox_router_enabled":true}`)
 	if arEnabled == nil || !arEnabled.AWGMRouteEnabled || arEnabled.AWGMRouteMode != "tproxy" || arEnabled.AWGMRouteVersion != "1.2.3" || !arEnabled.SingboxRouterEnabled {
 		t.Fatalf("expected awgm_route_enabled/mode/version and singbox_router_enabled, got %+v", arEnabled)
+	}
+}
+
+func TestMiniappCheckDetailsDNSAndDNSRu(t *testing.T) {
+	dnsGot := miniappCheckDetailsFrom("dns", `{"unverified":true,"error":"hrdns_not_running","endpoints_detail":[{"type":"doh","target":"https://dns.google/secret-token","ndms_name":"Wireguard0","reachable":false,"err":"i/o timeout"}]}`)
+	if dnsGot == nil || dnsGot["unverified"] != true || dnsGot["error"] != "HydraRoute DNS не запущен" {
+		t.Fatalf("unexpected dns details: %#v", dnsGot)
+	}
+	eps, ok := dnsGot["endpoints_detail"].([]miniappDNSEndpoint)
+	if !ok || len(eps) != 1 || eps[0].Target != "dns.google" || eps[0].Err != "сервер не ответил вовремя" {
+		t.Fatalf("unexpected sanitized endpoints_detail: %#v", dnsGot["endpoints_detail"])
+	}
+
+	ruGot := miniappCheckDetailsFrom("dns_ru", `{"unverified":false,"error":"all 2 ru upstreams unreachable"}`)
+	if ruGot == nil || ruGot["error"] != "российские серверы DNS не отвечают" {
+		t.Fatalf("unexpected dns_ru details: %#v", ruGot)
+	}
+	if _, hasUnverified := ruGot["unverified"]; hasUnverified {
+		t.Fatalf("unverified=false should be omitted: %#v", ruGot)
 	}
 }

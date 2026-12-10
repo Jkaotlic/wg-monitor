@@ -389,3 +389,104 @@ func TestEngineDistinguishesOfflineFleetTargetFromLostReports(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineOnStopCalledOnPauseAndFail(t *testing.T) {
+	t.Run("pause", func(t *testing.T) {
+		d, ids := rolloutDB(t)
+		now := time.Now().UTC()
+		var stopped []string
+		e := Engine{
+			DB: d, Now: func() time.Time { return now },
+			Deploy: func(int64, string) (string, error) { return "cmd", nil },
+			Probe:  func(int64, time.Time) Probe { return Probe{Fresh: true, Version: "v1.0.0", NewHardIncidents: 1} },
+			OnStop: func(jobID string) { stopped = append(stopped, jobID) },
+		}
+		job, err := e.Create("v1.0.1", 1, ids, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Tick(job.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Tick(job.ID); err != nil {
+			t.Fatal(err)
+		}
+		if len(stopped) != 1 || stopped[0] != job.ID {
+			t.Fatalf("stopped=%v, want [%s]", stopped, job.ID)
+		}
+	})
+
+	t.Run("fail", func(t *testing.T) {
+		d, ids := rolloutDB(t)
+		now := time.Now().UTC()
+		var stopped []string
+		e := Engine{
+			DB: d, Now: func() time.Time { return now },
+			Deploy: func(int64, string) (string, error) { return "cmd", nil },
+			Probe: func(int64, time.Time) Probe {
+				return Probe{Fresh: true, Version: "v1.0.0", LastSeenAt: now}
+			},
+			OnStop: func(jobID string) { stopped = append(stopped, jobID) },
+		}
+		job, err := e.Create("v1.0.1", 1, ids, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Tick(job.ID); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Hour)
+		if _, err := e.Tick(job.ID); err != nil {
+			t.Fatal(err)
+		}
+		if len(stopped) != 1 || stopped[0] != job.ID {
+			t.Fatalf("stopped=%v, want [%s]", stopped, job.ID)
+		}
+	})
+}
+
+func TestEngineDefersOfflineFleetWaveImmediatelyIncludingZeroLastSeen(t *testing.T) {
+	d, ids := rolloutDB(t)
+	now := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	probes := map[int64]Probe{
+		ids[0]: {Fresh: true, Version: "v1.0.0", LastSeenAt: now},
+		ids[1]: {Fresh: false, ReportGap: true, LastSeenAt: time.Time{}, PendingVersion: "v1.0.0"},
+	}
+	e := Engine{
+		DB: d, ObservationWindow: time.Minute, Now: func() time.Time { return now },
+		Deploy: func(id int64, target string) (string, error) {
+			p := probes[id]
+			p.PendingVersion = target
+			probes[id] = p
+			return "cmd", nil
+		},
+		Probe: func(id int64, _ time.Time) Probe { return probes[id] },
+	}
+	job, err := e.Create("v1.0.1", 1, ids, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	probes[ids[0]] = Probe{Fresh: true, Version: "v1.0.1", LastSeenAt: now}
+	for _, want := range []string{"observing", "rolling"} {
+		now = now.Add(time.Minute)
+		got, err := e.Tick(job.ID)
+		if err != nil || got.State != want {
+			t.Fatalf("job=%+v err=%v, want %s", got, err, want)
+		}
+	}
+	_, targets, err := d.Rollouts().Get(job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !targets[1].Deferred {
+		t.Fatalf("expected offline fleet target to be marked deferred immediately: %+v", targets[1])
+	}
+	now = now.Add(time.Minute)
+	got, err := e.Tick(job.ID)
+	if err != nil || got.State != "complete" {
+		t.Fatalf("job=%+v err=%v, want complete without report_gap pause", got, err)
+	}
+}

@@ -1,4 +1,5 @@
 import { tunnelEventFresh } from './tunnelFreshness.js'
+import { isRunningState } from './trafficPath.js'
 // The single place system vocabulary becomes human vocabulary.
 //
 // Wording is ported from the bot rather than invented: the operator reads those
@@ -183,6 +184,11 @@ export function checkState(check, { stale = false } = {}) {
     if (state) return state
     return { label: check.status ?? 'неизвестно', tone: 'muted' }
   }
+  if (check.check_name === 'entware_space') {
+    if (check.status === 'fail') return { label: 'мало места', tone: 'danger' }
+    if (check.details?.low === true) return { label: 'место заканчивается', tone: 'warn' }
+    if (check.status === 'ok') return { label: 'места хватает', tone: 'ok' }
+  }
   if (check.status === 'fail') return { label: 'не работает', tone: 'danger' }
   if (check.status === 'ok') return { label: 'работает', tone: 'ok' }
   return { label: check.status ?? 'неизвестно', tone: 'muted' }
@@ -234,8 +240,8 @@ export function tunnelStateLabel(t) {
   if (t.enabled === false) return 'выключен'
   if (t.enabled == null) return 'неизвестно'
   // Проверка главнее состояния роутера (A1.1): упавшая проверка не оставляет «работает».
-  if (t.run_state === 'running' && (t.status === 'fail' || t.status === 'dead')) return 'поднят, но не отвечает'
-  if (t.run_state && t.run_state !== 'running' && t.run_state !== 'up') {
+  if (isRunningState(t.run_state) && (t.status === 'fail' || t.status === 'dead')) return 'поднят, но не отвечает'
+  if (t.run_state && !isRunningState(t.run_state)) {
     return { stopped: 'остановлен', disabled: 'выключен', dead: 'не на связи', fail: 'не на связи', failed: 'не на связи' }[t.run_state] ?? t.run_state
   }
   if (!t.run_state) return 'состояние неизвестно'
@@ -282,7 +288,7 @@ export function tunnelCountSummary(tunnels = [], incidents = [], freshness = {})
     (t) =>
       tunnelStateLabel(t) === 'работает' &&
       t.status === 'ok' &&
-      (t.run_state === 'running' || t.run_state === 'up') &&
+      isRunningState(t.run_state) &&
       !(incidents ?? []).some((i) => i.check_name === `tunnel_${t.tunnel_id}`),
   ).length
   return { total: own.length, working, unchecked: own.filter((t) => t.status === 'unknown').length }

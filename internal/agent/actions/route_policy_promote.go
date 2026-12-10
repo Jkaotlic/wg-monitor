@@ -90,14 +90,20 @@ func RoutePolicyPromoteJSON(ctx context.Context, c *awgmgr.Client, req wire.Rout
 	// Ошибка permit -- ещё не отказ: ответ мог потеряться после выполнения (контур
 	// S30). Решает постусловие, как и при успехе, который мог быть пустым.
 	after, ok := findAccessPolicy(fresh, policyName)
-	if permitErr != nil && (!ok || len(after.Interfaces) == 0 || !strings.EqualFold(strings.TrimSpace(after.Interfaces[0].Name), iface)) {
+	var afterSummary wire.RoutePolicySummary
+	var promoted bool
+	if ok {
+		afterSummary = buildPolicySummary(after, resolver)
+		promoted = len(afterSummary.Interfaces) > 0 && strings.EqualFold(strings.TrimSpace(afterSummary.Interfaces[0].Bind), iface)
+	}
+	if permitErr != nil && !promoted {
 		return "", fmt.Errorf("route_policy_promote: permit %q: %w", iface, permitErr)
 	}
-	if !ok || len(after.Interfaces) == 0 || !strings.EqualFold(strings.TrimSpace(after.Interfaces[0].Name), iface) {
+	if !promoted {
 		return "", fmt.Errorf("route_policy_promote: %q did not become the first link of %q", iface, policyName)
 	}
 
-	b, err := json.Marshal(buildPolicySummary(after, resolver))
+	b, err := json.Marshal(afterSummary)
 	if err != nil {
 		return "", err
 	}

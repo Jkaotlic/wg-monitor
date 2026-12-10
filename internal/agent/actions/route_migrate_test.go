@@ -16,15 +16,16 @@ import (
 // migrateRouter -- роутер с памятью: создание правила кладёт его в список DNS,
 // удаление статики убирает её. Флаги ломают отдельные шаги.
 type migrateRouter struct {
-	mu          sync.Mutex
-	hrRunning   bool
-	statics     []awgmgr.StaticRoute
-	dns         []awgmgr.DNSRoute
-	created     []awgmgr.DNSRoute
-	deleted     []string
-	calls       []string
-	failDelete  bool
-	hideCreated bool
+	mu              sync.Mutex
+	hrRunning       bool
+	awgmRouteActive bool
+	statics         []awgmgr.StaticRoute
+	dns             []awgmgr.DNSRoute
+	created         []awgmgr.DNSRoute
+	deleted         []string
+	calls           []string
+	failDelete      bool
+	hideCreated     bool
 	// ifaceAfterRefresh -- интерфейс туннеля после /api/routing/refresh: у
 	// opkg-туннелей он плавает.
 	ifaceAfterRefresh string
@@ -49,6 +50,13 @@ func (m *migrateRouter) server(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("/api/system/hydraroute-status", func(w http.ResponseWriter, r *http.Request) {
 		write(w, map[string]bool{"installed": true, "running": m.hrRunning})
+	})
+	mux.HandleFunc("/api/awgm-route/status", func(w http.ResponseWriter, r *http.Request) {
+		if !m.awgmRouteActive {
+			http.NotFound(w, r)
+			return
+		}
+		write(w, map[string]any{"installed": true, "enabled": true, "active": true, "mode": "firc"})
 	})
 	mux.HandleFunc("/api/system/hydraroute-control", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"success":true}`))
@@ -274,5 +282,15 @@ func TestRouteMigrate_ReconcilesOnIfaceAfterRefresh(t *testing.T) {
 	_ = json.Unmarshal([]byte(out), &res)
 	if res.NotApplied || res.Warning != "" || len(m.deleted) != 1 {
 		t.Fatalf("перенос на сменившийся интерфейс -- обычный успех: %s deleted=%v", out, m.deleted)
+	}
+}
+
+func TestRouteMigrate_AWGMRouteActiveRejected(t *testing.T) {
+	m := &migrateRouter{hrRunning: true, awgmRouteActive: true, statics: officeStatic()}
+	srv := m.server(t)
+	defer srv.Close()
+	_, err := buildRouteMigratePlan(context.Background(), awgmgr.New(srv.URL), wire.RouteMigrateRequest{RouteID: "st1"})
+	if err == nil || !strings.Contains(err.Error(), "awgm-route") {
+		t.Fatalf("expected awgm-route rejection, got %v", err)
 	}
 }

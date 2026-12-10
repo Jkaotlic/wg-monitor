@@ -408,6 +408,14 @@ func (w *Watcher) scan(ctx context.Context) {
 			err := w.sleep.SendSleeping(sleepCtx, u.ID, u.Nickname, latest)
 			cancelSleep()
 			if err != nil {
+				if notify.MaybeDelivered(err) {
+					metricOfflineMaybeDelivered.Add(1)
+					slog.Warn("heartbeat: send sleeping failed, могло дойти -- не повторяем", "user_id", u.ID, "nickname", u.Nickname, "err", err)
+					if pErr := w.d.KV().SetMobileSleepNotifiedAt(u.ID, latest); pErr != nil {
+						slog.Warn("heartbeat: persist mobile sleep state failed", "user_id", u.ID, "nickname", u.Nickname, "err", pErr)
+					}
+					continue
+				}
 				slog.Warn("heartbeat: send sleeping failed", "user_id", u.ID, "nickname", u.Nickname, "err", err)
 				// Reset so a future scan retries the one-shot.
 				w.mu.Lock()

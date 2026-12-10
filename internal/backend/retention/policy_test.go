@@ -314,20 +314,24 @@ func TestPolicy_Prune_DeletesOldJournalAndTerminalRolloutJobs(t *testing.T) {
 
 	if _, err := d.SQL().Exec(`INSERT INTO operation_journal (operation_id, router_id, actor_id, action, source, started_at) VALUES
 		('op-old', ?, 1, 'tunnel_restart', 'miniapp', ?),
+		('op-border-keep', ?, 1, 'tunnel_restart', 'miniapp', ?),
 		('op-new', ?, 1, 'tunnel_restart', 'miniapp', ?)`,
-		uid, now.Add(-91*24*time.Hour).Format(time.RFC3339),
-		uid, now.Add(-10*24*time.Hour).Format(time.RFC3339),
+		uid, now.Add(-91*24*time.Hour).UTC(),
+		uid, now.Add(-90*24*time.Hour+time.Hour).UTC(),
+		uid, now.Add(-10*24*time.Hour).UTC(),
 	); err != nil {
 		t.Fatalf("seed operation_journal: %v", err)
 	}
 
 	if _, err := d.SQL().Exec(`INSERT INTO rollout_jobs (id, target_version, state, created_by, created_at, updated_at) VALUES
 		('old-complete', 'v0.1.0', 'complete', 1, ?, ?),
+		('border-keep',  'v0.1.1', 'failed',   1, ?, ?),
 		('old-running',  'v0.2.0', 'rolling',  1, ?, ?),
 		('new-failed',   'v0.3.0', 'failed',   1, ?, ?)`,
-		now.Add(-32*24*time.Hour).Format(time.RFC3339), now.Add(-31*24*time.Hour).Format(time.RFC3339),
-		now.Add(-41*24*time.Hour).Format(time.RFC3339), now.Add(-40*24*time.Hour).Format(time.RFC3339),
-		now.Add(-6*24*time.Hour).Format(time.RFC3339), now.Add(-5*24*time.Hour).Format(time.RFC3339),
+		now.Add(-32*24*time.Hour).UTC(), now.Add(-31*24*time.Hour).UTC(),
+		now.Add(-31*24*time.Hour).UTC(), now.Add(-30*24*time.Hour+time.Hour).UTC(),
+		now.Add(-41*24*time.Hour).UTC(), now.Add(-40*24*time.Hour).UTC(),
+		now.Add(-6*24*time.Hour).UTC(), now.Add(-5*24*time.Hour).UTC(),
 	); err != nil {
 		t.Fatalf("seed rollout_jobs: %v", err)
 	}
@@ -346,16 +350,16 @@ func TestPolicy_Prune_DeletesOldJournalAndTerminalRolloutJobs(t *testing.T) {
 	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM operation_journal`).Scan(&journalCount); err != nil {
 		t.Fatal(err)
 	}
-	if journalCount != 1 {
-		t.Fatalf("operation_journal count = %d, want 1", journalCount)
+	if journalCount != 2 {
+		t.Fatalf("operation_journal count = %d, want 2 (border-keep + op-new)", journalCount)
 	}
 
 	var rolloutCount int
 	if err := d.SQL().QueryRow(`SELECT COUNT(*) FROM rollout_jobs`).Scan(&rolloutCount); err != nil {
 		t.Fatal(err)
 	}
-	if rolloutCount != 2 {
-		t.Fatalf("rollout_jobs count = %d, want 2 (only old-complete deleted)", rolloutCount)
+	if rolloutCount != 3 {
+		t.Fatalf("rollout_jobs count = %d, want 3 (border-keep + old-running + new-failed)", rolloutCount)
 	}
 }
 
@@ -389,5 +393,51 @@ func TestPolicy_RunLoop_RetriesOnErrorWithBackoff(t *testing.T) {
 	}
 	if got := errorRetryDelay(50 * time.Millisecond); got != 50*time.Millisecond {
 		t.Fatalf("errorRetryDelay(50ms) = %v, want 50ms", got)
+	}
+}
+
+func TestPolicy_Prune_DeletesLatestEventsOrphansAndErrVacuumMoreWorkRetriesSoon(t *testing.T) {
+	d := newTestDB(t)
+	uid := insertTestUser(t, d)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	if err := d.Events().Insert(uid, "tunnel_alive", "ok", "{}", now.Add(-1*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Events().Insert(uid, "tunnel_gone", "ok", "{}", now.Add(-10*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &Policy{
+		DB:     d,
+		Cfg:    Config{EventsDays: 30},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:    func() time.Time { return now },
+	}
+	if err := p.prune(context.Background()); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	rows, err := d.Events().LatestEventsByPrefix(uid, "tunnel_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].CheckName != "tunnel_alive" {
+		t.Fatalf("expected only tunnel_alive in latest_events, got %+v", rows)
+	}
+
+	p2 := &Policy{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	calls := 0
+	p2.runLoop(ctx, "vacuum", 40*time.Millisecond, 0, func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return errVacuumMoreWork
+		}
+		cancel()
+		return nil
+	})
+	if calls < 2 {
+		t.Fatalf("expected quick retry after errVacuumMoreWork, got %d calls", calls)
 	}
 }

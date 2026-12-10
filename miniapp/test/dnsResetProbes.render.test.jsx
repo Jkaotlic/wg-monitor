@@ -114,7 +114,7 @@ describe('«Эталонный DNS» (v0.57)', () => {
   })
 
   it('итог сброса -- пробы и пропущенные; отказ reference_unreachable -- «ничего не изменено»', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.68.0' }
     mocks.answers = { dns_reset: { status: 'ok', output: PREVIEW, payload: { probes: PROBES, plan: {
       id: '1795669250-' + 'a'.repeat(64), mode: 'replace_reference_plan', profile: 'test-profile',
       valid_for_sec: 240, add: ['tls upstream 198.51.100.53'],

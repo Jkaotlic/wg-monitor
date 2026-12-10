@@ -1,4 +1,4 @@
-import contextlib, importlib.util, io, os, socket, sys, types, unittest
+import contextlib, importlib.util, io, json, os, socket, sys, types, unittest
 import hashlib
 from pathlib import Path
 import shutil
@@ -519,6 +519,82 @@ class BootstrapHTTPSFallbackTest(unittest.TestCase):
             self.assertEqual(res.returncode, 12, res.stderr + res.stdout)
             self.assertIn("not an http or ftp url", res.stderr)
             self.assertIn("HTTPS downloader (curl/wget-ssl) unavailable", res.stderr)
+
+    def test_confirm_shell_timeout_not_root_auth_failed_and_system_info_skips_stop(self):
+        relay = load_relay()
+
+        class DummyTimeoutSock:
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+                self.sent = []
+
+        orig_send = relay.send_input
+        orig_recv = relay.ws_recv
+        orig_opener = relay.opener
+        orig_request = relay.request
+        try:
+            # 1) Timeout without login_refused must NOT emit ROOT_LOGIN_REFUSED / root_auth_failed.
+            def fake_send(sock, data):
+                sock.sent.append(data)
+
+            def fake_recv_timeout(_sock):
+                raise relay.socket.timeout("timed out")
+
+            relay.send_input = fake_send
+            relay.ws_recv = fake_recv_timeout
+            with self.assertRaises(relay.RelayError) as ctx_to:
+                relay.confirm_shell(DummyTimeoutSock([]))
+            self.assertNotEqual(str(ctx_to.exception), relay.ROOT_LOGIN_REFUSED)
+            self.assertIsNone(relay.err_code(ctx_to.exception))
+
+            # 2) Explicit Login incorrect inside confirm_shell still maps to root_auth_failed.
+            chunks = ["Login incorrect\n"]
+            relay.ws_recv = lambda _s: chunks.pop(0) if chunks else (_ for _ in ()).throw(relay.socket.timeout("timed out"))
+            with self.assertRaises(relay.RelayError) as ctx_ref:
+                relay.confirm_shell(DummyTimeoutSock([]))
+            self.assertEqual(relay.err_code(ctx_ref.exception), "root_auth_failed")
+
+            # 3) mode == "system_info" must NOT call POST /api/terminal/stop in finally.
+            calls = []
+            relay.opener = lambda _cfg: (object(), [])
+
+            def fake_request(_op, _cfg, method, path, *_a, **_kw):
+                calls.append((method, path))
+                return {"arch": "aarch64"}
+
+            relay.request = fake_request
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+                json.dump({"mode": "system_info", "base_url": "https://router.example"}, tf)
+                cfg_path = tf.name
+            try:
+                old_argv = sys.argv
+                sys.argv = ["awgm-relay.py", cfg_path]
+                relay.main()
+            finally:
+                sys.argv = old_argv
+                os.unlink(cfg_path)
+            self.assertEqual(calls, [("GET", "/api/system/info")])
+        finally:
+            relay.send_input = orig_send
+            relay.ws_recv = orig_recv
+            relay.opener = orig_opener
+            relay.request = orig_request
+
+    def test_render_agent_config_matches_external_reach_and_dns_threshold(self):
+        relay = load_relay()
+        rendered = relay.build_agent_config(
+            {"nickname": "keen-test"},
+            "https://wgmon.example",
+            "tok-123",
+        )
+        self.assertIn(
+            "checks:\n  dns:\n    auto_discover: true\n    test_domain: \"example.com\"\n",
+            rendered,
+        )
+        self.assertIn(
+            "external_reach:\n  enabled: true\n  bind_to_default: true\n  fail_threshold: 2\n",
+            rendered,
+        )
 
 
 if __name__ == "__main__":

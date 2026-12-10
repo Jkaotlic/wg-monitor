@@ -46,6 +46,8 @@ const DNSRuName = "dns_ru"
 type DNSRu struct {
 	// Endpoints читает апстримы dns-proxy из настроек роутера.
 	Endpoints func(ctx context.Context) ([]keenetic.DNSEndpoint, error)
+	// Engine возвращает сведения об активном DNS-движке роутера.
+	Engine func(ctx context.Context) DNSEngineInfo
 	// Probe спрашивает имя у самого апстрима (его транспортом), nil -- ответил.
 	Probe func(ctx context.Context, ep keenetic.DNSEndpoint, name string) error
 	// PrepareProbe, если задан, собирает Probe заново на каждый прогон: так
@@ -240,6 +242,12 @@ func (c *DNSRu) Run(ctx context.Context, _ Deps) []wire.Check {
 	c.mu.Unlock()
 	if len(ru) == 0 {
 		return nil
+	}
+	if c.Engine != nil {
+		if eng := c.Engine(ctx); eng.Engine == "hrdns" && !eng.HRDNSRunning {
+			return []wire.Check{Unverified(DNSRuName, start, "hrdns is not running: that is the dns check's concern",
+				map[string]any{"engine": "hrdns", "hrdns_running": false, "ru_upstreams": len(ru)})}
+		}
 	}
 
 	probe := c.Probe

@@ -11,6 +11,7 @@ import (
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/linkrepair"
 	"github.com/Jkaotlic/wg-monitor/internal/backend/sealedfile"
+	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
 
 // FreshConfigForRouter у фейковой панели -- здесь, рядом с тестами источника
@@ -244,6 +245,24 @@ func TestAutoRepairHint(t *testing.T) {
 	}
 	if !hint(id, "tunnel_awg12") {
 		t.Fatal("включённая автопочинка не видна")
+	}
+	if err := d.TunnelRepairSettings().Put(db.TunnelRepairSetting{
+		UserID: id, TunnelID: "awg12", Enabled: true,
+		Policy: &wire.AutoRepairPolicy{Failover: true, Failback: true},
+	}); err != nil {
+		t.Fatalf("Put failover-only: %v", err)
+	}
+	if hint(id, "tunnel_awg12") {
+		t.Fatal("при отключённых restart и reissue подсказка «починит сама» не должна показываться")
+	}
+	if err := d.TunnelRepairSettings().Put(db.TunnelRepairSetting{
+		UserID: id, TunnelID: "awg12", Enabled: true,
+		Policy: &wire.AutoRepairPolicy{Reissue: true},
+	}); err != nil {
+		t.Fatalf("Put reissue: %v", err)
+	}
+	if !hint(id, "tunnel_awg12") {
+		t.Fatal("при включённом reissue подсказка должна показываться")
 	}
 	if hint(id, "awg12") || hint(id, "dns") || hint(id, "tunnel_awg13") {
 		t.Fatal("подсказка у чужой проверки")

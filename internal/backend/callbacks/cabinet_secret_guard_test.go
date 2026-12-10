@@ -65,7 +65,7 @@ func TestCabinetSecretInChatIsDeletedAndAnswered(t *testing.T) {
 				}
 				text = f.sentMsgs[0]
 			}
-			if !strings.Contains(text, "в приложении") || strings.Contains(text, "SECRET") {
+			if !strings.Contains(text, "в приложении") || !strings.Contains(text, "Новый VPN-туннель") || strings.Contains(text, "SECRET") {
 				t.Fatalf("ответ: %q", text)
 			}
 		})

@@ -77,7 +77,7 @@ describe('«Сброс DNS»', () => {
   })
 
   it('начинает с добавления резерва и отправляет тот же план после подтверждения', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.68.0' }
     mocks.calls = []
     mocks.answers = { dns_reset: (args) => (args.dry_run ? plannedPreview(args.mode) : { status: 'ok', output: RESET }) }
     let sheet = null
@@ -111,7 +111,7 @@ describe('«Сброс DNS»', () => {
   // тем временем уже в очереди. Кнопка закрывается в момент отправки, а не по
   // приходу ответа: иначе второй сброс уходил бы без нового предпросмотра.
   it('без ответа на сброс кнопка всё равно закрыта', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.68.0' }
     mocks.calls = []
     mocks.answers = { dns_reset: (args) => plannedPreview(args.mode) }
     let sheet = null

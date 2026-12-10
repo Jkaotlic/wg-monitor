@@ -34,9 +34,8 @@ func ConfirmTunnel(ctx context.Context, tu awgmgr.Tunnel) []TunnelProbeResult {
 		{"google", "https://8.8.8.8/resolve?name=example.com&type=A"},
 	}
 	out := make([]TunnelProbeResult, len(targets))
-	address := strings.TrimSpace(strings.Split(tu.Address, "/")[0])
-	source := net.ParseIP(address)
-	if strings.TrimSpace(tu.InterfaceName) == "" || source == nil || source.To4() == nil {
+	source := tunnelIPv4Address(tu.Address)
+	if strings.TrimSpace(tu.InterfaceName) == "" || source == nil {
 		for i, target := range targets {
 			out[i] = TunnelProbeResult{Target: target.name, State: "unknown", Reason: "interface_address_missing"}
 		}
@@ -151,6 +150,32 @@ func confirmSuspectTunnels(ctx context.Context, checks []wire.Check, tunnels []a
 	wg.Wait()
 }
 
+func tunnelIPv4Address(raw string) net.IP {
+	for _, field := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		addr := strings.SplitN(strings.TrimSpace(field), "/", 2)[0]
+		if ip := net.ParseIP(addr); ip != nil {
+			if v4 := ip.To4(); v4 != nil {
+				return v4
+			}
+		}
+	}
+	return nil
+}
+
+func allProbeReasons(results []TunnelProbeResult, reason string) bool {
+	if len(results) == 0 {
+		return false
+	}
+	for _, r := range results {
+		if r.Reason != reason {
+			return false
+		}
+	}
+	return true
+}
+
 func confirmationCanResolve(c wire.Check) bool {
 	reason, _ := c.Details["error"].(string)
 	for _, r := range strings.Split(reason, "; ") {
@@ -178,8 +203,9 @@ func classifyTunnelFailure(c *wire.Check) {
 	}
 }
 
-func applyTunnelConfirmation(c *wire.Check, _ awgmgr.Tunnel, results []TunnelProbeResult) {
+func applyTunnelConfirmation(c *wire.Check, tu awgmgr.Tunnel, results []TunnelProbeResult) {
 	classifyTunnelFailure(c)
+	wasUnverified := c.Details["unverified"] == true
 	c.Details["confirmation_results"] = results
 	c.Details["confirmation_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 	state := "unknown"
@@ -216,7 +242,8 @@ func applyTunnelConfirmation(c *wire.Check, _ awgmgr.Tunnel, results []TunnelPro
 		c.Details["failure_kind"] = "data_path"
 		c.Details["error"] = "две независимые HTTPS-цели не ответили через VPN-туннель"
 	case "unknown":
-		if c.Details["failure_kind"] == "probe_target" || c.Details["unverified"] == true {
+		switch {
+		case wasUnverified:
 			if c.Details["unverified_problems"] == nil {
 				c.Details["unverified_problems"] = c.Details["error"]
 			}
@@ -227,6 +254,23 @@ func applyTunnelConfirmation(c *wire.Check, _ awgmgr.Tunnel, results []TunnelPro
 				c.Details["unverified_reason"] = "не удалось подтвердить отказ контрольной пробы независимым замером"
 				c.Details["failure_kind"] = "confirmation_unavailable"
 			}
+		case c.Details["failure_kind"] == "probe_target":
+			if !tunnelExpectsHandshake(tu) {
+				c.Details["confirmation_unavailable_reason"] = "proxy_tunnel_unconfirmable"
+				return
+			}
+			if allProbeReasons(results, "interface_address_missing") {
+				c.Details["confirmation_unavailable_reason"] = "interface_address_missing"
+				return
+			}
+			if c.Details["unverified_problems"] == nil {
+				c.Details["unverified_problems"] = c.Details["error"]
+			}
+			delete(c.Details, "error")
+			c.Status = "ok"
+			c.Details["unverified"] = true
+			c.Details["unverified_reason"] = "не удалось подтвердить отказ контрольной пробы независимым замером"
+			c.Details["failure_kind"] = "confirmation_unavailable"
 		}
 	}
 }

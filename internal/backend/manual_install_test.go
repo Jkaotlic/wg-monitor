@@ -103,6 +103,7 @@ func TestBuildManualInstallCommand(t *testing.T) {
 		`  url: "https://backend.example.com"`,
 		`  token: "tok-0123abcd"`,
 		`  nickname: "router-new"`,
+		"external_reach:\n  enabled: true\n  bind_to_default: true\n  fail_threshold: 2",
 		`ASSET="wg-monitor-agent-linux-$ARCH"`,
 		// Суммы -- константы, проверенные сервером по подписи, по архитектурам.
 		"arm64) WANT='" + manualInstallSums["wg-monitor-agent-linux-arm64"] + "' ;;",

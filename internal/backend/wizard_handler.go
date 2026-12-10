@@ -1161,7 +1161,18 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 			writeJSONError(w, http.StatusBadRequest, "invalid_tunnel_id", "tunnel_id must be a safe route target id")
 			return nil, false
 		}
-		return map[string]any{"policy_name": policy, "tunnel_id": tunnelID}, true
+		out := map[string]any{"policy_name": policy, "tunnel_id": tunnelID}
+		if rawChain, hasChain := args["expected_chain"]; hasChain && rawChain != nil {
+			chain, ok := sanitizeExpectedChain(rawChain)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_expected_chain", "expected_chain must be an array of at most 32 safe tunnel ids")
+				return nil, false
+			}
+			if len(chain) > 0 {
+				out["expected_chain"] = chain
+			}
+		}
+		return out, true
 	case "route_rebind":
 		src, _ := args["src_tunnel_id"].(string)
 		dst, _ := args["dst_tunnel_id"].(string)
@@ -1264,12 +1275,16 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 			writeJSONError(w, http.StatusBadRequest, "invalid_tunnel_id", "tunnel_id must be a safe tunnel id")
 			return nil, false
 		}
-		if !wizardNDMSNameLooksSafe(ndms) {
+		if ndms != "" && !wizardNDMSNameLooksSafe(ndms) {
 			writeJSONError(w, http.StatusBadRequest, "invalid_ndms_name", "ndms_name must match ^[A-Za-z0-9_-]{1,32}$")
 			return nil, false
 		}
 		enable, _ := args["enable"].(bool)
-		return map[string]any{"tunnel_id": tunnelID, "ndms_name": ndms, "enable": enable}, true
+		out := map[string]any{"tunnel_id": tunnelID, "enable": enable}
+		if ndms != "" {
+			out["ndms_name"] = ndms
+		}
+		return out, true
 	case "tunnel_restart":
 		// Either identifier is enough: awg-manager restarts by tunnel id, and
 		// opkg tunnels have no NDMS name at all. Whatever is present must still
@@ -1616,13 +1631,20 @@ func enqueueAgentCommandForUser(w http.ResponseWriter, d Deps, u *db.User, actio
 // выданным cmd_id. Возвращает, встала ли команда в очередь: мини-апп снимает
 // кулдаун перезагрузки, если нет.
 func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, action string, args map[string]any, resp wizardDeployResp) (bool, string) {
-	if action == "opkg_busybox_hold" {
-		version := ""
-		if u.LastDeployedVersion != nil {
-			version = *u.LastDeployedVersion
-		}
-		if !agentAtLeast(version, "v0.66.3") {
-			writeJSONError(w, http.StatusConflict, "agent_too_old", "BusyBox protection requires agent v0.66.3 or newer")
+	version := ""
+	if u.LastDeployedVersion != nil {
+		version = *u.LastDeployedVersion
+	}
+	switch action {
+	case "opkg_busybox_hold", "opkg_inventory_install", "opkg_upgrade_selected",
+		"porthop_status", "porthop_install", "porthop_remove", "porthop_logs",
+		"dns_reset":
+		if minVer, ok := miniappActionMinAgentVersion[action]; ok && !agentAtLeast(version, minVer) {
+			msg := action + " requires agent " + minVer + " or newer"
+			if action == "opkg_busybox_hold" {
+				msg = "BusyBox protection requires agent v0.66.3 or newer"
+			}
+			writeJSONError(w, http.StatusConflict, "agent_too_old", msg)
 			return false, ""
 		}
 	}
@@ -1643,10 +1665,6 @@ func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, a
 			if !ok {
 				writeJSONError(w, http.StatusBadRequest, "invalid_mode", "unsupported DNS reset mode")
 				return false, ""
-			}
-			version := ""
-			if u.LastDeployedVersion != nil {
-				version = *u.LastDeployedVersion
 			}
 			if cmp, known := releasesig.CompareReleaseTags(version, floor); !known || cmp < 0 {
 				writeJSONError(w, http.StatusConflict, "agent_too_old", "DNS mode requires agent "+floor+" or newer")
@@ -1753,6 +1771,43 @@ func wizardCmdResultHandler(d Deps) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(res)
 	}
+}
+
+func sanitizeExpectedChain(raw any) ([]string, bool) {
+	var items []string
+	switch v := raw.(type) {
+	case []string:
+		if len(v) > 32 {
+			return nil, false
+		}
+		items = make([]string, len(v))
+		for i, s := range v {
+			s = strings.TrimSpace(s)
+			if s != "" && !wizardRouteTargetIDLooksSafe(s) {
+				return nil, false
+			}
+			items[i] = s
+		}
+	case []any:
+		if len(v) > 32 {
+			return nil, false
+		}
+		items = make([]string, len(v))
+		for i, elem := range v {
+			s, ok := elem.(string)
+			if !ok {
+				return nil, false
+			}
+			s = strings.TrimSpace(s)
+			if s != "" && !wizardRouteTargetIDLooksSafe(s) {
+				return nil, false
+			}
+			items[i] = s
+		}
+	default:
+		return nil, false
+	}
+	return items, true
 }
 
 // newCmdID returns a hex-encoded 16-byte random ID suitable for wire.Command.ID.

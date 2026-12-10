@@ -83,6 +83,7 @@ type Engine struct {
 	Deploy            func(routerID int64, target string) (commandID string, err error)
 	DeployOwned       func(jobID string, routerID int64, target string) (commandID string, err error)
 	Probe             func(routerID int64, queuedAt time.Time) Probe
+	OnStop            func(jobID string)
 }
 
 func (e Engine) now() time.Time {
@@ -161,7 +162,7 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 			if reason != "" {
 				if reason == "report_gap" && target.Role == "fleet" && target.Status == "queued" &&
 					target.QueuedAt != nil && target.DispatchedAt == nil && probe.PendingVersion == job.TargetVersion &&
-					probe.LastSeenAt.Before(target.QueuedAt.Add(-ReportFreshness)) {
+					(target.Deferred || probe.LastSeenAt.IsZero() || probe.LastSeenAt.Before(target.QueuedAt.Add(-ReportFreshness))) {
 					if err := e.DB.Rollouts().SetTargetDeferred(id, target.RouterID); err != nil {
 						return job, err
 					}
@@ -176,6 +177,9 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 				if reason := e.installFailure(target, probe, job.TargetVersion, now); reason != "" {
 					if err := e.DB.Rollouts().Fail(id, reason, now); err != nil {
 						return job, err
+					}
+					if e.OnStop != nil {
+						e.OnStop(id)
 					}
 					return e.current(id)
 				}
@@ -208,6 +212,9 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 				if target.QueuedAt != nil && now.Sub(*target.QueuedAt) >= e.installTimeout()+e.window() {
 					if err := e.DB.Rollouts().Fail(id, "insufficient_reports", now); err != nil {
 						return job, err
+					}
+					if e.OnStop != nil {
+						e.OnStop(id)
 					}
 					return e.current(id)
 				}
@@ -251,6 +258,9 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 			if now.Sub(job.UpdatedAt) >= e.installTimeout() {
 				if err := e.DB.Rollouts().Fail(id, "timed_out", now); err != nil {
 					return job, err
+				}
+				if e.OnStop != nil {
+					e.OnStop(id)
 				}
 			}
 		}
@@ -317,14 +327,21 @@ func (e Engine) dispatchWave(job db.RolloutJob, targets []db.RolloutTarget, now 
 	if len(wave) > limit {
 		wave = wave[:limit]
 	}
-	if len(wave) == 0 {
+	offlineWave := false
+	if len(wave) == 0 && len(offline) > 0 {
 		// Offline routers are assigned last. Their first contact will pass
 		// the same durable dispatch gate as online devices.
 		wave = offline
+		offlineWave = true
 	}
 	for _, target := range wave {
 		if err := e.queue(job, target, now); err != nil {
 			return false, err
+		}
+		if offlineWave {
+			if err := e.DB.Rollouts().SetTargetDeferred(job.ID, target.RouterID); err != nil {
+				return false, err
+			}
 		}
 	}
 	return len(wave) > 0, nil
@@ -333,6 +350,9 @@ func (e Engine) dispatchWave(job db.RolloutJob, targets []db.RolloutTarget, now 
 func (e Engine) pause(job db.RolloutJob, reason string, now time.Time) (db.RolloutJob, error) {
 	if err := e.DB.Rollouts().Transition(job.ID, job.State, "paused", reason, now); err != nil {
 		return job, err
+	}
+	if e.OnStop != nil {
+		e.OnStop(job.ID)
 	}
 	return e.current(job.ID)
 }

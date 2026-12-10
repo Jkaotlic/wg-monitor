@@ -284,7 +284,7 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
         )}
       </Section>
 
-      {(endpoints.length > 0 || factRows.length > 0) && (
+      {(endpoints.length > 0 || factRows.length > 0 || dnsCheck?.details?.error) && (
         <Section title="Серверы DNS на роутере">
           <div class="card card-rows">
             {(endpoints.length > 0 ? endpoints.map(endpointRow) : factRows).map((r) => (

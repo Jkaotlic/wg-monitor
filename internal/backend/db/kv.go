@@ -27,3 +27,9 @@ func (r *KVRepo) Set(key, value string) error {
 		key, value)
 	return err
 }
+
+// Delete removes key from tg_state if present.
+func (r *KVRepo) Delete(key string) error {
+	_, err := r.d.db.Exec(`DELETE FROM tg_state WHERE key = ?`, key)
+	return err
+}

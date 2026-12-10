@@ -248,6 +248,7 @@ func NewCore(in Inputs) *Core {
 		ReportRatePerSec:          cfg.RateLimit.ReportPerSec,
 		ReportBurst:               cfg.RateLimit.ReportBurst,
 		MobileWakeAfter:           time.Duration(cfg.Heartbeat.MobileSleepAfterSec) * time.Second,
+		MobileLifecycleDisabled:   !mobileLifecycle,
 		DashboardStaleAfterStatic: time.Duration(cfg.Heartbeat.StaleAfterStaticSec) * time.Second,
 		DashboardStaleAfterMobile: time.Duration(dashboardMobileStaleAfter) * time.Second,
 		WizardToken:               cfg.Wizard.Token,

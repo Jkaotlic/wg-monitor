@@ -39,4 +39,16 @@ describe('сравнение адресов выхода: вывод', () => {
     render(null, root)
     root.remove()
   })
+  it('латинские домены в отчёте не отсекаются фильтром isRussianText', async () => {
+    const viaOut = '🌍 Через туннель (Wireguard0):\nExit IP: 203.0.113.10\n\n✅ cloudflare.com (200, 120ms)\n❌ youtube.com (timeout)'
+    const directOut = '🇷🇺 Напрямую:\nExit IP: 198.51.100.4\n\n✅ ya.ru\n⚠️ dns.google'
+    const root = await mount(viaOut, directOut)
+    expect(root.textContent).toContain('cloudflare.com (200, 120ms)')
+    expect(root.textContent).toContain('youtube.com (timeout)')
+    expect(root.textContent).toContain('ya.ru')
+    expect(root.textContent).toContain('dns.google')
+    expect(root.querySelectorAll('.compare-probe-site').length).toBe(4)
+    render(null, root)
+    root.remove()
+  })
 })

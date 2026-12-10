@@ -18,7 +18,7 @@ import { compareVersions } from './agentVersionPick.js'
 import { guardVerdict } from './labels.js'
 
 export const DNS_RESET_MIN_VERSION = 'v0.31.0'
-export const DNS_PLAN_MIN_VERSION = 'v0.66.10-rc4'
+export const DNS_PLAN_MIN_VERSION = 'v0.68.0'
 export const DNS_ADD_MODE = 'add_secondary_plan'
 export const DNS_REPLACE_MODE = 'replace_reference_plan'
 

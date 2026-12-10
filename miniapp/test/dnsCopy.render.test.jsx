@@ -50,7 +50,7 @@ beforeEach(() => {
 
 describe('«Скопировать команды» на экране сброса DNS', () => {
   it('админ получает команды из проверенного плана и копирует их целиком', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.68.0' }
     const root = await mount()
     expect(button(root, 'Скопировать команды')).toBeUndefined()
     await act(async () => button(root, 'Посмотреть, что изменится').click())
@@ -72,7 +72,7 @@ describe('«Скопировать команды» на экране сброс
   })
 
   it('не удалось скопировать -- сказано, что делать', async () => {
-    mocks.settings = { role: 'admin', agent_version: 'v0.66.10-rc4' }
+    mocks.settings = { role: 'admin', agent_version: 'v0.68.0' }
     mocks.copyReply = false
     const root = await mount()
     await act(async () => button(root, 'Посмотреть, что изменится').click())

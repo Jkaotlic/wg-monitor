@@ -464,3 +464,14 @@ func TestDNSRu_StateWriteRetriedAfterFailure(t *testing.T) {
 		t.Fatalf("запись не повторена: %q %v", body, err)
 	}
 }
+
+func TestDNSRu_HRDNSStoppedReturnsUnverified(t *testing.T) {
+	c := newDNSRu(ruRouterConfig(), &probeRecorder{dead: map[string]bool{testYandexHost: true}}, true)
+	c.Engine = func(context.Context) DNSEngineInfo {
+		return DNSEngineInfo{Engine: "hrdns", HRDNSRunning: false}
+	}
+	got := onlyCheck(t, c.Run(context.Background(), Deps{}))
+	if got.Status != "ok" || got.Details["unverified"] != true || got.Details["hrdns_running"] != false {
+		t.Fatalf("expected unverified when hrdns stopped, got %+v", got)
+	}
+}

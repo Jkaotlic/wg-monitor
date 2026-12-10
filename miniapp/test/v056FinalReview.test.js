@@ -172,6 +172,7 @@ describe('Fix 2: строка VPN-туннеля с открытой трево�
 
   it('экран передаёт тревоги в список', () => {
     const tab = readFileSync(new URL('../src/screens/TunnelsTab.jsx', import.meta.url), 'utf8')
-    expect(tab).toMatch(/tunnelList\(shown, checks\?\.incidents\)/)
+    expect(tab).toMatch(/const activeIncidents = checks\?\.incidents \?\? incidents/)
+    expect(tab).toMatch(/tunnelList\(shown, activeIncidents\)/)
   })
 })

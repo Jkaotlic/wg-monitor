@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
+	"github.com/Jkaotlic/wg-monitor/internal/backend/notify"
 )
 
 // failingOffline -- отправка, которая всегда падает с заданной ошибкой.
@@ -448,6 +449,7 @@ func TestWatcherClearsOfflineHardWhenHeartbeatFresh(t *testing.T) {
 type fakeSleep struct {
 	mu    sync.Mutex
 	calls []sleepRec
+	err   error
 }
 
 type sleepRec struct {
@@ -460,7 +462,7 @@ func (f *fakeSleep) SendSleeping(_ context.Context, uid int64, nick string, ls t
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, sleepRec{uid, nick, ls})
-	return nil
+	return f.err
 }
 
 func (f *fakeSleep) snapshot() []sleepRec {
@@ -816,5 +818,46 @@ func TestWatcherRechecksSilenceAgainstReportsDuringScan(t *testing.T) {
 	w.scan(context.Background())
 	if got := len(off.snapshot()); got != 0 {
 		t.Fatalf("freshly reported router got %d offline alerts", got)
+	}
+}
+
+func TestWatcherMobileLifecycle_MaybeDeliveredPersistedAndNotRetried(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "sleep-maybe.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	tok := "dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00dd00"
+	uid, _ := d.Users().InsertWithKind("client-m", tok, "1.1.1.1", "nwg0", db.KindMobile)
+	now := time.Now().UTC()
+	lastSeen := now.Add(-6 * time.Minute)
+	if err := d.Events().Insert(uid, "agent_heartbeat", "ok", "", lastSeen); err != nil {
+		t.Fatal(err)
+	}
+	sleep := &fakeSleep{err: errors.Join(notify.ErrNoneDelivered, context.DeadlineExceeded)}
+	w := NewWatcher(d, &fakeOffline{}, Config{
+		MobileLifecycle:  true,
+		MobileSleepAfter: 5 * time.Minute,
+		ScanEvery:        time.Hour,
+	})
+	w.SetSleepNotifier(sleep)
+	driveScan(w, now)
+	if got := len(sleep.snapshot()); got != 1 {
+		t.Fatalf("sleep calls=%d, want 1", got)
+	}
+	notifiedAt, ok, err := d.KV().GetMobileSleepNotifiedAt(uid)
+	if err != nil || !ok || !notifiedAt.Equal(lastSeen.UTC()) {
+		t.Fatalf("GetMobileSleepNotifiedAt = (%v, %v, %v), want %v", notifiedAt, ok, err, lastSeen)
+	}
+	// Repeat scan (including restarted watcher) must not retry SendSleeping after MaybeDelivered.
+	w2 := NewWatcher(d, &fakeOffline{}, Config{
+		MobileLifecycle:  true,
+		MobileSleepAfter: 5 * time.Minute,
+		ScanEvery:        time.Hour,
+	})
+	w2.SetSleepNotifier(sleep)
+	driveScan(w2, now.Add(time.Minute))
+	if got := len(sleep.snapshot()); got != 1 {
+		t.Fatalf("sleep retried after MaybeDelivered: calls=%d", got)
 	}
 }

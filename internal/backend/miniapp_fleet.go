@@ -387,7 +387,7 @@ func miniappFleetHandler(d Deps) http.HandlerFunc {
 		resp.Backend = miniappFleetBackend{
 			Version:         serverVersion,
 			LatestVersion:   latest,
-			UpdateAvailable: upstream.SoftwareNewerThan(serverVersion, latest),
+			UpdateAvailable: latest != "" && compareDashboardReleaseTags(latest, serverVersion) > 0,
 			SecretsWarning:  d.CabinetSealWarning,
 		}
 

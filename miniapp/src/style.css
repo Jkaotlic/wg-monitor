@@ -889,6 +889,23 @@ body {
   overflow-wrap: anywhere;
 }
 
+.compare-probe-sites {
+  margin: var(--sp-2) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--muted);
+}
+
+.compare-probe-site {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
 /* Three readings of the same comparison, same recipe as .traffic-note (12-16%
    tint of the state hue over --surface, plain --text on top) so this block
    reads as one family with the traffic card above it rather than a separate

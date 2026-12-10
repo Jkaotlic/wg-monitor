@@ -23,9 +23,9 @@ describe('структурированный план DNS', () => {
   })
 
   it('открывает применение только агентам с поддержкой планов', () => {
-    expect(dnsPlansAvailable({ role: 'admin', agent_version: 'v0.66.10-rc3' })).toBe(false)
-    expect(dnsPlansAvailable({ role: 'admin', agent_version: 'v0.66.10-rc10' })).toBe(true)
-    expect(dnsPlansAvailable({ role: 'owner', agent_version: 'v0.66.10' })).toBe(false)
+    expect(dnsPlansAvailable({ role: 'admin', agent_version: 'v0.67.2' })).toBe(false)
+    expect(dnsPlansAvailable({ role: 'admin', agent_version: 'v0.68.0' })).toBe(true)
+    expect(dnsPlansAvailable({ role: 'owner', agent_version: 'v0.68.0' })).toBe(false)
   })
 })
 
