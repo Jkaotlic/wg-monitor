@@ -161,8 +161,8 @@ func (r *Router) HandleCallback(ctx context.Context, q *tg.CallbackQuery) {
 	statusLine, err := r.silence.Apply(ctx, q, args, role)
 	if err != nil {
 		msg := "Ошибка: " + err.Error()
-		if len(msg) > 200 {
-			msg = msg[:200]
+		if r := []rune(msg); len(r) > 200 {
+			msg = string(r[:199]) + "…"
 		}
 		_ = r.tg.AnswerCallbackQuery(ctx, q.ID, msg)
 		slog.Error("silence failed", "err", err)

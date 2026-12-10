@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Jkaotlic/wg-monitor/pkg/wire"
 )
@@ -1529,5 +1530,60 @@ func TestFormatHard_EntwareSpaceAndProxyTunnelAndAWGMRoute(t *testing.T) {
 	})
 	if !strings.Contains(ar, "AWGM Route") || strings.Contains(ar, "не установлен") {
 		t.Fatalf("hydraroute with awgm_route_enabled must name AWGM Route, not missing HydraRoute:\n%s", ar)
+	}
+}
+
+func TestHumaniseNetErr_FirewallEPERMAndUTF8SafeFallback(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"write: write udp 203.0.113.10:59312->8.8.8.8:53: write: operation not permitted", "заблокировано файрволом роутера"},
+		{"connect: EPERM", "заблокировано файрволом роутера"},
+		{"dial tcp: permission denied", "нет доступа"},
+		{"tls: x509: certificate signed by unknown authority", "ошибка сертификата TLS"},
+		{"read tcp: unexpected EOF", "соединение оборвалось"},
+		{"EOF", "соединение оборвалось"},
+		{"write udp 198.51.100.1:12345->8.8.8.8:53: custom error", "custom error"},
+	}
+	for _, c := range cases {
+		if got := humaniseNetErr(c.in); got != c.want {
+			t.Errorf("humaniseNetErr(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	cyrillicLong := strings.Repeat("ошибка", 15) // > 60 рун, многобайтный UTF-8
+	got := humaniseNetErr(cyrillicLong)
+	if !utf8.ValidString(got) || len([]rune(got)) > 60 {
+		t.Fatalf("humaniseNetErr UTF-8 truncation broke string: valid=%v runes=%d %q", utf8.ValidString(got), len([]rune(got)), got)
+	}
+}
+
+func TestDNSAlertIgnoresSkippedAndMixedFailureDoesNotBlameTunnel(t *testing.T) {
+	d := map[string]any{
+		"endpoints":     4,
+		"failed_count":  2,
+		"skipped_count": 1,
+		"endpoints_detail": []any{
+			map[string]any{"type": "plain", "target": "8.8.8.8:53", "reachable": false, "err": "operation not permitted"},
+			map[string]any{"type": "dot", "target": "1.1.1.1:853", "ndms_name": "Wireguard1", "reachable": false, "err": "i/o timeout"},
+			map[string]any{"type": "dot", "target": "9.9.9.9:853", "ndms_name": "Wireguard6", "reachable": false, "skipped": true},
+			map[string]any{"type": "doh", "target": "https://dns.yandex.ru/dns-query", "reachable": true},
+		},
+	}
+	ns := []NeighborSummary{
+		{CheckName: "tunnel_awg11", TunnelName: "Основной", NDMSName: "Wireguard1", Interface: "nwg1", Status: "alive", HandshakeAge: 5},
+		{CheckName: "tunnel_awg16", TunnelName: "Резервный", NDMSName: "Wireguard6", Interface: "nwg6", Status: "alive", HandshakeAge: 5},
+	}
+	got := FormatHard(HardArgs{
+		Nickname: "router-a", CheckName: "dns", HardSince: time.Now(), ConsecFails: 3,
+		Check: wire.Check{Name: "dns", Status: "fail", Details: d}, Neighbors: ns,
+	})
+	for _, bad := range []string{"Все упавшие DNS-серверы", "Оба упавших DNS-сервера", "Резервный", "испортился именно VPN-туннель", "начните с его перезапуска"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("mixed/skipped DNS failure must not blame one tunnel (%q):\n%s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "заблокировано файрволом роутера") || !strings.Contains(got, "на экране «DNS»") {
+		t.Fatalf("expected human EPERM label and «DNS» hint in:\n%s", got)
 	}
 }

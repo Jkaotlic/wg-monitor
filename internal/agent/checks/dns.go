@@ -532,7 +532,15 @@ func (c DNS) resolveIface(ndms string) string {
 	if ndms == "" {
 		return ""
 	}
-	return c.IfaceMap[ndms]
+	if iface := c.IfaceMap[ndms]; iface != "" {
+		return iface
+	}
+	for _, iface := range c.IfaceMap {
+		if iface == ndms {
+			return iface
+		}
+	}
+	return ""
 }
 
 func (c DNS) shouldSkipNDMSEndpoint(ep keenetic.DNSEndpoint, ifaceMapFresh bool) bool {

@@ -348,11 +348,11 @@ func parseServerLine(directive string, args []string, curGroup string) (parsedSe
 	}
 	for i := 1; i < len(args); i++ {
 		switch args[i] {
-		case "-exclude-default-group":
+		case "-exclude-default-group", "-e":
 			srv.excludeDefault = true
-		case "-bootstrap-dns":
+		case "-bootstrap-dns", "-b":
 			srv.bootstrap = true
-		case "-group":
+		case "-group", "-g":
 			if i+1 < len(args) {
 				g := strings.ToLower(strings.TrimSpace(args[i+1]))
 				if g != "" && !slices.Contains(srv.groups, g) {
@@ -360,14 +360,14 @@ func parseServerLine(directive string, args []string, curGroup string) (parsedSe
 				}
 				i++
 			}
-		case "-host-name", "-tls-host-verify":
+		case "-host-name", "-hn", "-tls-host-verify":
 			if i+1 < len(args) {
 				if srv.endpoint.SNI == "" {
 					srv.endpoint.SNI = strings.TrimSpace(args[i+1])
 				}
 				i++
 			}
-		case "-interface":
+		case "-interface", "-if":
 			if i+1 < len(args) {
 				srv.endpoint.NDMSName = strings.TrimSpace(args[i+1])
 				i++
@@ -421,7 +421,7 @@ func (st *rawState) project() ParsedConfig {
 	groups := make(map[string]*groupAccum)
 
 	for _, srv := range st.servers {
-		if srv.bootstrap && srv.excludeDefault && len(srv.groups) == 0 {
+		if srv.bootstrap && !hasClientGroup(srv.groups) {
 			continue
 		}
 		// Default (global/foreign) membership: SmartDNS puts every non-excluded
@@ -483,6 +483,15 @@ func (st *rawState) project() ParsedConfig {
 		})
 	}
 	return out
+}
+
+func hasClientGroup(groups []string) bool {
+	for _, g := range groups {
+		if g != "" && g != "bootstrap" {
+			return true
+		}
+	}
+	return false
 }
 
 func mergeTransportLabel(cur, next string) string {

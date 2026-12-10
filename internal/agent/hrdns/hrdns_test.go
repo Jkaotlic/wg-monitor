@@ -164,3 +164,33 @@ domain-set -name late-ru -file ru-late.list
 		t.Fatalf("deferred domain-set / -tls-host-verify zones = %#v", zones)
 	}
 }
+
+func TestParseConfigExcludesBootstrapWithoutExcludeDefaultAndSupportsShortFlags(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "hrdns.conf")
+	if err := os.WriteFile(conf, []byte(`
+server 8.8.8.8 -bootstrap-dns
+server 9.9.9.9 -b
+server 1.1.1.1 -bootstrap-dns -group bootstrap
+server-https https://dns.yandex.ru/dns-query
+server-https https://cloudflare-dns.com/dns-query -e -g g1 -if nwg4 -hn cloudflare-dns.com
+nameserver /openai.com/g1
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	parsed, err := (&Detector{ConfigPath: conf}).ParseConfig()
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if len(parsed.Endpoints) != 1 || parsed.Endpoints[0].URL != "https://dns.yandex.ru/dns-query" {
+		t.Fatalf("endpoints = %+v, want only default Yandex DoH without bootstrap servers", parsed.Endpoints)
+	}
+	if len(parsed.Groups) != 1 {
+		t.Fatalf("groups = %+v, want 1 group (g1)", parsed.Groups)
+	}
+	g := parsed.Groups[0]
+	if g.Name != "g1" || g.Interface != "nwg4" || g.Transport != "doh" || g.Domains != 1 || !slices.Equal(g.Providers, []string{"cloudflare"}) {
+		t.Fatalf("group = %+v, want g1 over nwg4", g)
+	}
+}

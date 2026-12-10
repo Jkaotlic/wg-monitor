@@ -817,3 +817,29 @@ func TestDNS_RKNMixedReachableVerdicts(t *testing.T) {
 		})
 	}
 }
+
+func TestDNS_ResolveIfaceMatchesLinuxIfaceName(t *testing.T) {
+	var dialedIfaces []string
+	chk := DNS{
+		Endpoints: []keenetic.DNSEndpoint{
+			{Type: "plain", Host: "127.0.0.1", Port: 1, NDMSName: "nwg4"},
+			{Type: "plain", Host: "127.0.0.1", Port: 2, NDMSName: "nwg99"},
+		},
+		TestDomain:      "example.com",
+		PerProbeTimeout: 100 * time.Millisecond,
+		IfaceDialFn: func(iface string) *net.Dialer {
+			dialedIfaces = append(dialedIfaces, iface)
+			return &net.Dialer{}
+		},
+		IfaceMapProvider: func(context.Context) (map[string]string, error) {
+			return map[string]string{"Wireguard4": "nwg4"}, nil
+		},
+	}
+	got := chk.Run(context.Background(), Deps{})
+	if len(dialedIfaces) != 1 || dialedIfaces[0] != "nwg4" {
+		t.Fatalf("dialedIfaces = %v, want [nwg4]", dialedIfaces)
+	}
+	if got.Details["skipped_count"] != 1 {
+		t.Fatalf("skipped_count = %v, want 1 (only nwg99 skipped)", got.Details["skipped_count"])
+	}
+}

@@ -1083,7 +1083,7 @@ func humanTunnelNameByNDMS(ndms string, ns []NeighborSummary) string {
 func impactFor(checkName string, d map[string]any, ns []NeighborSummary) string {
 	switch checkCategory(checkName) {
 	case "dns":
-		return "Домены могут не открываться или уходить не туда: сайты, приложения и правила HR-Neo зависят от DNS."
+		return "Домены могут не открываться или уходить не туда: сайты, приложения и правила маршрутизации зависят от DNS."
 	case "tunnel":
 		if tunnelProbeOnly(d) {
 			return "Независимая проверка через VPN-туннель отвечает. Сбой контрольной цели сам по себе не означает, что сайты через VPN недоступны."
@@ -1188,30 +1188,42 @@ func diagnose(checkName string, d map[string]any, ns []NeighborSummary) string {
 	return ""
 }
 
-func diagnoseDNS(d map[string]any, ns []NeighborSummary) string {
-	if allReachableDNSSuspect(d) {
-		return "На всех проверенных серверах ответы похожи на блокировку: серверы имён живы, но ответ подменяют по дороге. Помогает шифрованный поиск имён или другой сервер."
-	}
-
-	failed := mapsSlice(d, "endpoints_detail")
+// failedDNSIface возвращает имя единственного VPN-интерфейса, если все реально
+// упавшие (не пропущенные) DNS-апстримы шли через него, и число таких падений.
+func failedDNSIface(d map[string]any) (string, int) {
 	failedIfaces := map[string]int{}
-	for _, ep := range failed {
+	failedObserved := 0
+	for _, ep := range mapsSlice(d, "endpoints_detail") {
 		reachable, _ := ep["reachable"].(bool)
-		if reachable {
+		skipped, _ := ep["skipped"].(bool)
+		if reachable || skipped {
 			continue
 		}
+		failedObserved++
 		ndms, _ := ep["ndms_name"].(string)
 		if ndms != "" {
 			failedIfaces[ndms]++
 		}
 	}
+	if failedObserved == 0 || len(failedIfaces) != 1 {
+		return "", failedObserved
+	}
+	for k, n := range failedIfaces {
+		if n == failedObserved {
+			return k, failedObserved
+		}
+	}
+	return "", failedObserved
+}
+
+func diagnoseDNS(d map[string]any, ns []NeighborSummary) string {
+	if allReachableDNSSuspect(d) {
+		return "На всех проверенных серверах ответы похожи на блокировку: серверы имён живы, но ответ подменяют по дороге. Помогает шифрованный поиск имён или другой сервер."
+	}
+
 	total, _ := intOrZero(d, "endpoints")
 	failedCount, _ := intOrZero(d, "failed_count")
-	if len(failedIfaces) == 1 && failedCount > 0 {
-		var ndms string
-		for k := range failedIfaces {
-			ndms = k
-		}
+	if ndms, failedObserved := failedDNSIface(d); ndms != "" && failedObserved > 0 {
 		label := humanTunnelLabelByNDMS(ndms, ns)
 		name := humanTunnelNameByNDMS(ndms, ns)
 		prefix := "Все упавшие DNS-серверы"
@@ -1392,23 +1404,7 @@ func adviseDNS(d map[string]any, ns []NeighborSummary) string {
 		return "Похоже, провайдер подменяет ответы на запросы имён. Откройте приложение, экран «Туннели» — там видно, через какой VPN-туннель уходят эти запросы; их стоит увести в обход."
 	}
 
-	failed := mapsSlice(d, "endpoints_detail")
-	failedIfaces := map[string]int{}
-	for _, ep := range failed {
-		reachable, _ := ep["reachable"].(bool)
-		if reachable {
-			continue
-		}
-		ndms, _ := ep["ndms_name"].(string)
-		if ndms != "" {
-			failedIfaces[ndms]++
-		}
-	}
-	if len(failedIfaces) == 1 {
-		var iface string
-		for k := range failedIfaces {
-			iface = k
-		}
+	if iface, _ := failedDNSIface(d); iface != "" {
 		label := humanTunnelLabelByNDMS(iface, ns)
 		name := humanTunnelNameByNDMS(iface, ns)
 		if neighborsAlive(ns) {
@@ -1416,7 +1412,7 @@ func adviseDNS(d map[string]any, ns []NeighborSummary) string {
 		}
 		return fmt.Sprintf("Откройте приложение, экран «Диагностика»: там видно, работает ли интернет напрямую. Если напрямую работает, а через обход нет — дело в VPN-туннеле «%s».", name)
 	}
-	return "Подождите минуту — сервер имён мог не ответить разово. Если не вернётся, откройте приложение: на экране «Туннели» видно общую картину."
+	return "Подождите минуту — сервер имён мог не ответить разово. Если не вернётся, откройте приложение: на экране «DNS» видно состояние серверов имён."
 }
 
 func adviseTunnel(d map[string]any, ns []NeighborSummary) string {
@@ -1593,16 +1589,40 @@ func humaniseNetErr(s string) string {
 		return "сеть недоступна"
 	case strings.Contains(low, "no such host"), strings.Contains(low, "nxdomain"):
 		return "имя не резолвится"
+	case strings.Contains(low, "x509:"), strings.Contains(low, "certificate"):
+		return "ошибка сертификата TLS"
 	case strings.Contains(low, "tls"):
 		return "TLS-ошибка"
+	case strings.Contains(low, "operation not permitted"), strings.Contains(low, "eperm"):
+		return "заблокировано файрволом роутера"
+	case strings.Contains(low, "permission denied"), strings.Contains(low, "eacces"):
+		return "нет доступа"
+	case strings.Contains(low, "host is down"), strings.Contains(low, "network is down"), strings.Contains(low, "no such network interface"):
+		return "интерфейс недоступен"
+	case strings.Contains(low, "unexpected eof"), low == "eof", strings.HasSuffix(low, ": eof"):
+		return "соединение оборвалось"
 	case strings.Contains(low, "context deadline"):
 		return "таймаут"
 	case strings.Contains(low, "context canceled"):
 		return "отменено"
 	}
+	s = stripNetOpPrefix(s)
 	const max = 60
-	if len(s) > max {
-		return s[:max] + "…"
+	if r := []rune(s); len(r) > max {
+		return string(r[:max-1]) + "…"
+	}
+	return s
+}
+
+func stripNetOpPrefix(s string) string {
+	low := strings.ToLower(s)
+	if strings.Contains(s, "->") || strings.HasPrefix(low, "read ") || strings.HasPrefix(low, "write ") || strings.HasPrefix(low, "dial ") {
+		if idx := strings.LastIndex(s, ": "); idx >= 0 && idx+2 < len(s) {
+			tail := strings.TrimSpace(s[idx+2:])
+			if tail != "" && !strings.Contains(tail, "->") {
+				return tail
+			}
+		}
 	}
 	return s
 }
