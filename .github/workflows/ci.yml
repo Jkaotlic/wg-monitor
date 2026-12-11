@@ -68,7 +68,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go test ./... -race -count=1 -timeout 600s
+      # После расширения набора тестов internal/backend до 1100+ под -race
+      # потолок 600s был достигнут (без data race), поэтому держим 900s.
+      - run: go test ./... -race -count=1 -timeout 900s
         env:
           CGO_ENABLED: 1
 
