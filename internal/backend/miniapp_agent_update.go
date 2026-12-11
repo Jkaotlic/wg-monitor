@@ -493,8 +493,9 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 			// agent_update_warning (/fleet).
 			verdict := agentUpdateVerdictFor(stringValue(u.LastDeployedVersion), targetVersion)
 			pending := assignments[u.ID]
-			independent := pending.Version != "" && (replacePausedID == "" || pending.RolloutID != replacePausedID)
-			if !verdict.Behind || independent && pending.Version == targetVersion {
+			otherPending := pending.Version != "" && (replacePausedID == "" || pending.RolloutID != replacePausedID)
+			preservedPending := otherPending && ((pending.RolloutID == "" && pending.AllowDowngrade) || !isVersionDowngrade(pending.Version, targetVersion))
+			if !verdict.Behind || (otherPending && pending.Version == targetVersion) {
 				continue
 			}
 			hard, err := d.DB.State().HardCount(u.ID)
@@ -505,7 +506,7 @@ func miniappFleetAgentUpdateHandler(d Deps) http.HandlerFunc {
 			fresh := u.LastSeenAt != nil && time.Since(u.LastSeenAt.UTC()) <= rollout.ReportFreshness
 			candidates = append(candidates, rollout.Candidate{
 				RouterID: u.ID, Fresh: fresh, HardIncidents: hard, Arch: stringValue(u.Arch), Kind: u.Kind,
-				Busy: independent || rolloutMaintenanceActive(d.CommandSink, u.ID), Preferred: stringValue(u.Ring) == "canary",
+				Busy: preservedPending || rolloutMaintenanceActive(d.CommandSink, u.ID), Preferred: stringValue(u.Ring) == "canary",
 			})
 		}
 		if len(candidates) == 0 {

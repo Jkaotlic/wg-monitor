@@ -102,12 +102,13 @@ func agentDeployCore(d Deps, u *db.User, target string, opts agentDeployOpts) (r
 				targetVersion, stringValue(u.LastDeployedVersion))}
 	}
 	if pending := current.Version; pending != "" {
-		// Более свежая версия вытесняет назначенную. Иначе выключенный роутер,
-		// которому однажды назначили v0.37, отбивал бы каждую следующую
-		// раскатку и, проснувшись, ставил бы старьё (18.09: bronya и
-		// caredns-oldcar ждали v0.37 при бэкенде v0.42). Та же или более старая
-		// версия -- прежний отказ: повтор безопасен.
-		if (opts.RolloutID != "" && current.RolloutID == "") || !isVersionDowngrade(pending, targetVersion) {
+		// Более свежая версия вытесняет устаревшую отметку. Самостоятельное
+		// назначение парковая раскатка сохраняет только если это явный ручной
+		// откат (AllowDowngrade) либо версия не старее targetVersion; иначе
+		// старое протухшее назначение (напр. v0.67.2 на выключенном роутере)
+		// обновляется до текущей версии. Та же или более старая версия --
+		// прежний отказ: повтор безопасен.
+		if (opts.RolloutID != "" && current.RolloutID == "" && current.AllowDowngrade) || !isVersionDowngrade(pending, targetVersion) {
 			return agentDeployResult{}, &agentDeployError{http.StatusConflict, deployErrPending, "agent already has pending deploy " + pending}
 		}
 		// Снимаем только ту отметку, которую видели: если её уже переписали,

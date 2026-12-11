@@ -222,12 +222,17 @@ export function rolloutSummary(resp) {
   const revoked = targets.filter((t) => t.revoked_at).length
   const skipped = targets.filter((t) => t.status === 'skipped').length
   const total = targets.length
+  const completeText = deferred
+    ? observed + deferred === total
+      ? `Раскатка завершена: все роутеры на связи обновились (${observed} из ${total}). Не на связи: ${deferred} — обновятся при выходе в сеть.`
+      : `Раскатка завершена. Обновились ${observed} из ${total}, не на связи: ${deferred} (обновятся при выходе в сеть).`
+    : `Раскатка завершена. Новую версию подтвердили ${observed} из ${total}.`
   const byState = {
     planned: 'Готовим безопасную раскатку.',
     canary_pending: 'Обновляются тестовые роутеры.',
     observing: 'Тестовые роутеры прислали новую версию. Ждём свежих отчётов за 10 минут наблюдения.',
     rolling: `Тестовые роутеры прошли проверку · обновляем группами (${observed} из ${total} подтвердили версию).`,
-    complete: `Раскатка завершена. Новую версию подтвердили ${observed} из ${total}.${deferred ? ` Ждёт выхода на связь: ${deferred}.` : ''}`,
+    complete: completeText,
     failed: `Раскатка остановлена: ${ROLLOUT_PAUSE[resp.job.pause_reason] ?? 'обновление завершилось с ошибкой'}.`,
     cancelled: 'Раскатка отменена.',
   }
@@ -250,6 +255,6 @@ export function rolloutSummary(resp) {
   if (issued) lines.push({ id: 'issued', text: `Выдача начата, версия ещё не подтверждена: ${issued}.` })
   if (installing) lines.push({ id: 'installing', text: `Агент сообщил о начале установки: ${installing}.` })
   if (revoked) lines.push({ id: 'revoked', text: `Отозвано до выдачи: ${revoked}.` })
-  if (skipped) lines.push({ id: 'skipped', text: `Сохранены самостоятельные назначения: ${skipped}.` })
+  if (skipped) lines.push({ id: 'skipped', text: `Пропущены с ручным откатом или более новой версией: ${skipped}.` })
   return { headline, lines, active, canStop: active || state === 'complete' && targets.some((t) => t.pending) }
 }

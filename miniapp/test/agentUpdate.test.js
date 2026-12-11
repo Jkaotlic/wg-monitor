@@ -33,12 +33,26 @@ describe('canary rollout summary', () => {
   })
 
   it('показывает отдельно подтверждённые и отложенные обновления', () => {
-    const result = rolloutSummary({ job: { id: 'campaign', state: 'complete' }, targets: [
+    const allOnlinePlusDeferred = rolloutSummary({ job: { id: 'campaign', state: 'complete' }, targets: [
       { role: 'canary', status: 'observed' }, { role: 'fleet', status: 'queued', deferred: true, pending: true },
     ] })
-    expect(result.headline).toBe('Раскатка завершена. Новую версию подтвердили 1 из 2. Ждёт выхода на связь: 1.')
-    expect(result.active).toBe(false)
-    expect(result.canStop).toBe(true)
+    expect(allOnlinePlusDeferred.headline).toBe('Раскатка завершена: все роутеры на связи обновились (1 из 2). Не на связи: 1 — обновятся при выходе в сеть.')
+    expect(allOnlinePlusDeferred.active).toBe(false)
+    expect(allOnlinePlusDeferred.canStop).toBe(true)
+
+    const withSkipped = rolloutSummary({ job: { id: 'campaign', state: 'complete' }, targets: [
+      { role: 'canary', status: 'observed' },
+      { role: 'fleet', status: 'queued', deferred: true, pending: true },
+      { role: 'fleet', status: 'skipped' },
+    ] })
+    expect(withSkipped.headline).toBe('Раскатка завершена. Обновились 1 из 3, не на связи: 1 (обновятся при выходе в сеть).')
+    expect(withSkipped.lines.find((l) => l.id === 'skipped')?.text).toBe('Пропущены с ручным откатом или более новой версией: 1.')
+
+    const allDone = rolloutSummary({ job: { id: 'campaign', state: 'complete' }, targets: [
+      { role: 'canary', status: 'observed' }, { role: 'fleet', status: 'observed' },
+    ] })
+    expect(allDone.headline).toBe('Раскатка завершена. Новую версию подтвердили 2 из 2.')
+    expect(allDone.canStop).toBe(false)
   })
 })
 import { ApiError } from '../src/api.js'

@@ -571,6 +571,18 @@ func TestMiniappFleetUpdateSupersedesOlderPausedRollout(t *testing.T) {
 	if err := d.Users().MarkPendingDeploy(offlineID, "v0.32.0", now.Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
+	manualDowngradeID, err := d.Users().Insert("router-downgrade", "token-rollout-downgrade", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().UpdateLastSeenAgentVersion(manualDowngradeID, "v0.31.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().MarkPendingDeployAssignment(manualDowngradeID, db.PendingDeployState{
+		Version: "v0.30.0", Since: now.Format(time.RFC3339), AllowDowngrade: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	oldIncident := now.Add(-24 * time.Hour)
 	if err := d.State().Save(offlineID, "agent_heartbeat", db.IncidentState{
 		CurrentStatus: "hard", HardSince: &oldIncident,
@@ -591,7 +603,7 @@ func TestMiniappFleetUpdateSupersedesOlderPausedRollout(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("code=%d body=%s err=%v", rec.Code, rec.Body.String(), err)
 		}
-		if resp.Job.TargetVersion != "v0.33.0" || resp.Job.State != "canary_pending" || len(resp.Targets) != 2 || resp.Targets[0].RouterID != onlineID {
+		if resp.Job.TargetVersion != "v0.33.0" || resp.Job.State != "canary_pending" || len(resp.Targets) != 3 || resp.Targets[0].RouterID != onlineID {
 			t.Fatalf("wrong rollout: job=%+v targets=%+v", resp.Job, resp.Targets)
 		}
 	}
@@ -637,8 +649,12 @@ func TestMiniappFleetUpdateSupersedesOlderPausedRollout(t *testing.T) {
 		}
 	}
 	pending, err = d.Users().PendingDeploy(offlineID)
-	if err != nil || pending.Version != "v0.32.0" {
-		t.Fatalf("independent update was not preserved after rollout=%+v err=%v", pending, err)
+	if err != nil || pending.Version != serverVersion || pending.RolloutID != job.ID {
+		t.Fatalf("stale offline pending was not superseded after rollout=%+v err=%v", pending, err)
+	}
+	downgradePending, err := d.Users().PendingDeploy(manualDowngradeID)
+	if err != nil || downgradePending.Version != "v0.30.0" || !downgradePending.AllowDowngrade {
+		t.Fatalf("manual downgrade pending was not preserved after rollout=%+v err=%v", downgradePending, err)
 	}
 	incident, err := d.State().Get(offlineID, "agent_heartbeat")
 	if err != nil || incident.CurrentStatus != "hard" {
