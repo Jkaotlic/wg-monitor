@@ -950,3 +950,16 @@ func (u *UsersRepo) SetAWGMURLIfEmpty(id int64, awgmURL string) (bool, error) {
 	}
 	return n > 0, nil
 }
+
+// UpdateArch records the agent architecture reported in heartbeat (`arm64` or `mipsle`),
+// skipping unsupported values and no-op writes when already up to date.
+func (u *UsersRepo) UpdateArch(id int64, arch string) error {
+	if arch != "arm64" && arch != "mipsle" {
+		return nil
+	}
+	_, err := u.d.db.Exec(
+		`UPDATE users SET arch = ? WHERE id = ? AND COALESCE(arch, '') != ?`,
+		arch, id, arch,
+	)
+	return err
+}

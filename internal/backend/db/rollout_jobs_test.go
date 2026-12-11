@@ -177,3 +177,31 @@ func TestBackendVersionChangeRetiresSleepingCampaignAssignments(t *testing.T) {
 		t.Fatalf("campaign retained stale target: %+v %+v %v", got, targets, err)
 	}
 }
+
+func TestRolloutPauseAndFailPersistRouterAndCheck(t *testing.T) {
+	d, err := Open(filepath.Join(t.TempDir(), "rollout.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	uid, _ := d.Users().Insert("snekhaev", "rollout-detail", "", "")
+	now := time.Now().UTC()
+	job := RolloutJob{ID: "job-detail", TargetVersion: "v1.0.1", State: "observing", CreatedAt: now, UpdatedAt: now}
+	if err := d.Rollouts().Create(job, []int64{uid}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Rollouts().TransitionWithDetail(job.ID, "observing", "paused", "failed_post_update_check", "snekhaev", "dns", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := d.Rollouts().Get(job.ID)
+	if err != nil || got.State != "paused" || got.PauseReason != "failed_post_update_check" || got.PauseRouter != "snekhaev" || got.PauseCheck != "dns" {
+		t.Fatalf("after pause: got=%+v err=%v", got, err)
+	}
+	if err := d.Rollouts().FailWithDetail(job.ID, "timed_out", got.PauseRouter, got.PauseCheck, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = d.Rollouts().Get(job.ID)
+	if err != nil || got.State != "failed" || got.PauseReason != "timed_out" || got.PauseRouter != "snekhaev" || got.PauseCheck != "dns" {
+		t.Fatalf("after fail: got=%+v err=%v", got, err)
+	}
+}

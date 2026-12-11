@@ -1504,6 +1504,11 @@ func reportHandler(d Deps) http.HandlerFunc {
 				}
 			}
 		}
+		if rep.AgentArch != "" && reportIsFresh {
+			if err := d.DB.Users().UpdateArch(uid, rep.AgentArch); err != nil {
+				d.Logger.Warn("update arch from heartbeat", "nickname", nick, "err", err)
+			}
+		}
 		resp := wire.ReportResponse{HookReports: true}
 		if d.PublicBaseURL != "" {
 			resp.CanonicalURL = strings.TrimRight(d.PublicBaseURL, "/")

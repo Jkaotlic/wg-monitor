@@ -10,6 +10,7 @@ import (
 type Report struct {
 	Timestamp    time.Time `json:"ts"`
 	AgentVersion string    `json:"agent_version"`
+	AgentArch    string    `json:"agent_arch,omitempty"`
 	Checks       []Check   `json:"checks"`
 	// Resumed is true when this report follows a gap larger than the agent's
 	// resumed-threshold (e.g. mobile router back online). Backend uses it to

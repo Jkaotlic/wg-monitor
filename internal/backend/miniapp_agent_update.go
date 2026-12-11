@@ -264,27 +264,46 @@ func miniappRolloutEngine(d Deps, ctx context.Context, actorID int64) (rollout.E
 				lastSeen = u.LastSeenAt.UTC()
 			}
 			fresh := !lastSeen.IsZero() && time.Since(lastSeen) <= rollout.ReportFreshness
-			hard, err := d.DB.State().HardCountSince(routerID, queuedAt)
+			hard, hardCheck, err := d.DB.State().HardCheckSince(routerID, queuedAt)
 			if err != nil {
 				return rollout.Probe{Unavailable: true}
 			}
 			criticalFailed := false
+			failedCheck := ""
 			if fresh && !queuedAt.IsZero() {
 				for _, check := range []string{"dns", "external_reach", "awg_manager", "bypass_leak", "agent_heartbeat"} {
 					row, exists, err := d.DB.Events().LatestEvent(routerID, check)
 					if err != nil {
 						return rollout.Probe{Unavailable: true}
 					}
-					if exists && row.Status == "fail" && !row.TS.Before(queuedAt) {
+					if !exists || row.Status != "fail" || row.TS.Before(queuedAt) {
+						continue
+					}
+					// Instant-fail checks are never soft transient network flaps.
+					if check == "bypass_leak" || check == "agent_heartbeat" {
 						criticalFailed = true
+						failedCheck = check
+						break
+					}
+					st, err := d.DB.State().Get(routerID, check)
+					if err != nil {
+						return rollout.Probe{Unavailable: true}
+					}
+					if st.CurrentStatus == "hard" || st.ConsecutiveFails >= 2 {
+						criticalFailed = true
+						failedCheck = check
 						break
 					}
 				}
+			}
+			if failedCheck == "" && hard > 0 {
+				failedCheck = hardCheck
 			}
 			return rollout.Probe{
 				Fresh: fresh, Version: stringValue(u.LastDeployedVersion), NewHardIncidents: hard,
 				ReportGap: !fresh, LastSeenAt: lastSeen, PendingVersion: stringValue(u.PendingVersion),
 				Maintenance: rolloutMaintenanceActive(d.CommandSink, routerID), CriticalFailed: criticalFailed,
+				RouterName: u.Nickname, FailedCheck: failedCheck,
 			}
 		},
 	}, true

@@ -21,7 +21,15 @@ describe('canary rollout summary', () => {
 
   it('объясняет observation gate и причину паузы', () => {
     expect(rolloutSummary({ job: { id: 'campaign', state: 'observing' }, targets: [{ role: 'canary', status: 'observed' }, { role: 'fleet', status: 'planned' }] }).headline).toContain('Ждём свежих отчётов за 10 минут')
-    expect(rolloutSummary({ job: { id: 'campaign', state: 'paused', pause_reason: 'new_hard_incident' }, targets: [] }).headline).toBe('Раскатка на паузе: после обновления появилась новая тревога.')
+    const pausedNoDetail = rolloutSummary({ job: { id: 'campaign', state: 'paused', pause_reason: 'new_hard_incident' }, targets: [] })
+    expect(pausedNoDetail.headline).toBe('Раскатка на паузе: после обновления появилась новая тревога.')
+    expect(pausedNoDetail.lines).toEqual([])
+
+    const pausedWithDetail = rolloutSummary({
+      job: { id: 'campaign', state: 'paused', pause_reason: 'failed_post_update_check', pause_router: 'snekhaev', pause_check: 'dns' },
+      targets: [],
+    })
+    expect(pausedWithDetail.lines[0].text).toBe('Роутер «snekhaev» · проверка «Определение адресов сайтов».')
   })
 
   it('показывает отдельно подтверждённые и отложенные обновления', () => {

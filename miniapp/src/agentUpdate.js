@@ -11,7 +11,7 @@
 // Отстаёт ли агент и какая оговорка у его версии, решает сервер
 // (agent_behind, agent_update_warning): второе сравнение версий в клиенте
 // разошлось бы с первым.
-import { pluralRu } from './labels.js'
+import { checkLabel, pluralRu } from './labels.js'
 import { isStale } from './staleness.js'
 
 export const FLEET_UPDATE_PHRASE = 'обновить'
@@ -236,6 +236,17 @@ export function rolloutSummary(resp) {
     : (byState[state] ?? 'Состояние раскатки уточняется.')
   const active = !['complete', 'failed', 'cancelled'].includes(state)
   const lines = []
+  if (state === 'paused' || state === 'failed') {
+    const pauseRouter = String(resp.job.pause_router ?? '').trim()
+    const pauseCheck = String(resp.job.pause_check ?? '').trim()
+    if (pauseRouter && pauseCheck) {
+      lines.push({ id: 'pause-detail', text: `Роутер «${pauseRouter}» · проверка «${checkLabel(pauseCheck)}».` })
+    } else if (pauseRouter) {
+      lines.push({ id: 'pause-detail', text: `Роутер «${pauseRouter}».` })
+    } else if (pauseCheck) {
+      lines.push({ id: 'pause-detail', text: `Проверка «${checkLabel(pauseCheck)}».` })
+    }
+  }
   if (issued) lines.push({ id: 'issued', text: `Выдача начата, версия ещё не подтверждена: ${issued}.` })
   if (installing) lines.push({ id: 'installing', text: `Агент сообщил о начале установки: ${installing}.` })
   if (revoked) lines.push({ id: 'revoked', text: `Отозвано до выдачи: ${revoked}.` })

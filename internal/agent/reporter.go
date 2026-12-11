@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -321,6 +322,7 @@ func (r *Reporter) sendOnceLocked(ctx context.Context, trigger string, kick bool
 	report := wire.Report{
 		Timestamp:    start.UTC(),
 		AgentVersion: r.version,
+		AgentArch:    runtime.GOARCH,
 		Checks:       results,
 		Resumed:      resumed,
 		Facts:        facts,

@@ -17,6 +17,14 @@ func migrateRolloutDelivery(d *sql.DB) error {
 		`ALTER TABLE rollout_jobs ADD COLUMN backend_version TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
+	if err := addColumnIfMissing(d, "rollout_jobs", "pause_router",
+		`ALTER TABLE rollout_jobs ADD COLUMN pause_router TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := addColumnIfMissing(d, "rollout_jobs", "pause_check",
+		`ALTER TABLE rollout_jobs ADD COLUMN pause_check TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
 	for _, column := range []struct{ name, sql string }{
 		{"dispatched_at", `ALTER TABLE rollout_targets ADD COLUMN dispatched_at TIMESTAMP`},
 		{"revoked_at", `ALTER TABLE rollout_targets ADD COLUMN revoked_at TIMESTAMP`},
@@ -41,6 +49,8 @@ type RolloutJob struct {
 	UpdatedAt            time.Time  `json:"updated_at"`
 	ObservationStartedAt *time.Time `json:"observation_started_at,omitempty"`
 	PauseReason          string     `json:"pause_reason,omitempty"`
+	PauseRouter          string     `json:"pause_router,omitempty"`
+	PauseCheck           string     `json:"pause_check,omitempty"`
 	BackendVersion       string     `json:"-"`
 }
 
@@ -113,8 +123,8 @@ func (r *RolloutsRepo) CreateWithCanaries(job RolloutJob, routerIDs []int64, can
 func (r *RolloutsRepo) Get(id string) (RolloutJob, []RolloutTarget, error) {
 	var job RolloutJob
 	var observed sql.NullTime
-	if err := r.d.db.QueryRow(`SELECT id,target_version,state,created_by,created_at,updated_at,observation_started_at,pause_reason,backend_version FROM rollout_jobs WHERE id=?`, id).
-		Scan(&job.ID, &job.TargetVersion, &job.State, &job.CreatedBy, &job.CreatedAt, &job.UpdatedAt, &observed, &job.PauseReason, &job.BackendVersion); err != nil {
+	if err := r.d.db.QueryRow(`SELECT id,target_version,state,created_by,created_at,updated_at,observation_started_at,pause_reason,pause_router,pause_check,backend_version FROM rollout_jobs WHERE id=?`, id).
+		Scan(&job.ID, &job.TargetVersion, &job.State, &job.CreatedBy, &job.CreatedAt, &job.UpdatedAt, &observed, &job.PauseReason, &job.PauseRouter, &job.PauseCheck, &job.BackendVersion); err != nil {
 		return job, nil, err
 	}
 	job.CreatedAt, job.UpdatedAt = job.CreatedAt.UTC(), job.UpdatedAt.UTC()
@@ -186,8 +196,12 @@ func (r *RolloutsRepo) Active() (RolloutJob, []RolloutTarget, error) {
 }
 
 func (r *RolloutsRepo) Transition(id, from, to, reason string, at time.Time) error {
-	res, err := r.d.db.Exec(`UPDATE rollout_jobs SET state=?,pause_reason=?,updated_at=?,observation_started_at=CASE WHEN ?='observing' THEN COALESCE(observation_started_at,?) ELSE observation_started_at END WHERE id=? AND state=?`,
-		to, reason, at.UTC(), to, at.UTC(), id, from)
+	return r.TransitionWithDetail(id, from, to, reason, "", "", at)
+}
+
+func (r *RolloutsRepo) TransitionWithDetail(id, from, to, reason, pauseRouter, pauseCheck string, at time.Time) error {
+	res, err := r.d.db.Exec(`UPDATE rollout_jobs SET state=?,pause_reason=?,pause_router=?,pause_check=?,updated_at=?,observation_started_at=CASE WHEN ?='observing' THEN COALESCE(observation_started_at,?) ELSE observation_started_at END WHERE id=? AND state=?`,
+		to, reason, pauseRouter, pauseCheck, at.UTC(), to, at.UTC(), id, from)
 	if err != nil {
 		return err
 	}
@@ -298,23 +312,27 @@ func (r *RolloutsRepo) MarkTargetObserved(jobID string, routerID int64, at time.
 }
 
 func (r *RolloutsRepo) Cancel(id string, at time.Time) error {
-	return r.stop(id, "cancelled", "", at)
+	return r.stop(id, "cancelled", "", "", "", at)
 }
 
 func (r *RolloutsRepo) Fail(id, reason string, at time.Time) error {
-	return r.stop(id, "failed", reason, at)
+	return r.FailWithDetail(id, reason, "", "", at)
 }
 
-func (r *RolloutsRepo) stop(id, state, reason string, at time.Time) error {
+func (r *RolloutsRepo) FailWithDetail(id, reason, pauseRouter, pauseCheck string, at time.Time) error {
+	return r.stop(id, "failed", reason, pauseRouter, pauseCheck, at)
+}
+
+func (r *RolloutsRepo) stop(id, state, reason, pauseRouter, pauseCheck string, at time.Time) error {
 	tx, err := r.d.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE rollout_jobs SET state=?,pause_reason=?,updated_at=? WHERE id=? AND
+	res, err := tx.Exec(`UPDATE rollout_jobs SET state=?,pause_reason=?,pause_router=?,pause_check=?,updated_at=? WHERE id=? AND
 		(state NOT IN ('complete','failed','cancelled') OR (state='complete' AND EXISTS(
 			SELECT 1 FROM users WHERE pending_rollout_id=rollout_jobs.id AND pending_version=rollout_jobs.target_version)))`,
-		state, reason, at.UTC(), id)
+		state, reason, pauseRouter, pauseCheck, at.UTC(), id)
 	if err != nil {
 		return err
 	}

@@ -2606,3 +2606,41 @@ func TestHandleReport_MobileWakeSkippedWhenMobileLifecycleDisabled(t *testing.T)
 		t.Fatalf("wake card sent despite MobileLifecycleDisabled: %d", got)
 	}
 }
+
+func TestHandleReport_StoresValidAgentArchAndIgnoresInvalid(t *testing.T) {
+	d, _ := db.Open(filepath.Join(t.TempDir(), "arch.db"))
+	defer d.Close()
+	tok := "cdcd33cdcd33cdcd33cdcd33cdcd33cdcd33cdcd33cdcd33cdcd33cdcd33cdcd"
+	uid, _ := d.Users().Insert("snekhaev", tok, "1.1.1.1", "awg0")
+	h := NewMux(Deps{
+		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		DB:         d,
+		Dispatcher: &fakeDisp{},
+	})
+
+	req := httptest.NewRequest("POST", "/v1/report", strings.NewReader(`{"agent_version":"v0.70.5","agent_arch":"amd64","checks":[{"name":"dns","status":"ok"}]}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	u, err := d.Users().GetByID(uid)
+	if err != nil || u.Arch != nil {
+		t.Fatalf("invalid arch was persisted: arch=%v err=%v", u.Arch, err)
+	}
+
+	req = httptest.NewRequest("POST", "/v1/report", strings.NewReader(`{"agent_version":"v0.70.5","agent_arch":"arm64","checks":[{"name":"dns","status":"ok"}]}`))
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	u, err = d.Users().GetByID(uid)
+	if err != nil || u.Arch == nil || *u.Arch != "arm64" {
+		t.Fatalf("expected arm64 arch to be stored, got %v err=%v", u.Arch, err)
+	}
+}

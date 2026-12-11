@@ -559,3 +559,35 @@ func TestUpdateLastSeenAgentVersionReportsStillPendingTarget(t *testing.T) {
 		t.Fatalf("PendingTarget=%q, ждали пусто", upd.PendingTarget)
 	}
 }
+
+func TestUsersUpdateArchAllowlistAndPersistence(t *testing.T) {
+	d := newTestDB(t)
+	id, err := d.Users().Insert("snekhaev", "tok-arch", "", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "amd64", "386", "riscv64"} {
+		if err := d.Users().UpdateArch(id, bad); err != nil {
+			t.Fatalf("UpdateArch(%q): %v", bad, err)
+		}
+		u, err := d.Users().GetByID(id)
+		if err != nil || u.Arch != nil {
+			t.Fatalf("bad arch %q stored: %+v err=%v", bad, u.Arch, err)
+		}
+	}
+	if err := d.Users().UpdateArch(id, "arm64"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := d.Users().GetByID(id)
+	if err != nil || u.Arch == nil || *u.Arch != "arm64" {
+		t.Fatalf("arch=%v err=%v, want arm64", u.Arch, err)
+	}
+	// Unsupported arch must not overwrite an existing valid value.
+	if err := d.Users().UpdateArch(id, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	u, err = d.Users().GetByID(id)
+	if err != nil || u.Arch == nil || *u.Arch != "arm64" {
+		t.Fatalf("arch overwritten by invalid value: %v err=%v", u.Arch, err)
+	}
+}

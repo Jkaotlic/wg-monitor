@@ -133,25 +133,37 @@ func (s *StateRepo) HardCount(userID int64) (int, error) {
 // HardCountSince counts open hard incidents that started at or after since.
 // Without an onset timestamp, keep the incident in the safety check.
 func (s *StateRepo) HardCountSince(userID int64, since time.Time) (int, error) {
-	if since.IsZero() {
-		return s.HardCount(userID)
-	}
-	rows, err := s.d.db.Query(`SELECT hard_since FROM incident_state WHERE user_id=? AND current_status='hard'`, userID)
+	count, _, err := s.HardCheckSince(userID, since)
+	return count, err
+}
+
+// HardCheckSince counts open hard incidents that started at or after since and
+// returns the first matching check name (ordered deterministically).
+func (s *StateRepo) HardCheckSince(userID int64, since time.Time) (int, string, error) {
+	rows, err := s.d.db.Query(
+		`SELECT check_name, hard_since FROM incident_state WHERE user_id=? AND current_status='hard' ORDER BY check_name`,
+		userID,
+	)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer rows.Close()
 	var count int
+	var firstCheck string
 	for rows.Next() {
+		var checkName string
 		var onset sql.NullTime
-		if err := rows.Scan(&onset); err != nil {
-			return 0, err
+		if err := rows.Scan(&checkName, &onset); err != nil {
+			return 0, "", err
 		}
-		if !onset.Valid || !onset.Time.Before(since) {
+		if since.IsZero() || !onset.Valid || !onset.Time.Before(since) {
 			count++
+			if firstCheck == "" {
+				firstCheck = checkName
+			}
 		}
 	}
-	return count, rows.Err()
+	return count, firstCheck, rows.Err()
 }
 
 func (s *StateRepo) IncSoftFlap(userID int64, checkName, date string) error {

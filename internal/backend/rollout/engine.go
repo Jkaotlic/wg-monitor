@@ -70,6 +70,8 @@ type Probe struct {
 	Unavailable      bool
 	Maintenance      bool
 	CriticalFailed   bool
+	RouterName       string
+	FailedCheck      string
 }
 
 type Engine struct {
@@ -139,7 +141,7 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 				continue
 			}
 			if err := e.queue(job, target, now); err != nil {
-				return e.pause(job, dispatchReason(err), now)
+				return e.pause(job, dispatchReason(err), e.probe(target).RouterName, "", now)
 			}
 		}
 		if err := e.DB.Rollouts().Transition(id, "planned", "canary_pending", "", now); err != nil {
@@ -158,7 +160,7 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 				continue
 			}
 			probe := e.probe(target)
-			reason := badGate(probe)
+			reason, failedCheck := badGate(probe)
 			if reason != "" {
 				if reason == "report_gap" && target.Role == "fleet" && target.Status == "queued" &&
 					target.QueuedAt != nil && target.DispatchedAt == nil && probe.PendingVersion == job.TargetVersion &&
@@ -168,14 +170,14 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 					}
 					continue
 				}
-				return e.pause(job, reason, now)
+				return e.pause(job, reason, probe.RouterName, failedCheck, now)
 			}
 			if !e.versionConfirmed(target, probe, job.TargetVersion) {
 				if target.Status == "observed" && probe.Fresh {
-					return e.pause(job, "canary_version_changed", now)
+					return e.pause(job, "canary_version_changed", probe.RouterName, "", now)
 				}
 				if reason := e.installFailure(target, probe, job.TargetVersion, now); reason != "" {
-					if err := e.DB.Rollouts().Fail(id, reason, now); err != nil {
+					if err := e.DB.Rollouts().FailWithDetail(id, reason, probe.RouterName, "", now); err != nil {
 						return job, err
 					}
 					if e.OnStop != nil {
@@ -210,7 +212,7 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 			if target.Status == "observed" && target.HealthyReports < e.reportCount() {
 				enoughSamples = false
 				if target.QueuedAt != nil && now.Sub(*target.QueuedAt) >= e.installTimeout()+e.window() {
-					if err := e.DB.Rollouts().Fail(id, "insufficient_reports", now); err != nil {
+					if err := e.DB.Rollouts().FailWithDetail(id, "insufficient_reports", e.probe(target).RouterName, "", now); err != nil {
 						return job, err
 					}
 					if e.OnStop != nil {
@@ -232,16 +234,17 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 					continue
 				}
 				if target.CommandID == "dispatching" || target.CommandID == "" {
-					return e.pause(job, "dispatch_uncertain", now)
+					return e.pause(job, "dispatch_uncertain", e.probe(target).RouterName, "", now)
 				}
 				queued = true
 			}
 		}
+		var failedRouter string
 		if !queued {
-			queued, err = e.dispatchWave(job, targets, now)
+			queued, failedRouter, err = e.dispatchWave(job, targets, now)
 		}
 		if err != nil {
-			return e.pause(job, dispatchReason(err), now)
+			return e.pause(job, dispatchReason(err), failedRouter, "", now)
 		}
 		if job.State == "observing" {
 			if err := e.DB.Rollouts().Transition(id, job.State, "rolling", "", now); err != nil {
@@ -256,7 +259,7 @@ func (e Engine) Tick(id string) (db.RolloutJob, error) {
 		switch job.PauseReason {
 		case "report_gap", "maintenance_active", "probe_unavailable":
 			if now.Sub(job.UpdatedAt) >= e.installTimeout() {
-				if err := e.DB.Rollouts().Fail(id, "timed_out", now); err != nil {
+				if err := e.DB.Rollouts().FailWithDetail(id, "timed_out", job.PauseRouter, job.PauseCheck, now); err != nil {
 					return job, err
 				}
 				if e.OnStop != nil {
@@ -306,17 +309,19 @@ func (e Engine) installFailure(target db.RolloutTarget, p Probe, version string,
 	return ""
 }
 
-func (e Engine) dispatchWave(job db.RolloutJob, targets []db.RolloutTarget, now time.Time) (bool, error) {
+func (e Engine) dispatchWave(job db.RolloutJob, targets []db.RolloutTarget, now time.Time) (bool, string, error) {
 	limit := e.WaveSize
 	if limit <= 0 {
 		limit = 2
 	}
 	var online, offline []db.RolloutTarget
+	names := make(map[int64]string, len(targets))
 	for _, target := range targets {
 		if target.Status != "planned" {
 			continue
 		}
 		probe := e.probe(target)
+		names[target.RouterID] = probe.RouterName
 		if probe.Fresh {
 			online = append(online, target)
 		} else {
@@ -336,19 +341,19 @@ func (e Engine) dispatchWave(job db.RolloutJob, targets []db.RolloutTarget, now 
 	}
 	for _, target := range wave {
 		if err := e.queue(job, target, now); err != nil {
-			return false, err
+			return false, names[target.RouterID], err
 		}
 		if offlineWave {
 			if err := e.DB.Rollouts().SetTargetDeferred(job.ID, target.RouterID); err != nil {
-				return false, err
+				return false, names[target.RouterID], err
 			}
 		}
 	}
-	return len(wave) > 0, nil
+	return len(wave) > 0, "", nil
 }
 
-func (e Engine) pause(job db.RolloutJob, reason string, now time.Time) (db.RolloutJob, error) {
-	if err := e.DB.Rollouts().Transition(job.ID, job.State, "paused", reason, now); err != nil {
+func (e Engine) pause(job db.RolloutJob, reason, routerName, checkName string, now time.Time) (db.RolloutJob, error) {
+	if err := e.DB.Rollouts().TransitionWithDetail(job.ID, job.State, "paused", reason, routerName, checkName, now); err != nil {
 		return job, err
 	}
 	if e.OnStop != nil {
@@ -386,23 +391,23 @@ func (e Engine) probe(target db.RolloutTarget) Probe {
 	}
 	return e.Probe(target.RouterID, queuedAt)
 }
-func badGate(p Probe) string {
+func badGate(p Probe) (string, string) {
 	if p.Unavailable {
-		return "probe_unavailable"
+		return "probe_unavailable", ""
 	}
 	if p.NewHardIncidents > 0 {
-		return "new_hard_incident"
+		return "new_hard_incident", p.FailedCheck
 	}
 	if p.CriticalFailed {
-		return "failed_post_update_check"
+		return "failed_post_update_check", p.FailedCheck
 	}
 	if p.Maintenance {
-		return "maintenance_active"
+		return "maintenance_active", ""
 	}
 	if p.ReportGap {
-		return "report_gap"
+		return "report_gap", ""
 	}
-	return ""
+	return "", ""
 }
 
 func (e Engine) queue(job db.RolloutJob, target db.RolloutTarget, now time.Time) error {

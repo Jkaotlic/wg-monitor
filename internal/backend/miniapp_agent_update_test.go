@@ -762,3 +762,94 @@ func TestMiniappAgentUpdateAllowsDowngradeOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("новое назначение унаследовало разрешение отката: %+v", q)
 	}
 }
+
+func TestMiniappRolloutToleratesSingleSoftNetworkFlapAndRecordsPauseDetail(t *testing.T) {
+	old := serverVersion
+	SetVersion("v0.70.5")
+	t.Cleanup(func() { SetVersion(old) })
+
+	d, canaryID, _, sink := agentUpdateTestMux(t)
+	now := time.Now().UTC()
+	if err := d.Users().UpdateLastSeenAgentVersion(canaryID, "v0.70.3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().UpdateLastSeen(canaryID); err != nil {
+		t.Fatal(err)
+	}
+	fleetID, err := d.Users().Insert("alyaba", "token-rollout-fleet-flap", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().UpdateLastSeenAgentVersion(fleetID, "v0.70.3"); err != nil {
+		t.Fatal(err)
+	}
+
+	engine, ok := miniappRolloutEngine(Deps{
+		DB: d, CommandSink: sink, PublicBaseURL: "https://backend.example.com",
+	}, context.Background(), 999)
+	if !ok {
+		t.Fatal("rollout engine not configured")
+	}
+	engine.ObservationWindow = time.Second
+	engine.RequiredReports = 1
+
+	job, err := engine.CreateWithCanaries("v0.70.5", 999, []int64{canaryID, fleetID}, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().UpdateLastSeenAgentVersion(canaryID, "v0.70.5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().UpdateLastSeen(canaryID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Single soft dns failure (ConsecutiveFails=1, CurrentStatus="fail") must NOT pause rollout.
+	eventTS := now.Add(2 * time.Second)
+	if err := d.Events().Insert(canaryID, "dns", "fail", `{}`, eventTS); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.State().Save(canaryID, "dns", db.IncidentState{ConsecutiveFails: 1, CurrentStatus: "fail"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := engine.Tick(job.ID)
+	if err != nil || got.State == "paused" {
+		t.Fatalf("single soft dns fail paused rollout: job=%+v err=%v", got, err)
+	}
+
+	// Second consecutive dns fail (or hard incident) MUST pause and record router+check.
+	if err := d.State().Save(canaryID, "dns", db.IncidentState{ConsecutiveFails: 2, CurrentStatus: "fail"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = engine.Tick(job.ID)
+	if err != nil || got.State != "paused" || got.PauseReason != "failed_post_update_check" ||
+		got.PauseRouter != "router-owned" || got.PauseCheck != "dns" {
+		t.Fatalf("two consecutive dns fails: got=%+v err=%v", got, err)
+	}
+
+	// Immediate-fail check like bypass_leak still pauses on first failure.
+	job2, err := engine.CreateWithCanaries("v0.70.5", 999, []int64{canaryID, fleetID}, 1, got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Tick(job2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.State().Save(canaryID, "dns", db.IncidentState{ConsecutiveFails: 0, CurrentStatus: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Events().Insert(canaryID, "dns", "ok", `{}`, eventTS.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Events().Insert(canaryID, "bypass_leak", "fail", `{}`, eventTS.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := engine.Tick(job2.ID)
+	if err != nil || got2.State != "paused" || got2.PauseReason != "failed_post_update_check" ||
+		got2.PauseRouter != "router-owned" || got2.PauseCheck != "bypass_leak" {
+		t.Fatalf("single bypass_leak fail: got=%+v err=%v", got2, err)
+	}
+}

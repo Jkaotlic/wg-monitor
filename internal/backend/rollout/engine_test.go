@@ -490,3 +490,66 @@ func TestEngineDefersOfflineFleetWaveImmediatelyIncludingZeroLastSeen(t *testing
 		t.Fatalf("job=%+v err=%v, want complete without report_gap pause", got, err)
 	}
 }
+
+func TestEngineRecordsRouterAndCheckOnPauseAndTimeout(t *testing.T) {
+	d, ids := rolloutDB(t)
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	probes := map[int64]Probe{
+		ids[0]: {Fresh: true, Version: "v1.0.0", LastSeenAt: now, RouterName: "snekhaev"},
+		ids[1]: {Fresh: true, Version: "v1.0.0", LastSeenAt: now, RouterName: "alyaba"},
+	}
+	e := Engine{
+		DB: d, ObservationWindow: time.Minute, InstallTimeout: 10 * time.Minute,
+		Now:    func() time.Time { return now },
+		Deploy: func(int64, string) (string, error) { return "cmd", nil },
+		Probe:  func(id int64, _ time.Time) Probe { return probes[id] },
+	}
+	job, err := e.Create("v1.0.1", 1, ids, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tick(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	probes[ids[0]] = Probe{
+		Fresh: true, Version: "v1.0.1", LastSeenAt: now,
+		CriticalFailed: true, RouterName: "snekhaev", FailedCheck: "dns",
+	}
+	now = now.Add(time.Minute)
+	got, err := e.Tick(job.ID)
+	if err != nil || got.State != "paused" || got.PauseReason != "failed_post_update_check" ||
+		got.PauseRouter != "snekhaev" || got.PauseCheck != "dns" {
+		t.Fatalf("paused job=%+v err=%v", got, err)
+	}
+
+	// Verify report_gap timeout retains PauseRouter.
+	d2, ids2 := rolloutDB(t)
+	probes2 := map[int64]Probe{
+		ids2[0]: {Fresh: true, Version: "v1.0.0", LastSeenAt: now, RouterName: "testkeen"},
+		ids2[1]: {Fresh: true, Version: "v1.0.0", LastSeenAt: now, RouterName: "de4ddy"},
+	}
+	e2 := Engine{
+		DB: d2, InstallTimeout: 10 * time.Minute,
+		Now:    func() time.Time { return now },
+		Deploy: func(int64, string) (string, error) { return "cmd", nil },
+		Probe:  func(id int64, _ time.Time) Probe { return probes2[id] },
+	}
+	job2, err := e2.Create("v1.0.1", 1, ids2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e2.Tick(job2.ID); err != nil {
+		t.Fatal(err)
+	}
+	probes2[ids2[0]] = Probe{Fresh: false, ReportGap: true, Version: "v1.0.0", LastSeenAt: now, RouterName: "testkeen"}
+	now = now.Add(time.Minute)
+	got2, err := e2.Tick(job2.ID)
+	if err != nil || got2.State != "paused" || got2.PauseReason != "report_gap" || got2.PauseRouter != "testkeen" {
+		t.Fatalf("paused2=%+v err=%v", got2, err)
+	}
+	now = now.Add(15 * time.Minute)
+	got2, err = e2.Tick(job2.ID)
+	if err != nil || got2.State != "failed" || got2.PauseReason != "timed_out" || got2.PauseRouter != "testkeen" {
+		t.Fatalf("timed_out2=%+v err=%v", got2, err)
+	}
+}
