@@ -23,6 +23,8 @@ import {
   opkgPackageNames,
   busyboxHoldAvailable,
   busyboxHoldSheet,
+  busyboxUnholdAvailable,
+  busyboxUnholdSheet,
   maintenanceOutcomeLabel,
   feedDisableSheet,
   opkgUpgradeOutcome,
@@ -75,6 +77,7 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
   const [recoveryNote, setRecoveryNote] = useState('')
   const [recoveryDownloading, setRecoveryDownloading] = useState(false)
   const [busyboxResult, setBusyboxResult] = useState(null)
+  const [busyboxUnholdResult, setBusyboxUnholdResult] = useState(null)
   const [refusals, setRefusals] = useState({})
 
   const audit = useCommand(routerID)
@@ -465,6 +468,12 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
                     </button>
                   ) : <p class="hint">Защита появится после обновления агента до v0.66.3.</p>}
                   {busyboxResult && <p class={busyboxResult.status === 'ok' ? 'state' : 'state state-warn'}>{maintenanceOutcomeLabel('opkg_busybox_hold', busyboxResult)}</p>}
+                  {busyboxUnholdAvailable(settings) ? (
+                    <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(busyboxUnholdSheet({ routerID, asleep, onResult: setBusyboxUnholdResult }))}>
+                      Снять блок и обновить BusyBox
+                    </button>
+                  ) : <p class="hint">Снятие блока BusyBox появится после обновления агента до v0.70.7.</p>}
+                  {busyboxUnholdResult && <p class={busyboxUnholdResult.status === 'ok' ? 'state' : 'state state-warn'}>{maintenanceOutcomeLabel('opkg_busybox_unhold', busyboxUnholdResult)}</p>}
                   {entwareRecoveryAvailable(settings) && <>
                     <p class="hint">После сбоя обновления пропали команды? Восстановление работает и со старым агентом.</p>
                     <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(entwareRecoverySheet({ routerID, onDone: (resp) => {

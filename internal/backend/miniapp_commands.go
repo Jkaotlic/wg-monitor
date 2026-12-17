@@ -151,6 +151,7 @@ var miniappCommandAllowlist = map[string]bool{
 	"opkg_upgrade":          true,
 	"opkg_upgrade_selected": true,
 	"opkg_busybox_hold":     true,
+	"opkg_busybox_unhold":   true,
 	"opkg_feed_disable":     true,
 	"service_restart":       true,
 

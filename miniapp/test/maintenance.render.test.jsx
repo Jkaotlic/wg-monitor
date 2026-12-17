@@ -198,6 +198,22 @@ it('BusyBox: admin only, agent floor, confirmation and verified outcome', async 
   unmount()
 })
 
+it('BusyBox unhold: admin only, agent floor v0.70.7, confirmation and verified outcome', async () => {
+  for (const settings of [{ role: 'owner', agent_version: 'v0.70.7' }, { role: 'operator', agent_version: 'v0.70.7' }, { role: 'admin', agent_version: 'v0.70.6' }]) {
+    const { root, unmount } = await mount({ settings })
+    expect(button(root, 'Снять блок и обновить BusyBox')).toBeUndefined()
+    unmount()
+  }
+  const { root, sheets, unmount } = await mount({ settings: { role: 'admin', agent_version: 'v0.70.7' } })
+  expect(button(root, 'Снять блок и обновить BusyBox')).toBeDefined()
+  await click(button(root, 'Снять блок и обновить BusyBox'))
+  expect(sheets[0].action).toBe('opkg_busybox_unhold')
+  expect(sheets[0].body).toContain('/opt/bin/sh')
+  await deliver(sheets[0], { status: 'ok', output: 'unheld' })
+  expect(root.textContent).toContain('Блок BusyBox снят')
+  unmount()
+})
+
 it('Entware recovery stays visible to admin with old agent and opens confirmation', async () => {
   for (const role of ['owner','operator']) {
     const {root,unmount}=await mount({settings:{role,agent_version:'v0.66.3'}})

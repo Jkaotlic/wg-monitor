@@ -623,6 +623,7 @@ var wizardCommandAllowlist = map[string]bool{
 
 var dashboardCommandAllowlist = map[string]bool{
 	"opkg_busybox_hold":      true,
+	"opkg_busybox_unhold":    true,
 	"diag_now":               true,
 	"force_recheck":          true,
 	"route_status":           true,
@@ -945,7 +946,7 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 		args = map[string]any{}
 	}
 	switch action {
-	case "opkg_busybox_hold", "diag_now", "force_recheck", "check_via_tunnel", "check_direct", "pingcheck_now", "pingcheck_status", "router_doctor", "hrneo_doctor", "route_status", "tunnels_status", "hrneo_inventory":
+	case "opkg_busybox_hold", "opkg_busybox_unhold", "diag_now", "force_recheck", "check_via_tunnel", "check_direct", "pingcheck_now", "pingcheck_status", "router_doctor", "hrneo_doctor", "route_status", "tunnels_status", "hrneo_inventory":
 		return map[string]any{}, true
 	case "dns_reset":
 		// Never discard a supplied mode: old agents interpret that as a full
@@ -1636,13 +1637,15 @@ func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, a
 		version = *u.LastDeployedVersion
 	}
 	switch action {
-	case "opkg_busybox_hold", "opkg_inventory_install", "opkg_upgrade_selected",
+	case "opkg_busybox_hold", "opkg_busybox_unhold", "opkg_inventory_install", "opkg_upgrade_selected",
 		"porthop_status", "porthop_install", "porthop_remove", "porthop_logs",
 		"dns_reset":
 		if minVer, ok := miniappActionMinAgentVersion[action]; ok && !agentAtLeast(version, minVer) {
 			msg := action + " requires agent " + minVer + " or newer"
 			if action == "opkg_busybox_hold" {
 				msg = "BusyBox protection requires agent v0.66.3 or newer"
+			} else if action == "opkg_busybox_unhold" {
+				msg = "BusyBox unhold requires agent v0.70.7 or newer"
 			}
 			writeJSONError(w, http.StatusConflict, "agent_too_old", msg)
 			return false, ""

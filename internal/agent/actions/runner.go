@@ -552,6 +552,15 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		}
 		s, o := holder.HoldBusybox(ctx)
 		return s, o, payload
+	case "opkg_busybox_unhold":
+		unholder, ok := r.Opkg.(interface {
+			UnholdBusybox(context.Context) (string, string)
+		})
+		if !ok {
+			return "err", "busybox unhold not configured", payload
+		}
+		s, o := unholder.UnholdBusybox(ctx)
+		return s, o, payload
 	case "opkg_upgrade":
 		if r.Opkg == nil {
 			return "err", "opkg runner not configured", payload

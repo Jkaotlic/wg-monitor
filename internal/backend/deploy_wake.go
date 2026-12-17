@@ -129,7 +129,7 @@ func rolloutMaintenanceActive(sink CommandSink, uid int64) bool {
 	if !ok {
 		return false
 	}
-	for _, action := range []string{"firmware_install", "awgm_update", "hrneo_update", "opkg_upgrade", "opkg_upgrade_selected", "opkg_feed_disable", "opkg_busybox_hold", "service_restart"} {
+	for _, action := range []string{"firmware_install", "awgm_update", "hrneo_update", "opkg_upgrade", "opkg_upgrade_selected", "opkg_feed_disable", "opkg_busybox_hold", "opkg_busybox_unhold", "service_restart"} {
 		if checker.HasActiveCommand(uid, action) {
 			return true
 		}

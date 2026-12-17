@@ -164,6 +164,23 @@ export function busyboxHoldSheet({ routerID, asleep = false, onResult }) {
   })
 }
 
+export function busyboxUnholdAvailable(settings) {
+  return settings?.role === 'admin' && agentAtLeast(settings.agent_version, 'v0.70.7')
+}
+
+export function busyboxUnholdSheet({ routerID, asleep = false, onResult }) {
+  return confirmSheet({
+    routerID,
+    title: 'Снять блок и обновить BusyBox?',
+    body: 'Роутер снимет запрет hold с BusyBox, обновит только пакет BusyBox и проверит работу /opt/bin/sh. VPN и службы не перезапускаются.',
+    action: 'opkg_busybox_unhold',
+    buttonLabel: 'Снять блок и обновить BusyBox',
+    commandLabel: 'снятие блока и обновление BusyBox',
+    asleep,
+    onResult,
+  })
+}
+
 export function opkgPackageNames(input) {
   const names = [...new Set(String(input).split(/[\s,]+/).filter(Boolean))]
   return names.length <= 32 && names.every((name) => /^[a-zA-Z0-9][a-zA-Z0-9+._-]{0,127}$/.test(name)) ? names : []
@@ -349,7 +366,7 @@ export function firmwareStatusErrorText(result) {
   return MAINT_TEXTS.firmwareStatusFailed
 }
 
-const MAINT_ACTIONS = new Set(['opkg_busybox_hold', 'awgm_update', 'hrneo_update', 'opkg_upgrade', 'opkg_upgrade_selected', 'opkg_feed_disable', 'service_restart', 'firmware_install'])
+const MAINT_ACTIONS = new Set(['opkg_busybox_hold', 'opkg_busybox_unhold', 'awgm_update', 'hrneo_update', 'opkg_upgrade', 'opkg_upgrade_selected', 'opkg_feed_disable', 'service_restart', 'firmware_install'])
 
 // maintenanceOutcomeLabel -- итог на листе для действий обслуживания; для
 // остальных пусто, и лист берёт commandOutcomeLabel.
@@ -365,6 +382,8 @@ export function maintenanceOutcomeLabel(action, result, args = {}) {
   switch (action) {
     case 'opkg_busybox_hold':
       return result.status === 'ok' ? 'BusyBox защищён от обновления — запрет проверен на роутере. Остальные пакеты продолжат обновляться.' : 'Защита BusyBox не подтверждена. Проверьте связь с роутером и повторите.'
+    case 'opkg_busybox_unhold':
+      return result.status === 'ok' ? 'Блок BusyBox снят, пакет обновлён и /opt/bin/sh проверен. Можно обновлять остальные пакеты.' : 'Снятие блока или обновление BusyBox не подтверждено. Проверьте связь и журнал роутера.'
     case 'awgm_update':
       return withMaintenanceVerification(awgmUpdateText(result), result)
     case 'hrneo_update':
@@ -420,6 +439,7 @@ const ERROR_CODES = {
 // (commandLabel): имя действия вроде tunnel_restart человеку не показываем.
 const COMMAND_NAMES = {
   opkg_busybox_hold: 'защита BusyBox от обновления',
+  opkg_busybox_unhold: 'снятие блока и обновление BusyBox',
   tunnel_restart: 'перезапуск VPN-туннеля',
   tunnel_power: 'включение или выключение VPN-туннеля',
   pingcheck_toggle: 'слежение роутера за VPN-туннелем',

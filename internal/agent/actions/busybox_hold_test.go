@@ -105,3 +105,203 @@ func TestBusyboxHoldUsesCronLockAndRunner(t *testing.T) {
 		t.Fatalf("shared lock leaked: %v", err)
 	}
 }
+
+func TestUnholdBusyboxSuccessAndPartialFeed(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		updateOut string
+		updateErr error
+		wantNote  string
+	}{
+		{
+			name:      "all feeds ok",
+			updateOut: "Updated list of available packages in /opt/var/opkg-lists/entware\n",
+			wantNote:  "1.38.0-5",
+		},
+		{
+			name:      "partial feed failure continues",
+			updateOut: "Updated list of available packages in /opt/var/opkg-lists/entware\n*** Failed to download the package list from https://dead.example/Packages.gz\n",
+			updateErr: errors.New("exit status 1"),
+			wantNote:  "https://dead.example/Packages.gz",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			statusReads := 0
+			o := mkOpkgRunner(t, func(_ context.Context, name string, args ...string) ([]byte, error) {
+				call := name + " " + strings.Join(args, " ")
+				calls = append(calls, call)
+				if name == "/opt/bin/sh" {
+					return []byte("ok\n"), nil
+				}
+				if name != "opkg" || len(args) == 0 {
+					t.Fatalf("unexpected call: %s", call)
+				}
+				switch args[0] {
+				case "flag":
+					return []byte("Setting flags for package busybox to user.\n"), nil
+				case "status":
+					statusReads++
+					if statusReads == 1 {
+						return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install user installed\n"), nil
+					}
+					return []byte("Package: busybox\nVersion: 1.38.0-5\nStatus: install user installed\n"), nil
+				case "update":
+					return []byte(tc.updateOut), tc.updateErr
+				case "upgrade":
+					return []byte("Upgrading busybox on root from 1.37.0-6 to 1.38.0-5...\n"), nil
+				default:
+					t.Fatalf("unexpected opkg args: %v", args)
+					return nil, nil
+				}
+			})
+			r := &Runner{Opkg: o}
+			res := r.Execute(context.Background(), wire.Command{ID: "unhold-1", Action: "opkg_busybox_unhold"})
+			if res.Status != "ok" {
+				t.Fatalf("status=%s output=%s", res.Status, res.Output)
+			}
+			if !strings.Contains(res.Output, tc.wantNote) {
+				t.Fatalf("output=%q missing %q", res.Output, tc.wantNote)
+			}
+			wantCalls := []string{
+				"opkg flag user busybox",
+				"opkg status busybox",
+				"opkg update",
+				"opkg upgrade busybox",
+				"opkg status busybox",
+				"/opt/bin/sh -c echo ok",
+			}
+			if strings.Join(calls, "|") != strings.Join(wantCalls, "|") {
+				t.Fatalf("calls=%v want=%v", calls, wantCalls)
+			}
+			if _, err := os.Stat(o.LockPath); !os.IsNotExist(err) {
+				t.Fatalf("lock leaked: %v", err)
+			}
+		})
+	}
+}
+
+func TestUnholdBusyboxErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		exec func(statusReads int, name string, args []string) ([]byte, error)
+	}{
+		{
+			name: "flag fails",
+			exec: func(_ int, _ string, args []string) ([]byte, error) {
+				if args[0] == "flag" {
+					return []byte("flag err"), errors.New("exit 1")
+				}
+				return nil, nil
+			},
+		},
+		{
+			name: "still held",
+			exec: func(_ int, _ string, args []string) ([]byte, error) {
+				if args[0] == "status" {
+					return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install hold installed\n"), nil
+				}
+				return nil, nil
+			},
+		},
+		{
+			name: "update fails completely",
+			exec: func(_ int, _ string, args []string) ([]byte, error) {
+				switch args[0] {
+				case "status":
+					return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install user installed\n"), nil
+				case "update":
+					return []byte("*** Failed to download the package list from http://bin.entware.net/Packages.gz\n"), errors.New("exit 1")
+				}
+				return nil, nil
+			},
+		},
+		{
+			name: "upgrade fails",
+			exec: func(_ int, _ string, args []string) ([]byte, error) {
+				switch args[0] {
+				case "status":
+					return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install user installed\n"), nil
+				case "update":
+					return []byte("Updated list of available packages in /opt/var/opkg-lists/entware\n"), nil
+				case "upgrade":
+					return []byte("wget failed"), errors.New("exit 1")
+				}
+				return nil, nil
+			},
+		},
+		{
+			name: "post status still held",
+			exec: func(reads int, _ string, args []string) ([]byte, error) {
+				switch args[0] {
+				case "status":
+					if reads == 1 {
+						return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install user installed\n"), nil
+					}
+					return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install hold installed\n"), nil
+				case "update":
+					return []byte("Updated list of available packages in /opt/var/opkg-lists/entware\n"), nil
+				}
+				return nil, nil
+			},
+		},
+		{
+			name: "shell check fails",
+			exec: func(_ int, name string, args []string) ([]byte, error) {
+				if name == "/opt/bin/sh" {
+					return []byte("bad interpreter"), errors.New("exec error")
+				}
+				switch args[0] {
+				case "status":
+					return []byte("Package: busybox\nVersion: 1.38.0-5\nStatus: install user installed\n"), nil
+				case "update":
+					return []byte("Updated list of available packages in /opt/var/opkg-lists/entware\n"), nil
+				}
+				return nil, nil
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			o := mkOpkgRunner(t, func(_ context.Context, name string, args ...string) ([]byte, error) {
+				if name == "opkg" && len(args) > 0 && args[0] == "status" {
+					reads++
+				}
+				return tc.exec(reads, name, args)
+			})
+			s, _ := o.UnholdBusybox(context.Background())
+			if s != "err" {
+				t.Fatalf("got status=%s want err", s)
+			}
+			if _, err := os.Stat(o.LockPath); !os.IsNotExist(err) {
+				t.Fatalf("lock leaked: %v", err)
+			}
+		})
+	}
+}
+
+func TestUnholdBusyboxRefusesBusyAndCronLock(t *testing.T) {
+	o := mkOpkgRunner(t, func(context.Context, string, ...string) ([]byte, error) {
+		t.Fatal("executed while locked")
+		return nil, nil
+	})
+	if err := os.WriteFile(o.LockPath, []byte("busy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := o.UnholdBusybox(context.Background()); s != "locked" {
+		t.Fatalf("got %s want locked", s)
+	}
+	if err := os.Remove(o.LockPath); err != nil {
+		t.Fatal(err)
+	}
+	o.SharedLockDir = filepath.Join(t.TempDir(), "cron.lock")
+	if err := os.Mkdir(o.SharedLockDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.SharedLockDir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := o.UnholdBusybox(context.Background()); s != "locked" {
+		t.Fatalf("got %s want locked on cron lock", s)
+	}
+}

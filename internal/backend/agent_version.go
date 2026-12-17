@@ -68,6 +68,7 @@ func agentSemver(s string) (string, bool) {
 // изменится» сделал бы настоящий сброс.
 var miniappActionMinAgentVersion = map[string]string{
 	"opkg_busybox_hold":   "v0.66.3",
+	"opkg_busybox_unhold": "v0.70.7",
 	"update_agent_config": "v0.31.0",
 	"dns_reset":           "v0.31.0",
 	// Действия цикла 1: старый агент ответил бы «unknown action», а экран
@@ -101,6 +102,7 @@ var miniappActionMinAgentVersion = map[string]string{
 // выполнит на роутере» -- два разных вопроса, и списки у них разные.
 var miniappAdminOnlyActions = map[string]bool{
 	"opkg_busybox_hold":   true,
+	"opkg_busybox_unhold": true,
 	"agent_config_get":    true,
 	"update_agent_config": true,
 	"dns_reset":           true,

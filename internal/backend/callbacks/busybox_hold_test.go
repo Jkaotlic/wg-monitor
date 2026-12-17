@@ -137,3 +137,53 @@ func TestBusyboxHoldMixedFleetAndFailedResult(t *testing.T) {
 		t.Fatal(joined)
 	}
 }
+
+func TestBusyboxUnholdBot(t *testing.T) {
+	d, uid := newTestDB(t)
+	if err := d.Users().UpdateDeployInfo("vasya", db.DeployInfo{LastDeployedVersion: "v0.70.7"}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := d.Users().Insert("router-old", "old-token", "198.51.100.2", "nwg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Users().UpdateDeployInfo("router-old", db.DeployInfo{LastDeployedVersion: "v0.70.6"}); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRouterTG{}
+	q := commandqueue.New()
+	r := NewRouter(d, f, Config{AdminUserID: 42})
+	r.SetBusyboxHoldQueue(q)
+	_ = d.Users().SetTelegramUserID(uid, 100)
+	r.HandleMessage(context.Background(), dm(100, "/busybox_unhold all"))
+	r.HandleMessage(context.Background(), &tg.Message{Chat: tg.Chat{ID: -100}, From: tg.User{ID: 42}, Text: "/busybox_unhold all"})
+	if q.HasActiveCommand(uid, "opkg_busybox_unhold") {
+		t.Fatal("unauthorized command")
+	}
+
+	r.HandleMessage(context.Background(), dm(42, "/busybox_unhold all"))
+	c, ok := q.Dequeue(context.Background(), uid, 0)
+	if !ok || c.Action != "opkg_busybox_unhold" {
+		t.Fatalf("command=%+v", c)
+	}
+	if q.HasActiveCommand(old, "opkg_busybox_unhold") {
+		t.Fatal("old agent queued")
+	}
+	r.HandleMessage(context.Background(), dm(42, "/busybox_unhold vasya"))
+	if next, ok := q.Dequeue(context.Background(), uid, 0); ok {
+		t.Fatalf("duplicate: %+v", next)
+	}
+	f.sentMsgs = nil
+	r.HandleMessage(context.Background(), dm(42, "/busybox_unhold status"))
+	if !strings.Contains(strings.Join(f.sentMsgs, "\n"), "снятие блока ещё НЕ подтверждено") {
+		t.Fatalf("pending: %v", f.sentMsgs)
+	}
+	if err := q.RecordResult(uid, wire.CommandResult{ID: c.ID, Status: "ok", Output: "BusyBox: hold снят, версия 1.38.0-5 подтверждена"}); err != nil {
+		t.Fatal(err)
+	}
+	f.sentMsgs = nil
+	r.HandleMessage(context.Background(), dm(42, "/busybox_unhold status"))
+	if !strings.Contains(strings.Join(f.sentMsgs, "\n"), "1.38.0-5") {
+		t.Fatal(f.sentMsgs)
+	}
+}

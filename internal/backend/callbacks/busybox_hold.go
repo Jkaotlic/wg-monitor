@@ -27,7 +27,70 @@ type busyboxHoldAttempt struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+type busyboxOpSpec struct {
+	slashCmd      string
+	action        string
+	kvPrefix      string
+	idPrefix      string
+	minVersion    string
+	ttl           time.Duration
+	ttlLabel      string
+	helpText      string
+	queueDownText string
+	neverRunText  string
+	unconfirmText string
+	pendingText   string
+	oldAgentText  string
+	notSentText   string
+	sentText      string
+}
+
+var (
+	busyboxHoldSpec = busyboxOpSpec{
+		slashCmd:      "/busybox_hold",
+		action:        "opkg_busybox_hold",
+		kvPrefix:      "busybox_hold:",
+		idPrefix:      "busybox-hold-",
+		minVersion:    "v0.66.3",
+		ttl:           15 * time.Minute,
+		ttlLabel:      "15 минут",
+		helpText:      "/busybox_hold <роутер|all> — запретить обновление BusyBox.\n/busybox_hold status — результаты последней попытки.\nНужен агент v0.66.3+. Остальные пакеты продолжат обновляться.",
+		queueDownText: "Канал команд недоступен. Защита не установлена.",
+		neverRunText:  "hold через бота ещё не запрашивался.",
+		unconfirmText: "результат не получен или очередь перезапущена; защита НЕ подтверждена. Повторите команду.",
+		pendingText:   "ответ ожидается; защита ещё НЕ подтверждена.",
+		oldAgentText:  "нужно обновить агент до v0.66.3+. Защита не установлена.",
+		notSentText:   "команда не отправлена. Защита не установлена.",
+		sentText:      "команда отправлена (ожидание до 15 минут). Защита ещё НЕ подтверждена.\nПроверить: /busybox_hold status",
+	}
+	busyboxUnholdSpec = busyboxOpSpec{
+		slashCmd:      "/busybox_unhold",
+		action:        "opkg_busybox_unhold",
+		kvPrefix:      "busybox_unhold:",
+		idPrefix:      "busybox-unhold-",
+		minVersion:    "v0.70.7",
+		ttl:           25 * time.Minute,
+		ttlLabel:      "25 минут",
+		helpText:      "/busybox_unhold <роутер|all> — снять блок BusyBox и безопасно обновить его.\n/busybox_unhold status — результаты последней попытки.\nНужен агент v0.70.7+.",
+		queueDownText: "Канал команд недоступен. Снятие блока не выполнено.",
+		neverRunText:  "unhold через бота ещё не запрашивался.",
+		unconfirmText: "результат не получен или очередь перезапущена; снятие блока НЕ подтверждено. Повторите команду.",
+		pendingText:   "ответ ожидается; снятие блока ещё НЕ подтверждено.",
+		oldAgentText:  "нужно обновить агент до v0.70.7+. Снятие блока не выполнено.",
+		notSentText:   "команда не отправлена. Снятие блока не выполнено.",
+		sentText:      "команда отправлена (ожидание до 25 минут). Снятие блока ещё НЕ подтверждено.\nПроверить: /busybox_unhold status",
+	}
+)
+
 func (r *Router) handleBusyboxHold(ctx context.Context, m *tg.Message, arg string) {
+	r.handleBusyboxOp(ctx, m, arg, busyboxHoldSpec)
+}
+
+func (r *Router) handleBusyboxUnhold(ctx context.Context, m *tg.Message, arg string) {
+	r.handleBusyboxOp(ctx, m, arg, busyboxUnholdSpec)
+}
+
+func (r *Router) handleBusyboxOp(ctx context.Context, m *tg.Message, arg string, spec busyboxOpSpec) {
 	if r.cfg.AdminUserID == 0 || m.From.ID != r.cfg.AdminUserID {
 		return
 	}
@@ -40,11 +103,11 @@ func (r *Router) handleBusyboxHold(ctx context.Context, m *tg.Message, arg strin
 		_, _ = r.tg.SendMessage(ctx, m.Chat.ID, nil, text, "", nil)
 	}
 	if arg == "" {
-		send("/busybox_hold <роутер|all> — запретить обновление BusyBox.\n/busybox_hold status — результаты последней попытки.\nНужен агент v0.66.3+. Остальные пакеты продолжат обновляться.")
+		send(spec.helpText)
 		return
 	}
 	if r.busyboxQueue == nil {
-		send("Канал команд недоступен. Защита не установлена.")
+		send(spec.queueDownText)
 		return
 	}
 	users, err := r.d.Users().GetAll()
@@ -58,7 +121,7 @@ func (r *Router) handleBusyboxHold(ctx context.Context, m *tg.Message, arg strin
 			continue
 		}
 		matched = true
-		key := fmt.Sprintf("busybox_hold:%d", u.ID)
+		key := fmt.Sprintf("%s%d", spec.kvPrefix, u.ID)
 		raw, err := r.d.KV().Get(key)
 		if err != nil {
 			send(u.Nickname + ": не удалось прочитать состояние.")
@@ -71,7 +134,7 @@ func (r *Router) handleBusyboxHold(ctx context.Context, m *tg.Message, arg strin
 		}
 		if arg == "status" {
 			if prev.ID == "" {
-				send(u.Nickname + ": hold через бота ещё не запрашивался.")
+				send(u.Nickname + ": " + spec.neverRunText)
 				continue
 			}
 			result, ok := r.busyboxQueue.AwaitResult(ctx, u.ID, prev.ID, 0)
@@ -82,9 +145,9 @@ func (r *Router) handleBusyboxHold(ctx context.Context, m *tg.Message, arg strin
 				}
 				send(marker + u.Nickname + ": " + result.Status + "\n" + result.Output + "\nРезультат последней команды, не новая проверка.")
 			} else if _, known := r.busyboxQueue.CommandByID(u.ID, prev.ID); !known || !time.Now().Before(prev.ExpiresAt) {
-				send(u.Nickname + ": результат не получен или очередь перезапущена; защита НЕ подтверждена. Повторите команду.")
+				send(u.Nickname + ": " + spec.unconfirmText)
 			} else {
-				send(u.Nickname + ": ответ ожидается; защита ещё НЕ подтверждена.")
+				send(u.Nickname + ": " + spec.pendingText)
 			}
 			continue
 		}
@@ -93,28 +156,28 @@ func (r *Router) handleBusyboxHold(ctx context.Context, m *tg.Message, arg strin
 			version = *u.LastDeployedVersion
 		}
 		version = "v" + strings.TrimPrefix(version, "v")
-		if !semver.IsValid(version) || semver.Compare(version, "v0.66.3") < 0 {
-			send(u.Nickname + ": нужно обновить агент до v0.66.3+. Защита не установлена.")
+		if !semver.IsValid(version) || semver.Compare(version, spec.minVersion) < 0 {
+			send(u.Nickname + ": " + spec.oldAgentText)
 			continue
 		}
 		if prev.ID != "" && time.Now().Before(prev.ExpiresAt) {
 			_, done := r.busyboxQueue.AwaitResult(ctx, u.ID, prev.ID, 0)
 			if _, known := r.busyboxQueue.CommandByID(u.ID, prev.ID); known && !done {
-				send(u.Nickname + ": команда уже отправлена; ответ ожидается. /busybox_hold status")
+				send(u.Nickname + ": команда уже отправлена; ответ ожидается. " + spec.slashCmd + " status")
 				continue
 			}
 		}
-		attempt := busyboxHoldAttempt{ID: "busybox-hold-" + rand.Text(), ExpiresAt: time.Now().Add(15 * time.Minute)}
+		attempt := busyboxHoldAttempt{ID: spec.idPrefix + rand.Text(), ExpiresAt: time.Now().Add(spec.ttl)}
 		body, _ := json.Marshal(attempt)
 		if err := r.d.KV().Set(key, string(body)); err != nil {
 			send(u.Nickname + ": не удалось сохранить запрос; команда не отправлена.")
 			continue
 		}
-		if err := r.busyboxQueue.Enqueue(u.ID, wire.Command{ID: attempt.ID, Action: "opkg_busybox_hold", ExpiresAt: attempt.ExpiresAt}); err != nil {
-			send(u.Nickname + ": команда не отправлена. Защита не установлена.")
+		if err := r.busyboxQueue.Enqueue(u.ID, wire.Command{ID: attempt.ID, Action: spec.action, ExpiresAt: attempt.ExpiresAt}); err != nil {
+			send(u.Nickname + ": " + spec.notSentText)
 			continue
 		}
-		send(u.Nickname + ": команда отправлена (ожидание до 15 минут). Защита ещё НЕ подтверждена.\nПроверить: /busybox_hold status")
+		send(u.Nickname + ": " + spec.sentText)
 	}
 	if !matched {
 		send("Роутер не найден.")

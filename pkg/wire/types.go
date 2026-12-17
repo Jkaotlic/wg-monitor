@@ -73,6 +73,7 @@ var validCommandActions = map[string]bool{
 	"pingcheck_toggle":       true,
 	"opkg_upgrade":           true,
 	"opkg_busybox_hold":      true,
+	"opkg_busybox_unhold":    true,
 	"opkg_feed_disable":      true,
 	"opkg_cron_status":       true,
 	"opkg_cron_install":      true,

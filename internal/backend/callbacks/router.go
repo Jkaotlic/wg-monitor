@@ -256,6 +256,10 @@ func (r *Router) HandleMessage(ctx context.Context, m *tg.Message) {
 		r.handleBusyboxHold(ctx, m, arg)
 		return
 	}
+	if cmd, arg, ok := parseSlashCommand(m.Text); ok && cmd == "/busybox_unhold" {
+		r.handleBusyboxUnhold(ctx, m, arg)
+		return
+	}
 	if cmd, _, ok := parseSlashCommand(m.Text); ok && cmd == "/start" {
 		r.handleStart(ctx, m)
 	}
