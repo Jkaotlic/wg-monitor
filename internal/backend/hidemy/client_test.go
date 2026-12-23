@@ -119,3 +119,38 @@ func TestDownloadConfigCodeRejected(t *testing.T) {
 		t.Fatalf("err = %v, want ErrCodeRejected", err)
 	}
 }
+
+func TestNormalizeAccessCodeAndServerListRejected(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{" 1234-5678–9012—345 ", "123456789012345"},
+		{"\ufeff12345\u200b67890\t12345\n", "123456789012345"},
+		{"12345 67890", "1234567890"},
+	}
+	for _, tc := range cases {
+		if got := NormalizeAccessCode(tc.in); got != tc.want {
+			t.Fatalf("NormalizeAccessCode(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if !ValidAccessCode(tc.in) {
+			t.Fatalf("ValidAccessCode(%q) = false, want true", tc.in)
+		}
+	}
+
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf, _ := io.ReadAll(r.Body)
+		gotBody = string(buf)
+		_, _ = w.Write([]byte(`<html><meta http-equiv="refresh" content="0; url=/vpn/fail/"></html>`))
+	}))
+	defer srv.Close()
+
+	_, err := New(srv.URL).ServerList(context.Background(), "\ufeff12345-67890\u200b 12345")
+	if !errors.Is(err, ErrCodeRejected) {
+		t.Fatalf("ServerList err = %v, want ErrCodeRejected", err)
+	}
+	if gotBody != "code=123456789012345" {
+		t.Fatalf("ServerList body = %q, want normalized code", gotBody)
+	}
+}

@@ -164,9 +164,10 @@ func RebootHint(installedKmod, loadedKmod string) string {
 }
 
 // SoftwareNewerThan returns true if `candidate` is strictly newer than
-// `installed` in semver order. Returns false if either input is empty or
-// not parseable as semver — false-positive update warnings are worse than
-// missed ones.
+// `installed` in semver order, including optional opkg `-<rev>` package
+// revisions (e.g. `3.24.1-2` > `3.24.1-1`, `3.24.2-1+auto2` > `3.24.2`).
+// Returns false if either input is empty or not parseable as semver —
+// false-positive update warnings are worse than missed ones.
 //
 // Leading "v" or "V" is stripped before comparison; the canonical "v" prefix
 // required by golang.org/x/mod/semver is added back internally.
@@ -174,12 +175,43 @@ func SoftwareNewerThan(installed, candidate string) bool {
 	if installed == "" || candidate == "" {
 		return false
 	}
-	i := normalize(installed)
-	c := normalize(candidate)
-	if !semver.IsValid(i) || !semver.IsValid(c) {
+	iBase, iRev, iOK := parseOpkgSemver(installed)
+	cBase, cRev, cOK := parseOpkgSemver(candidate)
+	if !iOK || !cOK {
 		return false
 	}
-	return semver.Compare(c, i) > 0
+	if cmp := semver.Compare(cBase, iBase); cmp != 0 {
+		return cmp > 0
+	}
+	return cRev > iRev
+}
+
+func parseOpkgSemver(raw string) (base string, rev int, ok bool) {
+	s := normalize(raw)
+	core := s
+	if plus := strings.IndexByte(core, '+'); plus >= 0 {
+		core = core[:plus]
+	}
+	if idx := strings.LastIndexByte(core, '-'); idx > 0 {
+		suffix := core[idx+1:]
+		isDigits := suffix != ""
+		for i := 0; i < len(suffix); i++ {
+			if suffix[i] < '0' || suffix[i] > '9' {
+				isDigits = false
+				break
+			}
+		}
+		prefix := core[:idx]
+		if isDigits && semver.IsValid(prefix) && semver.Prerelease(prefix) == "" {
+			if r, err := strconv.Atoi(suffix); err == nil {
+				return prefix, r, true
+			}
+		}
+	}
+	if !semver.IsValid(s) {
+		return "", 0, false
+	}
+	return s, 0, true
 }
 
 func normalize(s string) string {

@@ -655,32 +655,28 @@ func opkgHrneoVersion(ctx context.Context, exec ExecFunc) (string, error) {
 }
 
 func parseHrneoOpkg(s string) (string, error) {
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if !strings.HasPrefix(line, "Version:") {
-			continue
-		}
-		v := strings.TrimSpace(strings.TrimPrefix(line, "Version:"))
-		// Strip packager revision suffix `-N` if present.
-		if idx := strings.LastIndex(v, "-"); idx > 0 {
-			suffix := v[idx+1:]
-			isNumeric := suffix != ""
-			for _, r := range suffix {
-				if r < '0' || r > '9' {
-					isNumeric = false
-					break
-				}
-			}
-			if isNumeric {
-				v = v[:idx]
-			}
-		}
-		if v == "" {
-			return "", fmt.Errorf("empty Version: line in opkg output")
-		}
-		return v, nil
+	v, ok := installedVersionFromOpkgInfo(s)
+	if !ok {
+		return "", fmt.Errorf("no Version: line in opkg output")
 	}
-	return "", fmt.Errorf("no Version: line in opkg output")
+	// Strip packager revision suffix `-N` if present.
+	if idx := strings.LastIndex(v, "-"); idx > 0 {
+		suffix := v[idx+1:]
+		isNumeric := suffix != ""
+		for _, r := range suffix {
+			if r < '0' || r > '9' {
+				isNumeric = false
+				break
+			}
+		}
+		if isNumeric {
+			v = v[:idx]
+		}
+	}
+	if v == "" {
+		return "", fmt.Errorf("empty Version: line in opkg output")
+	}
+	return v, nil
 }
 
 // readSystemUptime reads /proc/uptime and returns the first field (system

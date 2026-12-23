@@ -9,6 +9,7 @@ import {
   awg3ErrorText,
   peerRows,
   summaryText,
+  summaryWarnings,
   deviceNameProblem,
   routerPickRows,
   dmText,
@@ -215,6 +216,7 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
 
   const title = issuersPanel ? `Панель VPN-сервера «${issuersPanel.label || issuersPanel.id}»` : 'Панель VPN-сервера'
   const rows = peerRows(page?.peers)
+  const warnings = summaryWarnings(page?.summary)
   const tabs = (page?.ifaces ?? []).map((i) => ({ id: i.id, title: i.title || i.id }))
   const pick = routerPickRows(routers, page?.peers)
 
@@ -243,7 +245,17 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
             {tabs.length === 0 ? (
               <p class="state">{AWG3_TEXTS.noIfaces}</p>
             ) : (
-              <Section title={`Устройства · ${summaryText(page.summary)}`}>
+              <>
+                {warnings.length > 0 && (
+                  <div class="card awg3-warnings" role="status">
+                    {warnings.map((w) => (
+                      <p key={w}>
+                        <Quoted text={w} />
+                      </p>
+                    ))}
+                  </div>
+                )}
+                <Section title={`Устройства · ${summaryText(page.summary)}`}>
                 {/* Правка 2 (ревью раунд 1): что значит время -- сказано ОДИН
                     раз здесь, а не словом «handshake» на каждой строке. */}
                 {rows.length > 0 && <p class="hint">{AWG3_TEXTS.peersHint}</p>}
@@ -282,7 +294,8 @@ export function Awg3PanelScreen({ panelId, routers = [], backLabel = 'Панел
                     ))}
                   </div>
                 )}
-              </Section>
+                </Section>
+              </>
             )}
             {readonly ? (
               <p class="hint awg3-readonly">{AWG3_TEXTS.readonly}</p>

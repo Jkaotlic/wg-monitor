@@ -225,6 +225,17 @@ func TestParseHrneoOpkg(t *testing.T) {
 	}
 }
 
+func TestParseHrneoOpkg_PrefersInstalledBlock(t *testing.T) {
+	multi := "Package: hrneo\nVersion: 3.99.0-1\nStatus: unknown ok not-installed\n\nPackage: hrneo\nVersion: 3.24.2-2\nStatus: install user installed\n"
+	v, err := parseHrneoOpkg(multi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != "3.24.2" {
+		t.Errorf("got %q, want 3.24.2 (installed block, not candidate)", v)
+	}
+}
+
 func TestParseHrneoOpkg_NoVersion(t *testing.T) {
 	if _, err := parseHrneoOpkg("Package: hrneo\nStatus: install user installed\n"); err == nil {
 		t.Error("expected error when Version line missing")

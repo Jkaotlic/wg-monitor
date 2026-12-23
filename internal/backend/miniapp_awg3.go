@@ -432,12 +432,15 @@ type miniappAwg3Iface struct {
 }
 
 type miniappAwg3Summary struct {
-	PeersTotal  int   `json:"peers_total"`
-	PeersOnline int   `json:"peers_online"`
-	PeersStale  int   `json:"peers_stale"`
-	PeersNever  int   `json:"peers_never"`
-	RxBytes     int64 `json:"rx_bytes"`
-	TxBytes     int64 `json:"tx_bytes"`
+	PeersTotal      int      `json:"peers_total"`
+	PeersOnline     int      `json:"peers_online"`
+	PeersStale      int      `json:"peers_stale"`
+	PeersNever      int      `json:"peers_never"`
+	RxBytes         int64    `json:"rx_bytes"`
+	TxBytes         int64    `json:"tx_bytes"`
+	MimicryMismatch string   `json:"mimicry_mismatch,omitempty"`
+	ConfigWarnings  []string `json:"config_warnings,omitempty"`
+	DPIWarnings     []string `json:"dpi_warnings,omitempty"`
 }
 
 type miniappAwg3Router struct {
@@ -513,6 +516,7 @@ func miniappAwg3PeersHandler(d Deps) http.HandlerFunc {
 			Summary: miniappAwg3Summary{
 				PeersTotal: page.Summary.PeersTotal, PeersOnline: page.Summary.PeersOnline, PeersStale: page.Summary.PeersStale,
 				PeersNever: page.Summary.PeersNever, RxBytes: page.Summary.RxBytes, TxBytes: page.Summary.TxBytes,
+				MimicryMismatch: page.Summary.MimicryMismatch, ConfigWarnings: page.Summary.ConfigWarnings, DPIWarnings: page.Summary.DPIWarnings,
 			},
 		}
 		if !page.FetchedAt.IsZero() {

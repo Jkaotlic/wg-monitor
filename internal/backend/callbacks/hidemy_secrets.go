@@ -87,7 +87,7 @@ func (r *Router) listHideMyCodes(userID int64) (hideMyCodes, error) {
 
 // addHideMyCodeLabeled -- как addAmneziaKeyLabeled, для кодов HideMy.name.
 func (r *Router) addHideMyCodeLabeled(userID int64, accessCode, label string) (hideMyStoredCode, error) {
-	accessCode = strings.TrimSpace(accessCode)
+	accessCode = hidemy.NormalizeAccessCode(accessCode)
 	if !hidemy.ValidAccessCode(accessCode) {
 		return hideMyStoredCode{}, backend.ErrCabinetSecretInvalid
 	}

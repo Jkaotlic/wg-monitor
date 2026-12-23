@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -42,12 +43,26 @@ func New(baseURL string) *Client {
 	}
 }
 
+// NormalizeAccessCode strips spaces, invisible format characters (ZWSP, BOM,
+// etc.), and ASCII/typographic dashes from a pasted HideMy.name access code.
+func NormalizeAccessCode(code string) string {
+	var b strings.Builder
+	b.Grow(len(code))
+	for _, r := range code {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || r == '-' || r == '–' || r == '—' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func ValidAccessCode(code string) bool {
-	return accessCodeRe.MatchString(strings.TrimSpace(code))
+	return accessCodeRe.MatchString(NormalizeAccessCode(code))
 }
 
 func (c *Client) ServerList(ctx context.Context, code string) ([]Server, error) {
-	code = strings.TrimSpace(code)
+	code = NormalizeAccessCode(code)
 	if !ValidAccessCode(code) {
 		return nil, fmt.Errorf("hidemy access code must be 10-20 digits")
 	}
@@ -63,6 +78,9 @@ func (c *Client) ServerList(ctx context.Context, code string) ([]Server, error) 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("hidemy serverlist: HTTP %d: %s", resp.StatusCode, snippet(rb))
 	}
+	if codeRejected(rb) {
+		return nil, ErrCodeRejected
+	}
 	servers, err := parseServerList(rb)
 	if err != nil {
 		return nil, err
@@ -74,7 +92,7 @@ func (c *Client) ServerList(ctx context.Context, code string) ([]Server, error) 
 }
 
 func (c *Client) DownloadAmneziaWG20Config(ctx context.Context, code, serverIP string) ([]byte, error) {
-	code = strings.TrimSpace(code)
+	code = NormalizeAccessCode(code)
 	serverIP = strings.TrimSpace(serverIP)
 	if !ValidAccessCode(code) {
 		return nil, fmt.Errorf("hidemy access code must be 10-20 digits")
@@ -141,9 +159,8 @@ func parseServerList(body []byte) ([]Server, error) {
 			}
 		} else {
 			var env struct {
-				Data    []rawServer          `json:"data"`
-				Servers []rawServer          `json:"servers"`
-				MapData map[string]rawServer `json:"-"`
+				Data    []rawServer `json:"data"`
+				Servers []rawServer `json:"servers"`
 			}
 			if envErr := json.Unmarshal(body, &env); envErr != nil {
 				return nil, fmt.Errorf("hidemy serverlist decode: %w", err)

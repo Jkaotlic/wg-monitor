@@ -56,6 +56,7 @@ func (r *Router) AddSecret(ctx context.Context, routerID int64, provider, secret
 		// сохраняется -- выпускать им всё равно нечего.
 		return backend.CabinetSecret{}, backend.ErrAmneziaDisabled
 	case providerHideMy:
+		secret = hidemy.NormalizeAccessCode(secret)
 		if !hidemy.ValidAccessCode(secret) {
 			return backend.CabinetSecret{}, backend.ErrCabinetSecretInvalid
 		}

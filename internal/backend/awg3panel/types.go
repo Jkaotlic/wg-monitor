@@ -28,18 +28,21 @@ type Peer struct {
 }
 
 type Summary struct {
-	Interface         string `json:"interface"`
-	ListenPort        int    `json:"listen_port"`
-	MTU               string `json:"mtu"`
-	PeersTotal        int    `json:"peers_total"`
-	PeersOnline       int    `json:"peers_online"`
-	PeersStale        int    `json:"peers_stale"`
-	PeersNever        int    `json:"peers_never"`
-	RxBytes           int64  `json:"rx_bytes"`
-	TxBytes           int64  `json:"tx_bytes"`
-	LastHandshake     int64  `json:"last_handshake"`
-	LastHandshakePeer string `json:"last_handshake_peer"`
-	Version           string `json:"version,omitempty"`
+	Interface         string   `json:"interface"`
+	ListenPort        int      `json:"listen_port"`
+	MTU               string   `json:"mtu"`
+	PeersTotal        int      `json:"peers_total"`
+	PeersOnline       int      `json:"peers_online"`
+	PeersStale        int      `json:"peers_stale"`
+	PeersNever        int      `json:"peers_never"`
+	RxBytes           int64    `json:"rx_bytes"`
+	TxBytes           int64    `json:"tx_bytes"`
+	LastHandshake     int64    `json:"last_handshake"`
+	LastHandshakePeer string   `json:"last_handshake_peer"`
+	Version           string   `json:"version,omitempty"`
+	MimicryMismatch   string   `json:"mimicry_mismatch,omitempty"`
+	ConfigWarnings    []string `json:"config_warnings,omitempty"`
+	DPIWarnings       []string `json:"dpi_warnings,omitempty"`
 }
 
 // Issued -- ответ POST …/peers. Config -- приватный ключ клиента: печать

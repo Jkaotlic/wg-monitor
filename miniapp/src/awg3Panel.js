@@ -32,7 +32,7 @@ export const AWG3_TEXTS = {
   settings: 'Настройки панели',
   readonly: 'Панель только для просмотра: выпускать с неё нельзя.',
   peersLoading: 'Спрашиваем панель…',
-  peersHint: 'Время — с последнего обмена ключами; ниже — трафик за интерфейс.',
+  peersHint: 'Время — с последнего обмена ключами; ниже — трафик устройства.',
   noPeers: 'На этом интерфейсе устройств нет.',
   noIfaces: 'Панель не назвала ни одного интерфейса.',
   retry: 'Повторить',
@@ -273,6 +273,22 @@ export function summaryText(summary) {
   const total = summary?.peers_total ?? 0
   if (!total) return 'устройств нет'
   return `онлайн ${summary.peers_online ?? 0} из ${total}`
+}
+
+export function summaryWarnings(summary) {
+  const raw = []
+  if (typeof summary?.mimicry_mismatch === 'string') raw.push(summary.mimicry_mismatch)
+  if (Array.isArray(summary?.config_warnings)) raw.push(...summary.config_warnings)
+  if (Array.isArray(summary?.dpi_warnings)) raw.push(...summary.dpi_warnings)
+  const seen = new Set()
+  const out = []
+  for (const item of raw) {
+    const s = trim(item)
+    if (!s || seen.has(s)) continue
+    seen.add(s)
+    out.push(s)
+  }
+  return out
 }
 
 // Правила имени -- как у панели (1..40 знаков, без [ ] и переводов строки) и

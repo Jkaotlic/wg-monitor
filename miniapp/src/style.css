@@ -4439,6 +4439,14 @@ body {
   color: var(--warn);
 }
 
+.awg3-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  color: var(--warn);
+}
+
 .awg3-outcome-ok {
   color: var(--ok);
 }

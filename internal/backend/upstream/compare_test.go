@@ -29,6 +29,12 @@ func TestSoftwareNewerThan(t *testing.T) {
 		{"junk installed → false (no false warnings)", "junk", "2.9.0", false},
 		{"junk candidate → false", "2.8.2", "definitely-not-semver", false},
 		{"both junk", "x", "y", false},
+		{"opkg rev newer", "3.24.1-1", "3.24.1-2", true},
+		{"opkg rev older", "3.24.1-2", "3.24.1-1", false},
+		{"opkg rev numeric 10 > 2", "3.24.1-2", "3.24.1-10", true},
+		{"opkg build suffix equal base", "3.24.2-1+auto2", "3.24.2", false},
+		{"opkg build suffix newer base", "3.24.2-1+auto2", "3.24.3", true},
+		{"semver prerelease kept", "v0.10.0-rc1", "v0.10.0", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -14,6 +14,8 @@ import {
   trafficText,
   peerRows,
   summaryText,
+  summaryWarnings,
+  AWG3_TEXTS,
   deviceNameProblem,
   routerPickRows,
   dmText,
@@ -208,5 +210,15 @@ describe('файл .p12', () => {
     const dacha = rows.find((r) => r.id === 2)
     expect(home.sub).toContain('появится запись')
     expect(dacha.sub).toContain('возьмём её конфиг')
+  })
+
+  it('summaryWarnings -- уникальные непустые предупреждения панели и peersHint про устройство', () => {
+    expect(AWG3_TEXTS.peersHint).toBe('Время — с последнего обмена ключами; ниже — трафик устройства.')
+    expect(summaryWarnings(null)).toEqual([])
+    expect(summaryWarnings({
+      mimicry_mismatch: ' Jc mismatch ',
+      config_warnings: ['warn-a', '', 'Jc mismatch'],
+      dpi_warnings: ['warn-b', 'warn-a', '  '],
+    })).toEqual(['Jc mismatch', 'warn-a', 'warn-b'])
   })
 })
