@@ -59,9 +59,13 @@ export function TrafficPath({ traffic, incidents, tunnels, stale, evidence = nul
       </div>
 
       {/* Развилка: левая ветка рвётся пунктиром, когда VPN-туннель не отвечает.
-          Концы линий -- над серединами карточек веток (четверть и три четверти). */}
+          Концы линий -- над серединами карточек веток (четверть и три четверти).
+          Поверх подтверждённой живой ветки VPN-туннеля бежит мягкий световой импульс. */}
       <svg class="tp-fork" viewBox="0 0 342 36" preserveAspectRatio="none" fill="none" aria-hidden="true">
         <path class={`tp-line tp-line-${s.tunnel}`} d="M171 0v8c0 8-7 10-14 10H95c-8 0-12 4-12 12v6" />
+        {s.tunnel === 'up' && (
+          <path class="tp-line tp-line-flow tp-line-flow-sig" d="M171 0v8c0 8-7 10-14 10H95c-8 0-12 4-12 12v6" />
+        )}
         <path class={`tp-line tp-line-${s.direct}`} d="M171 0v8c0 8 7 10 14 10h62c8 0 12 4 12 12v6" />
       </svg>
 

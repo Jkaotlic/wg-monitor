@@ -14,15 +14,16 @@ import (
 // fakeRouterTG -- бот без сети: запоминает ответы на нажатия, правки,
 // отправки и удаления.
 type fakeRouterTG struct {
-	mu        sync.Mutex
-	answers   []string
-	edits     []string
-	editIDs   []int64
-	sentMsgs  []string
-	sentModes []string
-	rkSends   []rkSend
-	deleted   []deleteCall
-	deleteErr error
+	mu          sync.Mutex
+	answers     []string
+	edits       []string
+	editIDs     []int64
+	editMarkups []*tg.InlineKeyboardMarkup
+	sentMsgs    []string
+	sentModes   []string
+	rkSends     []rkSend
+	deleted     []deleteCall
+	deleteErr   error
 }
 
 type rkSend struct {
@@ -66,11 +67,12 @@ func (f *fakeRouterTG) AnswerCallbackQuery(_ context.Context, _, text string) er
 	return nil
 }
 
-func (f *fakeRouterTG) EditMessageText(_ context.Context, _, msgID int64, text, _ string, _ *tg.InlineKeyboardMarkup) error {
+func (f *fakeRouterTG) EditMessageText(_ context.Context, _, msgID int64, text, _ string, markup *tg.InlineKeyboardMarkup) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.edits = append(f.edits, text)
 	f.editIDs = append(f.editIDs, msgID)
+	f.editMarkups = append(f.editMarkups, markup)
 	return nil
 }
 

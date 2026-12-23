@@ -155,6 +155,8 @@ func classifyStatus(r reply, mutation bool) error {
 		return &Error{Kind: KindNotFound, Status: r.status, Msg: panelErrorText(r.body, "не найдено")}
 	case r.status == http.StatusBadRequest && r.isJSON():
 		return &Error{Kind: KindInvalid, Status: r.status, Msg: panelErrorText(r.body, "панель отвергла запрос")}
+	case r.status == http.StatusConflict && r.isJSON():
+		return &Error{Kind: KindConflict, Status: r.status, Msg: panelErrorText(r.body, "состояние интерфейса на панели расходится с конфигом")}
 	case r.status >= 500:
 		return &Error{Kind: KindUnreachable, Status: r.status, Msg: fmt.Sprintf("панель ответила %d", r.status)}
 	default:

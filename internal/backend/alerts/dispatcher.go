@@ -577,9 +577,14 @@ func (di *Dispatcher) SendBackOnline(ctx context.Context, userID int64, nickname
 		RecoveredAt: now,
 	})
 	if err := di.notify.ReplyToEach(ctx, userID, check, text, "", silent); err != nil {
-		if putErr := di.d.OwedReplies().Put(userID, check, text, now); putErr != nil {
-			slog.Error("не удалось запомнить недоставленное «снова на связи»",
-				"user_id", userID, "err", putErr)
+		if !notify.MaybeDelivered(err) {
+			if putErr := di.d.OwedReplies().Put(userID, check, text, now); putErr != nil {
+				slog.Error("не удалось запомнить недоставленное «снова на связи»",
+					"user_id", userID, "err", putErr)
+			}
+		} else {
+			slog.Warn("«снова на связи»: доставка не подтверждена (возможен дубль при повторе), не ставим в долги",
+				"user_id", userID, "err", err)
 		}
 		return fmt.Errorf("«снова на связи» %s: %w", nickname, err)
 	}

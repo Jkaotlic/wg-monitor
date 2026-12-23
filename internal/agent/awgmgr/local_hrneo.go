@@ -242,6 +242,9 @@ func parseHRNeoDomainConf(path string) ([]DNSRoute, error) {
 		}
 		left := line[:slash]
 		target := strings.TrimSpace(line[slash+1:])
+		if comma := strings.IndexByte(target, ','); comma >= 0 {
+			target = strings.TrimSpace(target[:comma])
+		}
 		if target == "" {
 			continue
 		}
@@ -312,7 +315,11 @@ func parseHRNeoIPList(path string) ([]hrNeoIPGroup, error) {
 	for scanner.Scan() {
 		lineNo++
 		line := strings.TrimSpace(scanner.Text())
+		// Как в HydraRoute (geodat.c): пустая строка, ## и любой # (включая
+		// отключённый блок #/Target) немедленно закрывают текущую секцию.
 		if line == "" {
+			curTgt = ""
+			curIdx = -1
 			continue
 		}
 		if strings.HasPrefix(line, "##") {
@@ -322,6 +329,8 @@ func parseHRNeoIPList(path string) ([]hrNeoIPGroup, error) {
 			continue
 		}
 		if strings.HasPrefix(line, "#") {
+			curTgt = ""
+			curIdx = -1
 			continue
 		}
 		if strings.HasPrefix(line, "/") {

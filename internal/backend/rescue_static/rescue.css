@@ -2,12 +2,12 @@
    TestRescueCSSTokensMatchMiniappStyle). Шрифты системные: внешних ресурсов
    у страницы нет по построению. */
 :root {
-  --bg: #0f1419;
-  --surf: #161d24;
-  --surf2: #1e2730;
-  --ink: #f1f5f8;
+  --bg: #0b0f14;
+  --surf: #131921;
+  --surf2: #1a222d;
+  --ink: #f1f5f9;
   --dim: #94a3b8;
-  --line: rgba(255,255,255,0.08);
+  --line: rgba(255,255,255,0.075);
   --sig: #38bdf8;
   --ok: #34d399;
   --warn: #fbbf24;

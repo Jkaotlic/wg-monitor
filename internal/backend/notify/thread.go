@@ -451,6 +451,9 @@ func (t *repairThread) edit(ctx context.Context, ph repairPhase, block string, c
 		if f.isAdmin(tgt.chatID) {
 			kb = withAdminMuteRow(kb, t.key.routerID)
 		}
+		if ph == phaseDone && kb == nil {
+			kb = &tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
+		}
 		err := t.tryEdit(ctx, rctx, deadline, tgt, full, kb)
 		if err == nil {
 			continue

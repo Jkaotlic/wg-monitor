@@ -206,6 +206,8 @@ func miniappAwg3KindCode(k awg3panel.Kind) string {
 		return "awg3_readonly"
 	case awg3panel.KindInvalid:
 		return "awg3_invalid_name"
+	case awg3panel.KindConflict:
+		return "awg3_state_conflict"
 	case awg3panel.KindBadResponse:
 		return "awg3_bad_response"
 	case awg3panel.KindNotFound:
@@ -276,8 +278,13 @@ func writeMiniappAwg3ErrorFor(d Deps, w http.ResponseWriter, op string, err erro
 		body := miniappAwg3ErrorBody{Code: code, Error: code, Message: miniappCabinetErrorText(code)}
 		if !admin {
 			body = miniappAwg3ErrorBody{Code: "awg3_unavailable", Error: "awg3_unavailable", Message: miniappAwg3IssuerText}
-		} else if !pe.Until.IsZero() {
-			body.RetryAt = rfc3339(pe.Until)
+		} else {
+			if pe.Kind == awg3panel.KindInvalid && pe.Msg != "" && pe.Msg != "панель отвергла запрос" {
+				body.Message = pe.Msg
+			}
+			if !pe.Until.IsZero() {
+				body.RetryAt = rfc3339(pe.Until)
+			}
 		}
 		miniappCabinetLogger(d).Warn("awg3-панель: "+op+" не удалось", "kind", pe.Kind, "status", pe.Status, "err", pe.Error())
 		writeMiniappCabinetJSON(w, status, body)

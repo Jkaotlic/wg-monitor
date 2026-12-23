@@ -180,12 +180,41 @@ func (r *Router) HandleCallback(ctx context.Context, q *tg.CallbackQuery) {
 		r.memory.NoteAlertAction(args.UserID, args.CheckName, statusLine)
 	}
 	if q.Message.Chat.ID != 0 && q.Message.MessageID != 0 {
-		newText := q.Message.Text + "\n\n" + statusLine
-		empty := tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
-		if err := r.tg.EditMessageText(ctx, q.Message.Chat.ID, q.Message.MessageID, newText, "", &empty); err != nil {
+		newText := appendWithinLimit(q.Message.Text, "\n\n"+statusLine, 4096)
+		kb := tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
+		if r.cfg.AdminUserID != 0 && q.From.ID == r.cfg.AdminUserID {
+			// Админу оставляем ряд выключения уведомлений по роутеру (B7a),
+			// как в miniappSyncAlertMessage.
+			kb = tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{{
+				{Text: notify.AdminMuteButtonText, CallbackData: notify.AdminMuteCallbackData(args.UserID)},
+			}}}
+		}
+		if err := r.tg.EditMessageText(ctx, q.Message.Chat.ID, q.Message.MessageID, newText, "", &kb); err != nil {
 			slog.Warn("editMessageText failed (state already updated)", "err", err)
 		}
 	}
+}
+
+// appendWithinLimit дописывает suffix к base так, чтобы итог не превышал
+// limit рун (лимит Telegram editMessageText — 4096).
+func appendWithinLimit(base, suffix string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	full := base + suffix
+	if len([]rune(full)) <= limit {
+		return full
+	}
+	sr := []rune(suffix)
+	if len(sr) >= limit {
+		return string(sr[:limit])
+	}
+	keep := limit - len(sr) - 1
+	if keep <= 0 {
+		return string(sr)
+	}
+	br := []rune(base)
+	return string(br[:keep]) + "…" + suffix
 }
 
 // pressedUnderReminder -- кнопку нажали не под исходной карточкой тревоги:

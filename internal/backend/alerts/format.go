@@ -1379,7 +1379,7 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 	case "external_reach":
 		return adviseExternalReach(d, ns)
 	case "entware_space":
-		return "Откройте приложение, раздел «Настройки» → «Роутер и агент», и очистите место на накопителе."
+		return "Откройте приложение, раздел «Настройки» → «Обслуживание», и очистите место на накопителе (доступно администратору)."
 	case "dns_ru":
 		return dnsRuAdvice
 	case "awgm_unstick":

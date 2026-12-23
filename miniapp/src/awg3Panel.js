@@ -287,7 +287,12 @@ export function deviceNameProblem(name) {
 }
 
 export function routerPickRows(routers, peers) {
-  const taken = new Set((Array.isArray(peers) ? peers : []).map((p) => p?.router?.id).filter((v) => v != null))
+  const taken = new Set(
+    (Array.isArray(peers) ? peers : [])
+      .filter((p) => p?.state !== 'off' && p?.enabled !== false)
+      .map((p) => p?.router?.id)
+      .filter((v) => v != null),
+  )
   return (Array.isArray(routers) ? routers : [])
     .filter((r) => r && r.nickname)
     .map((r) => ({

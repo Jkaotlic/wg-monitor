@@ -168,7 +168,7 @@ func routeKnownIfaces(ctx context.Context, c *awgmgr.Client, activeDefID string)
 			continue
 		}
 		for _, alias := range ep.Aliases {
-			known[alias] = true
+			known[routeAliasKey(alias)] = true
 		}
 		if activeDefID != "" && strings.EqualFold(t.ID, activeDefID) && activeDefaultIface == "" {
 			activeDefaultIface = ep.Iface
@@ -182,7 +182,7 @@ func routeKnownIfaces(ctx context.Context, c *awgmgr.Client, activeDefID string)
 			ep := ndmsRouteEndpoint(t)
 			if ep.Iface != "" {
 				for _, alias := range ep.Aliases {
-					known[alias] = true
+					known[routeAliasKey(alias)] = true
 				}
 			}
 		}
@@ -389,8 +389,8 @@ func rewriteOtherRoutes(routes []awgmgr.DNSRouteEntry, dstIface, dstDNSBindID st
 }
 
 func routeBindIsOther(bind string, knownIfaces map[string]bool) bool {
-	bind = strings.TrimSpace(bind)
-	return bind == "" || !knownIfaces[bind]
+	k := routeAliasKey(bind)
+	return k == "" || !knownIfaces[k]
 }
 
 func rebindStatic(ctx context.Context, c *awgmgr.Client, all []awgmgr.StaticRoute, srcAliases map[string]bool, dstIface string, srcIsOther bool, knownIfaces map[string]bool) wire.CategoryResult {

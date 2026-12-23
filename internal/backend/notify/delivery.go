@@ -218,6 +218,11 @@ func (r *Repairs) editNotice(parent context.Context, row db.NotificationDelivery
 	if r.fanout.isAdmin(row.ChatID) {
 		keys = withAdminMuteRow(keys, row.RouterID)
 	}
+	if n.Phase == phaseDone && keys == nil {
+		// В tg.Client nil означает «не менять reply_markup»: пустой слайс
+		// снимает старую кнопку «Тише на час» у не-админа без MiniAppBaseURL.
+		keys = &tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
+	}
 	block := n.Body
 	if n.Action != "" {
 		block += "\n\nНужно ваше участие: " + n.Action + "."

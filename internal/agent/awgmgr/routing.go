@@ -211,18 +211,28 @@ func (c *Client) Presets(ctx context.Context) ([]Preset, error) {
 		if !*marker.Success {
 			return nil, fmt.Errorf("awgmgr presets: success=false")
 		}
-		var env Envelope[PresetsListResponse]
-		if err := json.Unmarshal(raw, &env); err == nil && len(env.Data.Presets) > 0 {
-			return env.Data.Presets, nil
-		}
-		// Флот разноверсионный, и конверт между сборками менялся: у одних
-		// data -- объект с presets, у других сразу массив. Понимать надо обе
-		// формы: непонятая означает пустой каталог на экране.
-		var arr Envelope[[]Preset]
-		if err := json.Unmarshal(raw, &arr); err != nil {
+		var env Envelope[json.RawMessage]
+		if err := json.Unmarshal(raw, &env); err != nil {
 			return nil, fmt.Errorf("awgmgr presets: decode envelope: %w", err)
 		}
-		return arr.Data, nil
+		trimmed := bytes.TrimSpace(env.Data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			return nil, nil
+		}
+		// Флот разноверсионный, и конверт между сборками менялся: у одних
+		// data -- объект с presets (в т.ч. пустым []), у других сразу массив.
+		if trimmed[0] == '[' {
+			var list []Preset
+			if err := json.Unmarshal(trimmed, &list); err != nil {
+				return nil, fmt.Errorf("awgmgr presets: decode list: %w", err)
+			}
+			return list, nil
+		}
+		var obj PresetsListResponse
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return nil, fmt.Errorf("awgmgr presets: decode object: %w", err)
+		}
+		return obj.Presets, nil
 	}
 	var direct PresetsListResponse
 	if err := json.Unmarshal(raw, &direct); err != nil {

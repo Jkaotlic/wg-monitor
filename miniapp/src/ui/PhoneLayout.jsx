@@ -23,12 +23,14 @@ export function PhoneLayout({ nav, dispatch, routers, isAdmin, onLogout, refresh
   const onPark = isAdmin ? () => dispatch({ type: 'tab', tab: parkActive && current ? 'tunnels' : PARK_TAB }) : null
   return (
     <>
-      <Header title={title} onPick={onPick} onLogout={onLogout} onPark={onPark} parkActive={parkActive} />
-      {strip && <RouterStrip chips={stripChips(routers, current.id)} onPick={(id) => dispatch({ type: 'router', id, keepTab: true })} />}
-      <div class="app-body">
-        <TabBody nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} />
+      <div class={nav.sheet ? 'phone-stage phone-stage-receded' : 'phone-stage'}>
+        <Header title={title} onPick={onPick} onLogout={onLogout} onPark={onPark} parkActive={parkActive} />
+        {strip && <RouterStrip chips={stripChips(routers, current.id)} onPick={(id) => dispatch({ type: 'router', id, keepTab: true })} />}
+        <div class="app-body">
+          <TabBody nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} />
+        </div>
+        {tabs.length > 1 && !home && !parkActive && <TabBar tabs={tabs} tab={nav.tab} onTab={(tab) => dispatch({ type: 'tab', tab })} />}
       </div>
-      {tabs.length > 1 && !home && !parkActive && <TabBar tabs={tabs} tab={nav.tab} onTab={(tab) => dispatch({ type: 'tab', tab })} />}
       {nav.overlay && <OverlayHost nav={nav} dispatch={dispatch} routers={routers} isAdmin={isAdmin} refreshRouters={refreshRouters} />}
       <SheetHost nav={nav} dispatch={dispatch} />
     </>

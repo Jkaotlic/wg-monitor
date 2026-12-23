@@ -88,6 +88,45 @@ export function Sheet({ sheet, asleep, onClose, onBusy }) {
     if (!locked) close()
   }
 
+  // Свайп-закрытие за ручку шторки на телефоне. Пока команда выполняется
+  // (locked), жест игнорируется; вверх работает резиновое сопротивление.
+  const dragRef = useRef(null)
+  const [dragY, setDragY] = useState(0)
+  const [dragging, setDragging] = useState(false)
+
+  function onGripPointerDown(e) {
+    if (locked) return
+    dragRef.current = { pointerId: e.pointerId, startY: e.clientY, dy: 0 }
+    setDragging(true)
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+  }
+
+  function onGripPointerMove(e) {
+    const drag = dragRef.current
+    if (!drag || (e.pointerId != null && e.pointerId !== drag.pointerId)) return
+    const raw = e.clientY - drag.startY
+    const dy = raw >= 0 ? raw : Math.max(-16, raw * 0.18)
+    drag.dy = dy
+    setDragY(dy)
+  }
+
+  function onGripPointerEnd(e) {
+    const drag = dragRef.current
+    if (!drag || (e.pointerId != null && e.pointerId !== drag.pointerId)) return
+    dragRef.current = null
+    setDragging(false)
+    setDragY(0)
+    if (drag.dy > 72 && !locked) dismiss()
+  }
+
+  function onGripPointerCancel(e) {
+    const drag = dragRef.current
+    if (!drag || (e.pointerId != null && e.pointerId !== drag.pointerId)) return
+    dragRef.current = null
+    setDragging(false)
+    setDragY(0)
+  }
+
   // Esc -- то же, что клик по затемнению и «Отмена»: пока лист не занят,
   // закрывает, во время выполнения молчит. Tab остаётся внутри модального
   // листа, а после закрытия фокус возвращается к кнопке, которая его открыла.
@@ -182,8 +221,26 @@ export function Sheet({ sheet, asleep, onClose, onBusy }) {
       {/* Подложка закрывает шит только до запуска: обрывать наблюдение за
           уже ушедшей на роутер командой случайным тапом мимо -- плохая идея. */}
       <div class="sheet-scrim" aria-hidden="true" onClick={locked ? undefined : dismiss} />
-      <div ref={dialogRef} class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" aria-describedby="sheet-body" tabIndex="-1">
-        <div class="sheet-grip" />
+      <div
+        ref={dialogRef}
+        class={`sheet${dragging ? ' sheet-dragging' : ''}`}
+        style={dragging || dragY !== 0 ? { transform: `translateY(${dragY}px)` } : undefined}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sheet-title"
+        aria-describedby="sheet-body"
+        tabIndex="-1"
+      >
+        <div
+          class="sheet-grip-zone"
+          aria-hidden="true"
+          onPointerDown={onGripPointerDown}
+          onPointerMove={onGripPointerMove}
+          onPointerUp={onGripPointerEnd}
+          onPointerCancel={onGripPointerCancel}
+        >
+          <div class="sheet-grip" />
+        </div>
         {/* Заголовок и текст шита собирают экраны готовыми строками с
             именами внутри; имена ложатся в <Q> здесь, в одном месте. */}
         <p id="sheet-title" class="sheet-title">

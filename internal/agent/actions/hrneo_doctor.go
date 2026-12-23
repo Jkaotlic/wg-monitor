@@ -69,7 +69,11 @@ func (d *hrneoDoctor) probeAPI() {
 		if r.Enabled {
 			enabled++
 		}
-		for _, target := range append(append([]string{}, r.Domains...), r.ManualDomains...) {
+		allTargets := make([]string, 0, len(r.Domains)+len(r.ManualDomains)+len(r.Subnets))
+		allTargets = append(allTargets, r.Domains...)
+		allTargets = append(allTargets, r.ManualDomains...)
+		allTargets = append(allTargets, r.Subnets...)
+		for _, target := range allTargets {
 			if isIPRouteTarget(target) {
 				cidr++
 			}
@@ -107,9 +111,19 @@ func (d *hrneoDoctor) probeIptables() {
 		d.warn("iptables-save", err.Error())
 		return
 	}
-	nflog := strings.Count(string(out), "NFLOG")
-	if nflog == 0 {
-		d.warn("iptables", "NFLOG rules not found")
+	text := string(out)
+	connmark := strings.Count(text, "HRNEO_CONNMARK")
+	nflog := strings.Count(text, "NFLOG")
+	if connmark == 0 && nflog == 0 {
+		d.warn("iptables", "HRNEO_CONNMARK rules not found")
+		return
+	}
+	if connmark > 0 && nflog > 0 {
+		d.ok("iptables", fmt.Sprintf("HRNEO_CONNMARK: %d, NFLOG rules: %d", connmark, nflog))
+		return
+	}
+	if connmark > 0 {
+		d.ok("iptables", fmt.Sprintf("HRNEO_CONNMARK: %d", connmark))
 		return
 	}
 	d.ok("iptables", fmt.Sprintf("NFLOG rules: %d", nflog))

@@ -19,15 +19,17 @@
    исключений из семантических токенов больше нет.
    ============================================================ */
 :root {
-  /* Успокоенная палитра: графит + небесно-голубой акцент для действий и
-     семантическое разделение цветов статуса (ok/warn/bad). Зеркало PALETTE
-     из theme.js; сверяется тестом theme.css.test.js. */
-  --bg: #0f1419;
-  --surf: #161d24;
-  --surf2: #1e2730;
-  --ink: #f1f5f8;
+  /* Тактильный пульт: глубокий слоистый графит + небесно-голубой акцент для
+     действий и семантическое разделение цветов статуса (ok/warn/bad). Зеркало
+     PALETTE из theme.js; сверяется тестом theme.css.test.js. */
+  interpolate-size: allow-keywords;
+  --bg: #0b0f14;
+  --surf: #131921;
+  --surf2: #1a222d;
+  --surf-recess: #0e1319;
+  --ink: #f1f5f9;
   --dim: #94a3b8;
-  --line: rgba(255,255,255,0.08);
+  --line: rgba(255,255,255,0.075);
   --line2: rgba(255,255,255,0.04);
   --sig: #38bdf8;
   --ok: #34d399;
@@ -50,7 +52,8 @@
   --border: var(--line);
   --border-strong: rgba(255,255,255,0.16);
   --led-off: color-mix(in srgb, var(--dim) 45%, transparent);
-  --shadow-card: none;
+  --shadow-card: 0 10px 28px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-recess: inset 0 2px 6px rgba(0, 0, 0, 0.45);
 
 
   /* Spacing (4px step) */
@@ -64,10 +67,10 @@
   /* Высота телефонной шапки: под ней липнут чипы «Управления» (задача 3) */
   --app-header-h: 64px;
 
-  /* Radius: 20 герой -- 14 карточка и кнопка -- 999 пилюля */
-  --radius-hero: 20px;
-  --radius: 14px;
-  --radius-sm: 10px;
+  /* Radius: 22 герой -- 16 карточка -- 12 кнопка -- 999 пилюля */
+  --radius-hero: 22px;
+  --radius: 16px;
+  --radius-sm: 12px;
   --radius-pill: 999px;
 
   /* Type. IBM Plex Sans для прозы, IBM Plex Mono для данных: имён
@@ -90,7 +93,10 @@
   --lh-tight: 1.25;
   --lh-normal: 1.45;
 
-  --transition-fast: 120ms ease;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --transition-fast: 160ms var(--ease-spring);
+  --transition-med: 280ms var(--ease-spring);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -167,6 +173,7 @@
   border-radius: var(--radius);
   box-shadow: var(--shadow-card);
   padding: var(--sp-4);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
 }
 
 /* Соседние карточки одного раздела -- единый отступ (v0.50, спека п. 3.3):
@@ -193,12 +200,12 @@
    default since not every row is clickable. */
 .row-clickable {
   cursor: pointer;
-  transition: background-color var(--transition-fast);
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .row-clickable:hover,
 .row-clickable:active {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
 .row-title {
@@ -236,7 +243,11 @@
   line-height: 1;
   cursor: pointer;
   transition: background-color var(--transition-fast), opacity var(--transition-fast),
-    border-color var(--transition-fast);
+    border-color var(--transition-fast), transform 120ms ease, box-shadow var(--transition-fast);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .btn:focus-visible {
@@ -253,6 +264,12 @@
   background: var(--accent-fill);
   border-color: var(--accent-fill);
   color: var(--on-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px -10px color-mix(in srgb, var(--sig) 75%, transparent);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-fill) 90%, var(--ink));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 10px 22px -10px color-mix(in srgb, var(--sig) 85%, transparent);
 }
 
 /* Вторичная кнопка НЕ красится сигнальным цветом. По правилу дизайн-системы
@@ -264,12 +281,23 @@
   background: var(--surf);
   border-color: var(--line);
   color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surf2);
+  border-color: var(--border-strong);
 }
 
 .btn-danger {
-  background: transparent;
-  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
   color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border-color: var(--danger);
 }
 
 /* ============================================================
@@ -1240,7 +1268,9 @@ body {
   box-sizing: border-box;
   height: var(--app-header-h);
   padding: 0 var(--sp-4);
-  background: var(--page);
+  background: color-mix(in srgb, var(--page) 86%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1271,7 +1301,27 @@ body {
 /* Контент не должен прятаться под фиксированным таббаром: его высота плюс
    безопасная зона внизу экрана уходят в отступ страницы. */
 .app-body {
-  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Оболочка телефонного экрана: мягко уходит на второй план при открытой шторке.
+   Без transform/filter/overflow: hidden -- иначе ломаются position: fixed на
+   .tabbar и position: sticky на .app-header, .router-strip и .manage-anchors
+   при прокрученной странице. */
+.phone-stage {
+  min-height: 100dvh;
+  background: var(--bg);
+  transition: opacity 280ms var(--ease-spring);
+}
+
+.phone-stage-receded {
+  opacity: 0.78;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-stage {
+    transition: none;
+  }
 }
 
 .tabbar {
@@ -1285,21 +1335,40 @@ body {
      ПОВЕРХ ширины подписи, а не столбцами поровну: при равных столбцах на
      360 px «VPN‑туннели» (12 px) занимала свой столбец целиком и почти
      касалась «Проверок», а вокруг «Парка» оставалась пустота. */
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-top: 1px solid var(--line);
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+}
+
+.tabbar-indicator {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  height: 52px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sig) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sig) 24%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  transition: transform 300ms var(--ease-bounce), width 260ms var(--ease-spring), opacity 180ms ease;
 }
 
 .tabbar-item {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  min-height: 56px;
+  min-height: 52px;
+  border-radius: 14px;
   /* Подпись в одну строку и без боковых полей: панель стоит ровно. */
   flex: 1 1 auto;
   min-width: 0;
-  padding: var(--sp-2) 0;
+  padding: var(--sp-1) 0;
   border: none;
   background: transparent;
   color: var(--muted);
@@ -1308,6 +1377,11 @@ body {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
+  transition: color var(--transition-fast), transform 120ms ease;
+}
+
+.tabbar-item:active {
+  transform: scale(0.95);
 }
 
 .tabbar-item-active {
@@ -1323,11 +1397,25 @@ body {
   background: var(--page);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .overlay {
+    animation: overlay-in 240ms var(--ease-spring);
+  }
+}
+
+@keyframes overlay-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .overlay-head {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
+  background: color-mix(in srgb, var(--page) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1397,24 +1485,39 @@ body {
 .sheet-scrim {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(3, 6, 10, 0.58);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: sheet-scrim-in 220ms ease-out;
+}
+
+@keyframes sheet-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .sheet {
   position: relative;
   background: var(--surface);
-  border-top-left-radius: var(--radius);
-  border-top-right-radius: var(--radius);
-  padding: var(--sp-2) var(--sp-4) calc(var(--sp-5) + env(safe-area-inset-bottom, 0px));
-  animation: sheet-up 180ms ease-out;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
+  box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: var(--sp-1) var(--sp-4) calc(var(--sp-5) + env(safe-area-inset-bottom, 0px));
+  animation: sheet-up 320ms var(--ease-spring);
+  transition: transform 260ms var(--ease-spring);
   /* Шит с формой выше экрана телефона: прокручивается сам, кнопки не уходят
      за край. */
   max-height: calc(100dvh - var(--sp-5));
   overflow-y: auto;
 }
 
+.sheet-dragging {
+  transition: none !important;
+}
+
 @keyframes sheet-up {
-  from { transform: translateY(24px); opacity: 0.4; }
+  from { transform: translateY(36px); opacity: 0.35; }
   to { transform: translateY(0); opacity: 1; }
 }
 
@@ -1427,12 +1530,23 @@ body {
   color: var(--accent);
 }
 
+.sheet-grip-zone {
+  padding: 8px 0 var(--sp-3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.sheet-grip-zone:active {
+  cursor: grabbing;
+}
+
 .sheet-grip {
-  width: 36px;
+  width: 40px;
   height: 4px;
-  margin: 0 auto var(--sp-3);
+  margin: 0 auto;
   border-radius: var(--radius-pill);
-  background: var(--border-strong);
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .sheet-title {
@@ -1803,17 +1917,22 @@ body {
    лайм на экране обесценивает первый.
    ============================================================ */
 
-/* Заголовок состояния: светящаяся точка и подпись капслоком. Свечение --
-   не украшение: это единственная метка, которую видно боковым зрением,
-   когда экран открывают на ходу. */
+/* Заголовок состояния: тактильная пилюля статуса со светящейся точкой.
+   Свечение -- не украшение: это единственная метка, которую видно боковым
+   зрением, когда экран открывают на ходу. */
 .state-tag {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--sig);
 }
@@ -1826,6 +1945,17 @@ body {
   background: currentColor;
   box-shadow: 0 0 8px currentColor;
   flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .state-tag:not(.state-tag-off)::before {
+    animation: status-pulse 2.2s ease-in-out infinite;
+  }
+}
+
+@keyframes status-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent), 0 0 6px currentColor; }
+  50% { box-shadow: 0 0 0 4px transparent, 0 0 9px currentColor; }
 }
 
 .state-tag-ok { color: var(--ok); }
@@ -1881,6 +2011,7 @@ body {
   border-radius: var(--radius);
   background: var(--surf);
   border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
   padding: 13px 14px;
 }
 
@@ -1925,12 +2056,13 @@ body {
   font-size: var(--fs-lg);
 }
 
-/* Герой: карточка с подсветкой сверху. Холодный вариант -- когда VPN-туннеля нет. */
+/* Герой: тактильная сцена состояния с мягким свечением сверху. */
 .hero {
   position: relative;
   border-radius: var(--radius-hero);
-  background: radial-gradient(120% 80% at 50% 0%, #1c252c 0%, #11171c 60%, #0e1418 100%);
+  background: radial-gradient(120% 85% at 50% 0%, color-mix(in srgb, var(--surf2) 92%, var(--sig) 8%) 0%, var(--surf) 60%, var(--surf-recess) 100%);
   border: 1px solid var(--line);
+  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   overflow: hidden;
   padding: var(--sp-4) var(--sp-4) 0;
 }
@@ -1939,16 +2071,16 @@ body {
   content: "";
   position: absolute;
   left: 50%;
-  top: 14px;
-  width: 190px;
-  height: 120px;
+  top: 10px;
+  width: 220px;
+  height: 130px;
   transform: translateX(-50%);
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--sig) 15%, transparent), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--sig) 16%, transparent), transparent);
   pointer-events: none;
 }
 
 .hero-cold::after {
-  background: radial-gradient(closest-side, rgba(255, 106, 88, 0.1), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--bad) 14%, transparent), transparent);
 }
 
 /* Строка данных. Правило дизайн-системы: строка ВСЕГДА несёт значение
@@ -2109,14 +2241,25 @@ body {
   min-height: 44px;
   padding: 0 14px;
   border-radius: var(--radius);
-  background: linear-gradient(100deg, color-mix(in srgb, var(--sig) 14%, transparent), color-mix(in srgb, var(--sig) 5%, transparent));
-  border: 1px solid color-mix(in srgb, var(--sig) 28%, transparent);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--sig) 15%, transparent), color-mix(in srgb, var(--sig) 5%, transparent));
+  border: 1px solid color-mix(in srgb, var(--sig) 30%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   font-family: inherit;
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--sig);
   text-align: left;
   cursor: pointer;
+  transition: transform 120ms ease, background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.nav-card:hover {
+  border-color: color-mix(in srgb, var(--sig) 48%, transparent);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--sig) 20%, transparent), color-mix(in srgb, var(--sig) 8%, transparent));
+}
+
+.nav-card:active {
+  transform: scale(0.985);
 }
 
 .nav-card-title { flex: 1; }
@@ -2960,14 +3103,19 @@ body {
   color: var(--bad);
 }
 
-/* Схема пути трафика. Занимает всю ширину карточки-героя: это главный
-   объясняющий элемент экрана, а не иллюстрация при тексте. */
+/* Схема пути трафика. Занимает всю ширину карточки-героя: утопленная
+   тактильная полость, в которой виден живой поток по активным веткам. */
 .traffic-path {
   display: flex;
   flex-direction: column;
   align-items: center;
   width: 100%;
-  margin-top: var(--sp-2);
+  margin-top: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--radius);
+  background: var(--surf-recess);
+  border: 1px solid var(--line2);
+  box-shadow: var(--shadow-recess);
 }
 
 /* Узлы схемы: «Ваши устройства» и «Роутер». */
@@ -2980,8 +3128,9 @@ body {
   min-height: 34px;
   padding: 0 var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surf2);
+  border-radius: var(--radius-sm);
+  background: var(--surf);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .tp-devices {
@@ -3000,8 +3149,8 @@ body {
   color: var(--ink);
 }
 
-.tp-router-up { border-color: color-mix(in srgb, var(--sig) 30%, transparent); }
-.tp-router-down { border-color: color-mix(in srgb, var(--bad) 35%, transparent); }
+.tp-router-up { border-color: color-mix(in srgb, var(--sig) 34%, transparent); }
+.tp-router-down { border-color: color-mix(in srgb, var(--bad) 38%, transparent); }
 
 .tp-dot {
   flex: none;
@@ -3012,6 +3161,27 @@ body {
 }
 
 .tp-dot-stale { background: var(--dim); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tp-dot:not(.tp-dot-stale) {
+    animation: tp-dot-pulse 2.2s ease-in-out infinite;
+  }
+
+  .tp-line-flow {
+    stroke-dasharray: 8 10;
+    animation: tp-flow 1.4s linear infinite;
+  }
+}
+
+@keyframes tp-dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 45%, transparent); }
+  50% { box-shadow: 0 0 0 5px transparent; }
+}
+
+@keyframes tp-flow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
 
 .tp-stem {
   width: 1.5px;
@@ -3030,9 +3200,10 @@ body {
   vector-effect: non-scaling-stroke;
 }
 
-.tp-line-up { stroke: var(--sig); }
+.tp-line-up { stroke: color-mix(in srgb, var(--sig) 45%, transparent); }
 .tp-line-down { stroke: var(--bad); stroke-dasharray: 5 5; }
 .tp-line-unknown { stroke: var(--border-strong); }
+.tp-line-flow-sig { stroke: var(--sig); stroke-width: 2.1; stroke-linecap: round; }
 
 /* Две ветки -- карточки равной ширины; строки (ярлык, имя, пояснение) стоят
    на общих линиях, даже когда ярлык одной ветки переносится на вторую строку. */
@@ -4075,7 +4246,8 @@ body {
   margin: 0 0 var(--sp-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background: var(--surf-recess);
+  box-shadow: var(--shadow-recess);
 }
 
 .segment-tab {
@@ -4090,6 +4262,7 @@ body {
   font-size: var(--fs-sm);
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 /* Четыре вида на телефоне («Amnezia · HideMy · Свой сервер · Панель
@@ -4105,7 +4278,7 @@ body {
 .segment-tab-on {
   background: var(--surf2);
   color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--sig);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 0 0 1px color-mix(in srgb, var(--sig) 55%, transparent);
 }
 
 .segment-tab:focus-visible {
@@ -4739,7 +4912,9 @@ body {
     align-items: center;
     gap: var(--sp-4) var(--sp-5);
     padding: var(--sp-5) 0 var(--sp-4);
-    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 86%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid var(--line);
   }
 
@@ -5004,12 +5179,13 @@ body {
     max-width: 100%;
     max-height: calc(100dvh - 2 * var(--sp-6));
     padding: var(--sp-6);
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: var(--radius-hero);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
-    animation: modal-in 160ms ease-out;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    animation: modal-in 240ms var(--ease-spring);
   }
 
+  .wide-shell .sheet-grip-zone { display: none; }
   .wide-shell .sheet-grip { display: none; }
 
   .wide-shell .sheet-actions {
@@ -5393,10 +5569,12 @@ body {
   content: "▸";
   margin-left: auto;
   color: var(--dim);
+  display: inline-block;
+  transition: transform var(--transition-fast);
 }
 
 .fold[open] > .fold-summary::after {
-  content: "▾";
+  transform: rotate(90deg);
 }
 
 .fold-title {
@@ -6268,18 +6446,25 @@ body {
 
 .app-header-park {
   min-height: 40px;
-  padding: 6px 12px;
+  padding: 6px 14px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--text);
   font-family: inherit;
   font-size: var(--fs-xs);
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform 120ms ease;
+}
+
+.app-header-park:active {
+  transform: scale(0.96);
 }
 
 .app-header-park-active {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }

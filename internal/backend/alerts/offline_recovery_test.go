@@ -138,7 +138,7 @@ func TestOfflineRouterBackUndeliveredIsOwed(t *testing.T) {
 	ftg := &fakeTG{}
 	r := newOfflineRig(t, ftg)
 	r.scan()
-	ftg.sendErrOnce = errors.New("telegram: 502 Bad Gateway")
+	ftg.sendErrOnce = &tg.APIError{Method: "sendMessage", Code: 502, Description: "Bad Gateway"}
 	r.comeBack(t)
 
 	owed, err := r.d.OwedReplies().List()
@@ -159,6 +159,22 @@ func TestOfflineRouterBackUndeliveredIsOwed(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("переписка стёрта до доставки долга: %v", msgs)
 	}
+	// Амбивалентная ошибка (таймаут / обрыв ответа): доставка не опровергнута,
+	// долг НЕ ставим, чтобы не слать дубль «снова на связи».
+	t.Run("maybe_delivered_not_owed", func(t *testing.T) {
+		ftg2 := &fakeTG{}
+		r2 := newOfflineRig(t, ftg2)
+		r2.scan()
+		ftg2.sendErrOnce = errors.New("context deadline exceeded")
+		r2.comeBack(t)
+		owed2, err := r2.d.OwedReplies().List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(owed2) != 0 {
+			t.Fatalf("неподтверждённая доставка не должна ставиться в долги: %+v", owed2)
+		}
+	})
 }
 
 // Под «Тише на час» и «снова на связи» приходит без звука (как BOT-02 для

@@ -263,7 +263,7 @@ func routeSnapshotBase(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, 
 				RestartMethod: "control",
 			})
 			for _, alias := range ep.Aliases {
-				byIface[alias] = ep.ID
+				byIface[routeAliasKey(alias)] = ep.ID
 			}
 			if ep.DefaultRoute && ep.Enabled && defaultIface == "" {
 				defaultIface = ep.Iface
@@ -288,7 +288,7 @@ func routeSnapshotBase(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, 
 	switch {
 	case activeDefaultID == wire.DefaultEgressDirect:
 		snap.DefaultEgress = wire.DefaultEgressDirect
-	case activeDefaultID != "" && byIface[activeDefaultID] != "":
+	case activeDefaultID != "" && byIface[routeAliasKey(activeDefaultID)] != "":
 		snap.DefaultEgress = activeDefaultID
 	default:
 		// Роутер промолчал либо назвал туннель, которого в снимке нет.
@@ -303,7 +303,7 @@ func routeSnapshotBase(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, 
 		}
 		if id, ok := routeMappedID(ep, byIface); ok {
 			for _, alias := range ep.Aliases {
-				byIface[alias] = id
+				byIface[routeAliasKey(alias)] = id
 			}
 			for i := range snap.Tunnels {
 				if snap.Tunnels[i].ID == id {
@@ -324,7 +324,7 @@ func routeSnapshotBase(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.TunnelsAll, 
 			RestartMethod: "none",
 		})
 		for _, alias := range ep.Aliases {
-			byIface[alias] = ep.ID
+			byIface[routeAliasKey(alias)] = ep.ID
 		}
 	}
 	// Модель политик (awg-manager 2.16+): привязка правила с
@@ -448,7 +448,7 @@ func buildRouteSnapshotWithEnv(hr *awgmgr.HydraRouteStatus, tunnels *awgmgr.Tunn
 	}
 	for _, r := range statics {
 		if r.Enabled {
-			if id, ok := byIface[r.TunnelID]; ok {
+			if id, ok := byIface[routeAliasKey(r.TunnelID)]; ok {
 				c := snap.Counts[id]
 				c.Static++
 				snap.Counts[id] = c
@@ -468,7 +468,7 @@ func applyClientRouteCounts(snap *wire.RouteSnapshot, byIface map[string]string,
 		if !r.Enabled {
 			continue
 		}
-		if id, ok := byIface[r.TunnelID]; ok {
+		if id, ok := byIface[routeAliasKey(r.TunnelID)]; ok {
 			c := snap.Counts[id]
 			c.Client++
 			snap.Counts[id] = c
@@ -508,7 +508,7 @@ func ruleEgress(r awgmgr.DNSRoute, env *routeEgressEnv) (bind, tunnelID string, 
 	credit.policy = -1
 	if len(r.Routes) > 0 {
 		iface := firstNonEmptyRoute(r.Routes[0].Interface, r.Routes[0].TunnelID)
-		id, ok := env.byIface[iface]
+		id, ok := env.byIface[routeAliasKey(iface)]
 		credit.tunnel = ok
 		return iface, id, ok, credit
 	}
@@ -536,7 +536,7 @@ func ruleEgress(r awgmgr.DNSRoute, env *routeEgressEnv) (bind, tunnelID string, 
 		credit.legacyPolicy = true
 		for _, it := range routePolicyInterfaces(r.HRPolicyInterfaces, env.byIface, env.tunnels) {
 			if it.Role == "active" {
-				id := env.byIface[it.Bind]
+				id := env.byIface[routeAliasKey(it.Bind)]
 				return routePolicyLabel(r), id, id != "", credit
 			}
 		}
@@ -544,7 +544,7 @@ func ruleEgress(r awgmgr.DNSRoute, env *routeEgressEnv) (bind, tunnelID string, 
 	}
 	if isMovableHRNeoFallthrough(r) && env.defaultIface != "" {
 		bind := routePolicyBind(r, env.defaultIface, env.byIface)
-		id, ok := env.byIface[bind]
+		id, ok := env.byIface[routeAliasKey(bind)]
 		credit.tunnel = ok
 		return bind, id, ok, credit
 	}
@@ -634,7 +634,7 @@ func routePolicyBind(r awgmgr.DNSRoute, fallbackIface string, byIface map[string
 		if bind == "" {
 			continue
 		}
-		if _, ok := byIface[bind]; ok {
+		if _, ok := byIface[routeAliasKey(bind)]; ok {
 			return bind
 		}
 	}
@@ -658,7 +658,7 @@ func routePolicyInterfaces(binds []string, byIface map[string]string, tunnels []
 			continue
 		}
 		item := wire.RoutePolicyInterface{Bind: bind}
-		if id, ok := byIface[bind]; ok {
+		if id, ok := byIface[routeAliasKey(bind)]; ok {
 			if t, ok := routeTunnelByID(tunnels, id); ok {
 				item.Bind = t.Iface
 				item.Name = t.Name

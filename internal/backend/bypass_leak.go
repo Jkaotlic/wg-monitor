@@ -134,7 +134,7 @@ func bypassLeakObserve(checks []wire.Check, exit func() *wire.ExitFacts, now tim
 	for _, c := range checks {
 		row := db.EventRow{CheckName: c.Name, Status: c.Status, DetailsJSON: normaliseDetailsJSON(c.Details)}
 		if c.Name == "hydraroute" {
-			hdSeen = json.Unmarshal([]byte(row.DetailsJSON), &hd) == nil
+			hd, hdSeen = decodeMiniappHydraDetails(map[string]db.EventRow{"hydraroute": row})
 			var pe struct {
 				PoliciesError string `json:"policies_error"`
 			}
@@ -221,7 +221,7 @@ func bypassLeakCarriers(tunnels []miniappTunnel, hd miniappHydraDetails) (out []
 	}
 	for i := range tunnels {
 		t := &tunnels[i]
-		if t.RoutesDNS+t.RoutesStatic+t.RoutesClient <= 0 {
+		if miniappTunnelExecutedRules(t, hd) <= 0 {
 			continue
 		}
 		if fallbackOf[t.TunnelID] && !activeOf[t.TunnelID] {

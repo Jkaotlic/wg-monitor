@@ -99,6 +99,9 @@ func (r *Router) handleEntwareRecover(ctx context.Context, m *tg.Message, arg st
 
 func (r *Router) handleEntwareRecoverCallback(ctx context.Context, q *tg.CallbackQuery) {
 	if q == nil || q.Message.Chat.ID == 0 || r.cfg.AdminUserID == 0 || q.From.ID != r.cfg.AdminUserID || q.Message.Chat.ID != q.From.ID {
+		if q != nil && q.ID != "" {
+			_ = r.tg.AnswerCallbackQuery(ctx, q.ID, "недоступно")
+		}
 		return
 	}
 	_ = r.tg.AnswerCallbackQuery(ctx, q.ID, "")
@@ -117,6 +120,10 @@ func (r *Router) handleEntwareRecoverCallback(ctx context.Context, q *tg.Callbac
 		}
 	}
 	r.entwareConfirmMu.Unlock()
+	if q.Message.MessageID != 0 {
+		empty := tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
+		_ = r.tg.EditMessageText(ctx, q.Message.Chat.ID, q.Message.MessageID, q.Message.Text, "", &empty)
+	}
 	text := "Подтверждение истекло. Повторите /entware_recover <роутер>."
 	if valid && r.entwareRecovery != nil {
 		_, err := r.entwareRecovery.Start(in.RouterID)

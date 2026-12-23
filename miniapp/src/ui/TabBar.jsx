@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { barLabel } from '../nav.js'
 import { GearIcon } from './GearIcon.jsx'
 
@@ -38,8 +39,49 @@ export const TAB_ICONS = {
 }
 
 export function TabBar({ tab, onTab, tabs }) {
+  const navRef = useRef(null)
+  const [indicator, setIndicator] = useState({ left: 0, width: 0, visible: false })
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (!nav) return undefined
+    let alive = true
+    const measure = () => {
+      if (!alive) return
+      const active = nav.querySelector('.tabbar-item-active')
+      if (!active || active.offsetWidth === 0) {
+        setIndicator((prev) => (prev.visible ? { ...prev, visible: false } : prev))
+        return
+      }
+      setIndicator({ left: active.offsetLeft, width: active.offsetWidth, visible: true })
+    }
+    measure()
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    ro?.observe(nav)
+    const activeEl = nav.querySelector('.tabbar-item-active')
+    if (activeEl) ro?.observe(activeEl)
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(measure).catch(() => {})
+    }
+    window.addEventListener('resize', measure)
+    return () => {
+      alive = false
+      ro?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [tab, tabs.join(',')])
+
   return (
-    <nav class="tabbar" aria-label="Навигация">
+    <nav ref={navRef} class="tabbar" aria-label="Навигация">
+      <span
+        class="tabbar-indicator"
+        aria-hidden="true"
+        style={{
+          transform: `translateX(${indicator.left}px)`,
+          width: `${indicator.width}px`,
+          opacity: indicator.visible ? 1 : 0,
+        }}
+      />
       {tabs.map((key) => (
         <button
           key={key}

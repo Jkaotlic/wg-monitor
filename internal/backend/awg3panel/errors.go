@@ -25,7 +25,8 @@ const (
 	KindBadResponse Kind = "bad_response" // не JSON, не та форма, редирект, 3xx/4xx прокси
 	KindReadonly    Kind = "readonly"     // сборка панели без мутаций
 	KindNotFound    Kind = "not_found"    // 404 JSON: интерфейс или пир
-	KindInvalid     Kind = "invalid"      // 400 JSON: панель отвергла ввод (имя)
+	KindInvalid     Kind = "invalid"      // 400 JSON: панель отвергла ввод (имя, пул IP, параметры)
+	KindConflict    Kind = "conflict"     // 409 JSON: состояние интерфейса на панели расходится с конфигом
 )
 
 // Error -- отказ панели словами. Msg не содержит ни пароля, ни тела ответа

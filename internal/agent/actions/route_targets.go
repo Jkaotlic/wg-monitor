@@ -151,25 +151,28 @@ func routeAliases(values ...string) []string {
 	return out
 }
 
+func routeAliasKey(v string) string {
+	return strings.ToLower(strings.TrimSpace(v))
+}
+
 func routeAliasSet(values []string) map[string]bool {
 	out := map[string]bool{}
 	for _, v := range values {
-		v = strings.TrimSpace(v)
-		if v != "" {
-			out[v] = true
+		if k := routeAliasKey(v); k != "" {
+			out[k] = true
 		}
 	}
 	return out
 }
 
 func routeBindMatches(bind string, aliases map[string]bool) bool {
-	bind = strings.TrimSpace(bind)
-	return bind != "" && aliases[bind]
+	k := routeAliasKey(bind)
+	return k != "" && aliases[k]
 }
 
 func routeMappedID(ep routeEndpoint, known map[string]string) (string, bool) {
 	for _, alias := range ep.Aliases {
-		if id, ok := known[alias]; ok {
+		if id, ok := known[routeAliasKey(alias)]; ok {
 			return id, true
 		}
 	}

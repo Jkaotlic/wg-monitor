@@ -195,4 +195,18 @@ describe('файл .p12', () => {
     expect(p12SizeProblem(64 * 1024)).toBe('')
     expect(p12SizeProblem(64 * 1024 + 1)).toBe('Файл .p12 больше 64 КБ — это не похоже на сертификат.')
   })
+
+  it('routerPickRows -- выключенный пир не считается готовой записью для переиспользования', () => {
+    const rows = routerPickRows(
+      [{ id: 1, nickname: 'home' }, { id: 2, nickname: 'dacha' }],
+      [
+        { router: { id: 1 }, state: 'off', enabled: false },
+        { router: { id: 2 }, state: 'ok', enabled: true },
+      ],
+    )
+    const home = rows.find((r) => r.id === 1)
+    const dacha = rows.find((r) => r.id === 2)
+    expect(home.sub).toContain('появится запись')
+    expect(dacha.sub).toContain('возьмём её конфиг')
+  })
 })

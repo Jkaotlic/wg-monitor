@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -169,13 +170,12 @@ func (r *Router) handleBusyboxOp(ctx context.Context, m *tg.Message, arg string,
 		}
 		attempt := busyboxHoldAttempt{ID: spec.idPrefix + rand.Text(), ExpiresAt: time.Now().Add(spec.ttl)}
 		body, _ := json.Marshal(attempt)
-		if err := r.d.KV().Set(key, string(body)); err != nil {
-			send(u.Nickname + ": не удалось сохранить запрос; команда не отправлена.")
-			continue
-		}
 		if err := r.busyboxQueue.Enqueue(u.ID, wire.Command{ID: attempt.ID, Action: spec.action, ExpiresAt: attempt.ExpiresAt}); err != nil {
 			send(u.Nickname + ": " + spec.notSentText)
 			continue
+		}
+		if err := r.d.KV().Set(key, string(body)); err != nil {
+			slog.Warn("busybox command queued but failed to persist attempt", "router_id", u.ID, "action", spec.action, "err", err)
 		}
 		send(u.Nickname + ": " + spec.sentText)
 	}

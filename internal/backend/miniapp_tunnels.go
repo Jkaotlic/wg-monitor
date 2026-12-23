@@ -75,10 +75,11 @@ type miniappTunnel struct {
 	AwgmConnLatencyMs *int   `json:"awgm_conn_latency_ms,omitempty"`
 	AwgmConnReason    string `json:"awgm_conn_reason,omitempty"`
 	AwgmStatusDetails string `json:"awgm_status_details,omitempty"`
-	// RoutesDNS / RoutesStatic / RoutesClient -- сколько правил ведут в этот
-	// VPN-туннель. Нужны только для вывода «обход идёт правилами» и в мини-апп
-	// не уходят.
+	// RoutesDNS / RoutesDNSHR / RoutesStatic / RoutesClient -- сколько правил
+	// ведут в этот VPN-туннель. Нужны только для вывода «обход идёт правилами»
+	// и в мини-апп не уходят.
 	RoutesDNS    int `json:"-"`
+	RoutesDNSHR  int `json:"-"`
 	RoutesStatic int `json:"-"`
 	RoutesClient int `json:"-"`
 	// RunGrace -- агент держит правила за недавно остановленным VPN-туннелем
@@ -105,6 +106,7 @@ type miniappTunnelDetails struct {
 	ActiveDefaultKnown bool   `json:"active_default_known"`
 	Note               string `json:"note"`
 	RoutesDNS          int    `json:"routes_dns"`
+	RoutesDNSHR        int    `json:"routes_dns_hr"`
 	RoutesStatic       int    `json:"routes_static"`
 	RoutesClient       int    `json:"routes_client"`
 	RunGrace           bool   `json:"run_grace"`
@@ -159,6 +161,7 @@ func miniappTunnelFromEvent(row db.EventRow) (miniappTunnel, bool) {
 	out.IsActiveDefault = d.ActiveDefaultKnown && d.IsActiveDefault
 	out.Note = d.Note
 	out.RoutesDNS = d.RoutesDNS
+	out.RoutesDNSHR = d.RoutesDNSHR
 	out.RoutesStatic = d.RoutesStatic
 	out.RoutesClient = d.RoutesClient
 	out.RunGrace = d.RunGrace
@@ -250,6 +253,26 @@ type miniappHydraDetails struct {
 	// awg-manager без политик -- тогда несущий по-прежнему выводится из
 	// числа живых туннелей.
 	Policies []wire.PolicyBrief `json:"policies"`
+	// Unverified -- проверка hydraroute отсутствует, не разобрана или помечена
+	// агентом unverified:true / status="unverified" (awg-manager молчит): тогда
+	// Running=false означает «не знаем», а не «остановлен», и вычитать
+	// routes_dns_hr нельзя.
+	Unverified bool `json:"unverified"`
+}
+
+func decodeMiniappHydraDetails(byCheck map[string]db.EventRow) (miniappHydraDetails, bool) {
+	row, ok := byCheck["hydraroute"]
+	if !ok {
+		return miniappHydraDetails{Unverified: true}, false
+	}
+	var hd miniappHydraDetails
+	if err := json.Unmarshal([]byte(row.DetailsJSON), &hd); err != nil {
+		return miniappHydraDetails{Unverified: true}, false
+	}
+	if row.Status == "unverified" {
+		hd.Unverified = true
+	}
+	return hd, true
 }
 
 // miniappDeriveTraffic answers "direct or via VPN" from stored state alone.
@@ -267,10 +290,7 @@ type miniappHydraDetails struct {
 // case.
 func miniappDeriveTraffic(tunnels []miniappTunnel, byCheck map[string]db.EventRow) miniappTraffic {
 	out := miniappDeriveTrafficMode(tunnels, byCheck)
-	var hd miniappHydraDetails
-	if row, ok := byCheck["hydraroute"]; ok {
-		_ = json.Unmarshal([]byte(row.DetailsJSON), &hd)
-	}
+	hd, _ := decodeMiniappHydraDetails(byCheck)
 	now := time.Now()
 	var pol *wire.PolicyBrief
 	out.CarrierTunnelID, out.CarrierBasis, out.CarrierAlive, pol = miniappCarrier(tunnels, hd, out, now)
@@ -316,7 +336,7 @@ func miniappCarrier(tunnels []miniappTunnel, hd miniappHydraDetails, tr miniappT
 		// раздельной маршрутизации -- несущий, только если в него ведут его
 		// собственные правила: правила HydraRoute без сводки политик могут
 		// вести и в лежащий VPN-туннель (ревью B1).
-		if t := miniappTunnelByID(tunnels, tr.EgressTunnelID); t != nil && (tr.Mode == miniappTrafficVPN || t.RoutesDNS+t.RoutesStatic+t.RoutesClient > 0) {
+		if t := miniappTunnelByID(tunnels, tr.EgressTunnelID); t != nil && (tr.Mode == miniappTrafficVPN || miniappTunnelExecutedRules(t, hd) > 0) {
 			carrier = t
 			basis = miniappCarrierSingle
 		}
@@ -365,8 +385,8 @@ func miniappDeriveTrafficMode(tunnels []miniappTunnel, byCheck map[string]db.Eve
 	}
 	out.ContestedDefault = claimed > 1
 
-	var hd miniappHydraDetails
-	if row, ok := byCheck["hydraroute"]; ok && json.Unmarshal([]byte(row.DetailsJSON), &hd) == nil {
+	hd, hdOK := decodeMiniappHydraDetails(byCheck)
+	if hdOK {
 		if hd.SingboxRouterActive {
 			out.Mode = miniappTrafficSingbox
 			return out
@@ -448,7 +468,7 @@ func miniappBypassByRules(tunnels []miniappTunnel, hd miniappHydraDetails) (bool
 			continue
 		}
 		live = append(live, t)
-		if t.RoutesDNS+t.RoutesStatic+t.RoutesClient > 0 {
+		if miniappTunnelExecutedRules(t, hd) > 0 {
 			bypass = true
 		}
 	}
@@ -462,6 +482,20 @@ func miniappBypassByRules(tunnels []miniappTunnel, hd miniappHydraDetails) (bool
 		return true, live[0]
 	}
 	return true, nil
+}
+
+// miniappTunnelExecutedRules -- сколько правил, направленных в этот
+// VPN-туннель, роутер исполняет сейчас: правила HydraRoute Neo действуют
+// только пока HydraRoute запущен.
+func miniappTunnelExecutedRules(t *miniappTunnel, hd miniappHydraDetails) int {
+	dns := t.RoutesDNS
+	if !hd.Running && !hd.Unverified && t.RoutesDNSHR > 0 {
+		dns -= t.RoutesDNSHR
+		if dns < 0 {
+			dns = 0
+		}
+	}
+	return dns + t.RoutesStatic + t.RoutesClient
 }
 
 // miniappTunnelCarriesRules -- VPN-туннель работает, или остановлен на

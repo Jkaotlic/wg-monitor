@@ -174,7 +174,7 @@ func pickConnectivityTunnelIfaceDetailed(ctx context.Context, c *awgmgr.Client, 
 		iface := strings.TrimSpace(t.InterfaceName)
 		labels[iface] = nonEmptyString(t.Name, iface)
 		for _, alias := range routeAliases(t.InterfaceName, t.NDMSName, t.ID) {
-			ifaceByAlias[alias] = iface
+			ifaceByAlias[routeAliasKey(alias)] = iface
 		}
 		if t.DefaultRoute && defaultIface == "" {
 			defaultIface = iface
@@ -310,12 +310,15 @@ func connectivityPolicyActiveLinks(ctx context.Context, c *awgmgr.Client) (map[s
 // политики (OpkgTun10) сверяется с псевдонимами туннелей без учёта регистра,
 // и незнакомое имя -- не туннель ("").
 func connectivityIfaceForBindFold(bind string, ifaceByAlias map[string]string) string {
-	bind = strings.TrimSpace(bind)
-	if iface, ok := ifaceByAlias[bind]; ok {
+	k := routeAliasKey(bind)
+	if k == "" {
+		return ""
+	}
+	if iface, ok := ifaceByAlias[k]; ok {
 		return iface
 	}
 	for alias, iface := range ifaceByAlias {
-		if strings.EqualFold(alias, bind) {
+		if strings.EqualFold(alias, k) {
 			return iface
 		}
 	}
@@ -336,7 +339,7 @@ func connectivityIfaceForBind(bind string, ifaceByAlias map[string]string) strin
 	if bind == "" {
 		return ""
 	}
-	if iface, ok := ifaceByAlias[bind]; ok {
+	if iface, ok := ifaceByAlias[routeAliasKey(bind)]; ok {
 		return iface
 	}
 	return bind

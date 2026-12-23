@@ -779,13 +779,15 @@ func (s *Service) routerConfig(ctx context.Context, id, iface, nickname string, 
 	return RouterConfig{Conf: []byte(issued.Config), PeerID: issued.ID}, nil
 }
 
-// newestNamed -- среди пиров с этим именем самый свежий по created_at (RFC3339
-// UTC сравнивается строкой); при равенстве -- последний в списке.
+// newestNamed -- среди включённых пиров с этим именем самый свежий по
+// created_at (RFC3339 UTC сравнивается строкой); при равенстве -- последний в
+// списке. Выключенные пиры пропускаются: панель отдаёт для них конфиг, но на
+// сервере блока [Peer] нет, и такой конфиг не поднимет handshake.
 func newestNamed(peers []Peer, name string) (Peer, bool) {
 	var best Peer
 	found := false
 	for _, p := range peers {
-		if strings.TrimSpace(p.Name) != name {
+		if !p.Enabled || strings.TrimSpace(p.Name) != name {
 			continue
 		}
 		if !found || p.CreatedAt >= best.CreatedAt {
