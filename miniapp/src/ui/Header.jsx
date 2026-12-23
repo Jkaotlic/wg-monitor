@@ -23,7 +23,13 @@ export function Header({ title, onPick, onLogout, onPark, parkActive = false }) 
             aria-pressed={parkActive ? 'true' : 'false'}
             onClick={onPark}
           >
-            Парк
+            <svg viewBox="0 0 22 22" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="3" width="7" height="7" rx="1.6" />
+              <rect x="12.5" y="3" width="7" height="7" rx="1.6" />
+              <rect x="2.5" y="12" width="7" height="7" rx="1.6" />
+              <rect x="12.5" y="12" width="7" height="7" rx="1.6" />
+            </svg>
+            <span>Парк</span>
           </button>
         )}
         {onLogout && (

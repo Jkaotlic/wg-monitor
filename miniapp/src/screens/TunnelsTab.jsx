@@ -1,12 +1,14 @@
 import { useTunnelFreshness } from '../useTunnelFreshness.js'
 import { agentReplyText } from '../errorText.js'
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { useCommand } from '../useCommand.js'
+import { AppContext } from '../appContext.js'
 import { fetchRouter, fetchRouterSettings, fetchRouterChecksWithIncidents, fetchAwg3Issuable, fetchRouterVersions, listAutorepair } from '../api.js'
 import { autorepairBadge } from '../autorepair.js'
 import { routerHeadline } from '../routerHeadline.js'
 import { maintenanceNotice } from '../maintenanceNotice.js'
 import { pathState, backupCopy, reserveLine, deadReserveLine, withSnapshotCarrier, heroCoversReserve } from '../trafficPath.js'
+import { TrafficPath } from '../components/TrafficPath.jsx'
 import { IncidentCard } from '../components/IncidentCard.jsx'
 import { PanelLine } from '../ui/PanelLine.jsx'
 import { Pill } from '../ui/Pill.jsx'
@@ -98,6 +100,7 @@ export function TunnelsTab({
   // нет, граница всё равно на сервере.
   // roleStatus: loading | ok | error -- сбой чтения роли не должен молча
   // убирать «Загрузить .conf» из листа (финальное ревью v0.52, п. 4).
+  const { wide } = useContext(AppContext) ?? {}
   const [role, setRole] = useState('')
   const [roleStatus, setRoleStatus] = useState('loading')
   const { busy, result, error, run } = useCommand(routerID)
@@ -581,43 +584,82 @@ export function TunnelsTab({
     ) : null
   }
 
-  return (
-    <div class="screen">
-      <div class="router-header">
-        <div>
-          <h1 class="screen-title">Туннели</h1>
-          {panelURL && <PanelLine url={panelURL} />}
-        </div>
-        <button type="button" class="btn btn-ghost" disabled={busy} onClick={refreshStatusAndChecks}>
-          {busy ? 'Читаю…' : 'Обновить'}
-        </button>
-      </div>
+  const heroTone = headline
+    ? headline.tone
+    : evidence?.state === 'failed' || view.active?.live === 'down'
+      ? 'danger'
+      : evidenceUncertain || view.active?.unverified || view.active?.checkUnknown || view.active?.checkStale || view.active?.live === 'unknown'
+        ? 'warn'
+        : view.active
+          ? 'ok'
+          : 'off'
+  const heroTag = headline
+    ? headline.tag
+    : evidence?.state === 'failed'
+      ? 'VPN-туннель не отвечает'
+      : evidenceUncertain
+        ? (evidenceCopy?.title ?? 'состояние требует проверки')
+        : view.active?.live === 'down'
+          ? (view.active.alarmOpen ? ALARM_OPEN_LABEL : 'VPN-туннель не отвечает')
+          : view.active?.checkUnknown
+            ? 'поднят, проверка не пришла: сервер не ответил'
+            : view.active?.checkStale
+              ? 'поднят, проверка устарела'
+              : view.active?.live === 'unknown'
+                ? 'Состояние VPN-туннеля неизвестно'
+                : view.active?.unverified
+                  ? 'поднят, не проверено'
+                  : view.active
+                    ? 'VPN-туннель поднят'
+                    : 'Туннели'
+  const heroCold = Boolean(headline?.cold || evidence?.state === 'failed' || view.active?.live === 'down')
+  const reserveDotTone =
+    backupInfo?.tone === 'danger'
+      ? 'danger'
+      : backupInfo?.tone === 'warn'
+        ? 'warn'
+        : backupInfo?.tone === 'ok'
+          ? 'ok'
+          : 'muted'
+  const activeTypeLabel = view.active ? tunnelTypeLabel(typeByID.get(view.active.id)) : null
 
+  return (
+    <div class="screen tunnels-screen">
       {otherAlert && (
         <button type="button" class="card other-alert" style="margin-bottom:12px" onClick={() => onOpenRouter?.(otherAlert.id)}>
           {`На «${otherAlert.nickname}» тревога — открыть`}
         </button>
       )}
 
-      {headline && (
-        <div class={`status-strip${headline.tone === 'danger' ? ' status-strip-bad' : headline.tone === 'warn' ? ' status-strip-warn' : ''}`} style="margin-bottom:12px">
-          <div class="status-strip-head">
-            <StateTag tone={headline.tone}>{headline.tag}</StateTag>
-            {routerPath.latencyMs != null && !headline.stale && (
-              <span class="status-strip-nums">{routerPath.latencyMs} мс</span>
-            )}
-          </div>
-          <p class="status-strip-sub">{headline.verdict}</p>
-          {backupInfo && (
-            <p class="status-strip-sub">
-              {backupInfo.title} · {backupInfo.note}
-            </p>
-          )}
+      <Hero cold={heroCold} className="tactile-hero">
+        <div class="tactile-hero-head">
+          <StateTag tone={heroTone}>{heroTag}</StateTag>
+          <button type="button" class="btn-pill-sig" disabled={busy} onClick={refreshStatusAndChecks}>
+            {busy ? 'Читаю…' : 'Обновить'}
+          </button>
         </div>
-      )}
+        <h1 class="screen-title tactile-hero-title">{!wide && routerMeta?.nickname ? routerMeta.nickname : 'Туннели'}</h1>
+        {panelURL && <PanelLine url={panelURL} />}
+        {headline?.verdict && <p class="tactile-hero-verdict">{headline.verdict}</p>}
+        {view.active?.awgm && <AwgmLine badge={view.active.awgm} />}
+        {(routerMeta || snapshot || checks) && (
+          <TrafficPath
+            traffic={effectiveTraffic}
+            incidents={activeIncidents}
+            tunnels={checks?.tunnels ?? []}
+            stale={headline?.stale ?? false}
+            evidence={evidence}
+            freshness={freshnessOptions}
+            latencyMs={headline?.stale ? null : routerPath.latencyMs}
+            freshnessLabel={freshnessText}
+            freshnessWarn={Boolean(checksFailed || view.freshness?.stale || !view.freshness?.known)}
+            tunnelNoteOverride={checksFailed ? 'проверки не загрузились' : ''}
+          />
+        )}
+      </Hero>
 
       {activeIncidents.length > 0 && (
-        <section class="section" style="margin-top:0;margin-bottom:12px">
+        <section class="section" style="margin-top:16px;margin-bottom:12px">
           <h2 class="section-title">Активные тревоги</h2>
           <ul class="list-reset card-stack">
             {activeIncidents.map((inc) => (
@@ -640,7 +682,7 @@ export function TunnelsTab({
       )}
 
       {(spaceLow || dnsBad || maint) && (
-        <div class="card card-stack" style="margin-bottom:12px">
+        <div class="card card-stack" style="margin-top:12px;margin-bottom:12px">
           {spaceLow && (
             <button type="button" class="btn btn-ghost btn-wide" onClick={onOpenSpace}>
               Мало места на накопителе Entware — проверить и очистить
@@ -658,17 +700,6 @@ export function TunnelsTab({
           )}
         </div>
       )}
-
-      {openLayer && openSheet && (
-        <button type="button" class="btn btn-primary btn-wide new-tunnel" disabled={opening} onClick={openSources}>
-          {opening ? 'Читаю…' : 'Новый VPN-туннель'}
-        </button>
-      )}
-
-      {/* Быстрый вход на вкладку маршрутов со счётчиком активных правил. */}
-      <ul class="card list-reset tunnels-more" style="margin-top:12px">
-        <ListRow title="Маршруты: куда идёт трафик" sub={view.active ? rulesCount(view.active.rules) : undefined} onClick={onOpenRoutes} />
-      </ul>
 
       {phase === 'loading' && <p class="state">Роутер отвечает не мгновенно — читаем снимок…</p>}
       {phase === 'refreshing' && (
@@ -701,49 +732,20 @@ export function TunnelsTab({
         </p>
       )}
 
-      {snapshot && freshnessText && (
-        <p class={`tunnel-freshness${checksFailed || view.freshness?.stale || !view.freshness?.known ? ' tunnel-freshness-warn' : ''}`}>
-          {freshnessText}
-        </p>
-      )}
-
-      {snapshot && <EvidenceSummary evidence={evidence} />}
-
-      {view.active && (
-        <Section title={view.active.live !== 'up' || view.active.unverified || view.active.checkUnknown || view.active.checkStale || evidence?.state === 'failed' || evidenceUncertain ? 'VPN-туннель, который несёт трафик' : 'VPN-туннель, который работает'}>
-          <Hero>
-            {/* Возраст рукопожатия живёт в плитке ниже. Повторять его здесь
-                значило бы назвать одно показание дважды и в разных единицах. */}
-            {evidence?.state === 'failed' ? (
-              <StateTag tone="danger">VPN-туннель не отвечает</StateTag>
-            ) : evidenceUncertain ? (
-              <StateTag tone="warn">{evidenceCopy?.title ?? 'состояние требует проверки'}</StateTag>
-            ) : view.active.live === 'down' ? (
-              <StateTag tone="danger">{view.active.alarmOpen ? ALARM_OPEN_LABEL : 'VPN-туннель не отвечает'}</StateTag>
-            ) : view.active.checkUnknown ? (
-              <StateTag tone="warn">поднят, проверка не пришла: сервер не ответил</StateTag>
-            ) : view.active.checkStale ? (
-              <StateTag tone="warn">поднят, проверка устарела</StateTag>
-            ) : view.active.live === 'unknown' ? (
-              <StateTag tone="warn">Состояние VPN-туннеля неизвестно</StateTag>
-            ) : view.active.unverified ? (
-              <StateTag tone="warn">поднят, не проверено</StateTag>
-            ) : (
-              <StateTag>VPN-туннель поднят</StateTag>
-            )}
-            <h3 class="traffic-title" style="margin-top:8px">{view.active.title}</h3>
-            {/* Идентификатор и интерфейс -- инженерия: они стоят подписью под
-                именем, а не вместо него. */}
-            <p class="data-row-code">
-              {view.active.code}
-              {view.active.iface ? ` · интерфейс ${view.active.iface}` : ''}
-            </p>
-            <AwgmLine badge={view.active.awgm} />
-            {view.active.sourceConflict && <p class={`source-conflict source-conflict-${view.active.sourceConflict.tone}`}>{view.active.sourceConflict.text}</p>}
-            <div class="stat-grid" style="margin:14px 0 16px">
-              {(() => {
-                const activeTypeLabel = tunnelTypeLabel(typeByID.get(view.active.id))
-                return activeTypeLabel ? (
+      <section class="section tactile-telemetry">
+        <div class="card card-rows tactile-group">
+          {view.active && (
+            <div class="tactile-group-section tactile-active-tunnel">
+              <div class="tactile-active-head">
+                <h3 class="traffic-title">{view.active.title}</h3>
+                <p class="data-row-code">
+                  {view.active.code}
+                  {view.active.iface ? ` · интерфейс ${view.active.iface}` : ''}
+                </p>
+                {view.active.sourceConflict && <p class={`source-conflict source-conflict-${view.active.sourceConflict.tone}`}>{view.active.sourceConflict.text}</p>}
+              </div>
+              <div class="tactile-metrics">
+                {activeTypeLabel ? (
                   <Stat
                     label="протокол"
                     value={activeTypeLabel}
@@ -766,73 +768,81 @@ export function TunnelsTab({
                         ? 'роутер не сообщил'
                         : view.active.alarmOpen
                           ? 'назад, тревога ещё открыта'
-                        : view.active.live === 'down'
-                          ? 'назад, но трафик не проходит'
-                          : view.active.checkUnknown
-                            ? 'назад, проверка не пришла'
-                          : 'назад'
+                          : view.active.live === 'down'
+                            ? 'назад, но трафик не проходит'
+                            : view.active.checkUnknown
+                              ? 'назад, проверка не пришла'
+                              : 'назад'
                     }
                   />
-                )
-              })()}
-              <Stat label="несёт" value={view.active.rules} unit={pluralRu(view.active.rules, 'правило', 'правила', 'правил')} note={view.active.rulesNote || undefined} />
+                )}
+                <Stat label="несёт" value={view.active.rules} unit={pluralRu(view.active.rules, 'правило', 'правила', 'правил')} note={view.active.rulesNote || undefined} />
+              </div>
+              {replaceFromHero && (
+                <button type="button" class="btn btn-ghost btn-wide hero-replace" onClick={() => openLayer('replace', { tunnel: view.active, policyName: replacementPolicy(view.active.id) })}>
+                  Заменить конфиг
+                </button>
+              )}
             </div>
-            {/* Несущий VPN-туннель не managed-типа не попадает в «Все VPN-туннели»,
-                а значит и на свой экран: замена конфига -- здесь (финал п. 1). */}
-            {replaceFromHero && (
-              <button type="button" class="btn btn-ghost btn-wide hero-replace" onClick={() => openLayer('replace', { tunnel: view.active, policyName: replacementPolicy(view.active.id) })}>
-                Заменить конфиг
-              </button>
-            )}
-          </Hero>
-        </Section>
-      )}
+          )}
 
-      {snapshot && view.state === 'singbox' && (
-        <Section title="VPN-туннели обхода">
-          <Hero>
-            <StateTag>настроено, маршрут выбирается по адресу</StateTag>
-            <p class="traffic-detail" style="padding-bottom:16px">
-              Роутер выбирает VPN-туннель для каждого адреса отдельно, поэтому одного, который несёт весь обход, здесь нет.
-            </p>
-          </Hero>
-        </Section>
-      )}
+          {snapshot && view.state === 'singbox' && (
+            <div class="tactile-group-section">
+              <StateTag>настроено, маршрут выбирается по адресу</StateTag>
+              <p class="traffic-detail">
+                Роутер выбирает VPN-туннель для каждого адреса отдельно, поэтому одного, который несёт весь обход, здесь нет.
+              </p>
+            </div>
+          )}
 
-      {/* Сервер не назвал несущего: гадать по «первому поднятому» нельзя --
-          так «Роутер» и эта вкладка называли разные VPN-туннели (B1). */}
-      {snapshot && view.state === 'unknown' && (
-        <Section title="VPN-туннель, который несёт трафик">
-          <Hero cold>
-            <StateTag tone="warn">роутер не сообщил, какой несёт трафик</StateTag>
-            <p class="traffic-detail" style="padding-bottom:16px">
-              Какой VPN-туннель несёт обход, роутер не сообщил — гадать не будем. Их состояние — ниже.
-            </p>
-          </Hero>
-        </Section>
-      )}
+          {snapshot && view.state === 'unknown' && (
+            <div class="tactile-group-section">
+              <StateTag tone="warn">роутер не сообщил, какой несёт трафик</StateTag>
+              <p class="traffic-detail">
+                Какой VPN-туннель несёт обход, роутер не сообщил — гадать не будем. Их состояние — ниже.
+              </p>
+            </div>
+          )}
 
-      {snapshot && view.state === 'none' && (
-        <Section title="VPN-туннель, который работает">
-          <Hero cold>
-            <StateTag tone="warn">Несущий VPN-туннель не определён</StateTag>
-            <p class="traffic-detail" style="padding-bottom:16px">
-              Снимок роутера не указывает активный VPN-туннель. По этим данным нельзя определить путь трафика.
-            </p>
-          </Hero>
-        </Section>
-      )}
+          {snapshot && view.state === 'none' && (
+            <div class="tactile-group-section">
+              <StateTag tone="warn">Несущий VPN-туннель не определён</StateTag>
+              <p class="traffic-detail">
+                Снимок роутера не указывает активный VPN-туннель. По этим данным нельзя определить путь трафика.
+              </p>
+            </div>
+          )}
 
-      {snapshot && view.state === 'direct' && (
-        <Section title="Как сейчас идёт трафик">
-          <Hero>
-            <StateTag>напрямую через провайдера</StateTag>
-            <p class="traffic-detail" style="padding-bottom:16px">
-              VPN-туннель сейчас не назначен несущим. Это совпадает с режимом прямого доступа, который сообщил роутер.
-            </p>
-          </Hero>
-        </Section>
-      )}
+          {snapshot && view.state === 'direct' && (
+            <div class="tactile-group-section">
+              <StateTag>напрямую через провайдера</StateTag>
+              <p class="traffic-detail">
+                VPN-туннель сейчас не назначен несущим. Это совпадает с режимом прямого доступа, который сообщил роутер.
+              </p>
+            </div>
+          )}
+
+          {backupInfo && (
+            <div class="tactile-reserve-row">
+              <div class="tactile-reserve-copy">
+                <span class="tactile-reserve-title">{backupInfo.title}</span>
+                <span class="tactile-reserve-note">{backupInfo.note}</span>
+              </div>
+              <span class={`tactile-dot tactile-dot-${reserveDotTone}`} aria-hidden="true" />
+            </div>
+          )}
+
+          <ul class="list-reset tunnels-more">
+            <ListRow title="Маршруты: куда идёт трафик" sub={view.active ? rulesCount(view.active.rules) : undefined} onClick={onOpenRoutes} />
+          </ul>
+
+          {snapshot && (
+            <div class="tactile-evidence-slot">
+              <EvidenceSummary evidence={evidence} />
+            </div>
+          )}
+        </div>
+      </section>
 
       {overviewRows.length > 0 && (
         <Section title={summary.title}>
@@ -855,7 +865,9 @@ export function TunnelsTab({
                       <AwgmLine badge={t.awgm} />
                       {t.sourceConflict && <span class={`source-conflict source-conflict-${t.sourceConflict.tone}`}>{t.sourceConflict.text}</span>}
                     </span>
-                    <span class="tunnel-overview-chevron" aria-hidden="true">›</span>
+                    <svg class="tunnel-overview-chevron" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M 6 3 L 11 8 L 6 13" />
+                    </svg>
                   </button>
                   <div class="tunnel-overview-actions">
                     {autoBadge(t.id)}
@@ -866,6 +878,12 @@ export function TunnelsTab({
             })}
           </div>
         </Section>
+      )}
+
+      {openLayer && openSheet && (
+        <button type="button" class="btn btn-primary btn-wide new-tunnel" disabled={opening} onClick={openSources}>
+          {opening ? 'Читаю…' : 'Новый VPN-туннель'}
+        </button>
       )}
 
       {view.active && (() => {
@@ -885,18 +903,20 @@ export function TunnelsTab({
         }
         return (
           <Section title="Обмен за сутки">
-            <div class={tv.invite ? 'card traffic-invite' : 'card'}>
+            <div class={tv.invite ? 'card card-rows tactile-group traffic-invite' : 'card card-rows tactile-group tactile-traffic'}>
               {tv.invite ? (
-                <p class={tv.error ? 'state state-error traffic-detail' : 'traffic-detail'}>{tv.text}</p>
+                <p class={tv.error ? 'state state-error traffic-detail tactile-group-section' : 'traffic-detail tactile-group-section'}>{tv.text}</p>
               ) : (
-                <div class="stat-grid">
+                <div class="tactile-metrics">
                   <Stat label="принято" value={tv.rx} note={tv.note} />
                   <Stat label="отдано" value={tv.tx} />
                 </div>
               )}
-              <button type="button" class="btn btn-ghost btn-wide" disabled={traffic.busy} onClick={again}>
-                {tv.button}
-              </button>
+              <div class="tactile-group-foot">
+                <button type="button" class="btn btn-ghost btn-wide" disabled={traffic.busy} onClick={again}>
+                  {tv.button}
+                </button>
+              </div>
             </div>
           </Section>
         )

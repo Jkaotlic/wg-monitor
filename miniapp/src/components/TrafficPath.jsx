@@ -33,9 +33,26 @@ export function pathLabel(s, stale) {
   return `Путь трафика: ${tunnel}; ${direct}`
 }
 
-export function TrafficPath({ traffic, incidents, tunnels, stale, evidence = null, freshness }) {
+export function TrafficPath({
+  traffic,
+  incidents,
+  tunnels,
+  stale,
+  evidence = null,
+  freshness,
+  latencyMs = null,
+  freshnessLabel = '',
+  freshnessWarn = false,
+  tunnelNoteOverride = '',
+}) {
   const s = pathState({ traffic, incidents, tunnels, stale, evidence, freshness })
   const viaLabel = s.via || 'VPN-туннель'
+  const tunnelNote =
+    tunnelNoteOverride && s.tunnel === 'unknown'
+      ? tunnelNoteOverride
+      : s.tunnel === 'up' && latencyMs != null && !stale
+        ? `${latencyMs} мс · заблокированное`
+        : TUNNEL_CAPTION[s.tunnel]
 
   return (
     <div
@@ -43,37 +60,35 @@ export function TrafficPath({ traffic, incidents, tunnels, stale, evidence = nul
       role="group"
       aria-label={pathLabel(s, stale)}
     >
-      <div class="tp-node tp-devices">
-        <svg viewBox="0 0 50 18" width="50" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
-          <rect x="1" y="1.5" width="10" height="15" rx="2" />
-          <rect x="17" y="3.5" width="15" height="11" rx="1.6" />
-          <path d="M15 16.5h19" />
-          <circle cx="43" cy="9" r="6" />
-        </svg>
-        <span>Ваши устройства</span>
-      </div>
-      <span class="tp-stem" />
-      <div class={`tp-node tp-router tp-router-${s.tunnel}`}>
-        <span class={`tp-dot${stale ? ' tp-dot-stale' : ''}`} />
-        <span>Роутер</span>
+      <div class="tp-head">
+        <span class="tp-head-route">
+          <span class={`tp-dot${stale || s.tunnel === 'unknown' ? ' tp-dot-stale' : s.tunnel === 'down' ? ' tp-dot-bad' : ''}`} />
+          <span>Устройства → Роутер</span>
+        </span>
+        {freshnessLabel ? (
+          <span class={`tp-head-fresh tunnel-freshness${freshnessWarn ? ' tunnel-freshness-warn' : ''}`}>
+            {freshnessLabel}
+          </span>
+        ) : null}
       </div>
 
-      {/* Развилка: левая ветка рвётся пунктиром, когда VPN-туннель не отвечает.
-          Концы линий -- над серединами карточек веток (четверть и три четверти).
-          Поверх подтверждённой живой ветки VPN-туннеля бежит мягкий световой импульс. */}
-      <svg class="tp-fork" viewBox="0 0 342 36" preserveAspectRatio="none" fill="none" aria-hidden="true">
-        <path class={`tp-line tp-line-${s.tunnel}`} d="M171 0v8c0 8-7 10-14 10H95c-8 0-12 4-12 12v6" />
+      {/* Развилка в стиле «Тактильного пульта»: верхний узел и две плавные
+          кривые к карточкам веток. По живой ветке VPN-туннеля бежит мягкий
+          световой импульс. */}
+      <svg class="tp-fork" viewBox="0 0 320 52" preserveAspectRatio="none" fill="none" aria-hidden="true">
+        <circle class={`tp-fork-node tp-fork-node-${s.tunnel}`} cx="160" cy="7" r="4.5" />
+        <path class={`tp-line tp-line-${s.tunnel}`} d="M160 11v9c0 7-8 9-16 9H92c-8 0-12 4-12 12v11" />
         {s.tunnel === 'up' && (
-          <path class="tp-line tp-line-flow tp-line-flow-sig" d="M171 0v8c0 8-7 10-14 10H95c-8 0-12 4-12 12v6" />
+          <path class="tp-line tp-line-flow tp-line-flow-sig" d="M160 11v9c0 7-8 9-16 9H92c-8 0-12 4-12 12v11" />
         )}
-        <path class={`tp-line tp-line-${s.direct}`} d="M171 0v8c0 8 7 10 14 10h62c8 0 12 4 12 12v6" />
+        <path class={`tp-line tp-line-${s.direct}`} d="M160 11v9c0 7 8 9 16 9h52c8 0 12 4 12 12v11" />
       </svg>
 
       <div class="tp-branches">
         <div class={`tp-branch tp-branch-${s.tunnel}`}>
           <span class="tp-kicker">{s.tunnel === 'down' ? 'VPN-ТУННЕЛЬ МОЛЧИТ' : 'ЧЕРЕЗ VPN-ТУННЕЛЬ'}</span>
           <span class="tp-title">{viaLabel}</span>
-          <span class="tp-note">{TUNNEL_CAPTION[s.tunnel]}</span>
+          <span class="tp-note">{tunnelNote}</span>
         </div>
         <div class={`tp-branch tp-branch-direct${stale ? ' tp-branch-stale' : ''}`}>
           <span class="tp-kicker">{stale ? 'НЕИЗВЕСТНО' : 'НАПРЯМУЮ'}</span>

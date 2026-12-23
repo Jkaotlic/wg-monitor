@@ -23,14 +23,14 @@
      действий и семантическое разделение цветов статуса (ok/warn/bad). Зеркало
      PALETTE из theme.js; сверяется тестом theme.css.test.js. */
   interpolate-size: allow-keywords;
-  --bg: #0b0f14;
-  --surf: #131921;
-  --surf2: #1a222d;
-  --surf-recess: #0e1319;
+  --bg: #080c11;
+  --surf: #131a23;
+  --surf2: #1b2430;
+  --surf-recess: #0b1016;
   --ink: #f1f5f9;
   --dim: #94a3b8;
-  --line: rgba(255,255,255,0.075);
-  --line2: rgba(255,255,255,0.04);
+  --line: rgba(255,255,255,0.08);
+  --line2: rgba(255,255,255,0.045);
   --sig: #38bdf8;
   --ok: #34d399;
   --warn: #fbbf24;
@@ -52,8 +52,9 @@
   --border: var(--line);
   --border-strong: rgba(255,255,255,0.16);
   --led-off: color-mix(in srgb, var(--dim) 45%, transparent);
-  --shadow-card: 0 10px 28px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --shadow-recess: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 12px 28px -18px rgba(0, 0, 0, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.075);
+  --shadow-hero: 0 22px 46px -24px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --shadow-recess: inset 0 2px 8px rgba(0, 0, 0, 0.52);
 
 
   /* Spacing (4px step) */
@@ -830,6 +831,13 @@ body {
   margin-top: var(--sp-3);
 }
 
+.site-lookup .field input:not([type="checkbox"]):not([type="file"]) {
+  background: var(--surf-recess);
+  border-color: var(--line2);
+  border-radius: 14px;
+  box-shadow: var(--shadow-recess);
+}
+
 .site-answer {
   margin-top: var(--sp-4);
 }
@@ -1348,9 +1356,9 @@ body {
   left: 0;
   height: 52px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--sig) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--sig) 24%, transparent);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--sig) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sig) 28%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
   pointer-events: none;
   transition: transform 300ms var(--ease-bounce), width 260ms var(--ease-spring), opacity 180ms ease;
 }
@@ -2060,9 +2068,9 @@ body {
 .hero {
   position: relative;
   border-radius: var(--radius-hero);
-  background: radial-gradient(120% 85% at 50% 0%, color-mix(in srgb, var(--surf2) 92%, var(--sig) 8%) 0%, var(--surf) 60%, var(--surf-recess) 100%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surf2) 55%, var(--surf) 45%) 0%, var(--surf) 55%, color-mix(in srgb, var(--surf) 88%, var(--bg) 12%) 100%);
   border: 1px solid var(--line);
-  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: var(--shadow-hero);
   overflow: hidden;
   padding: var(--sp-4) var(--sp-4) 0;
 }
@@ -2071,16 +2079,215 @@ body {
   content: "";
   position: absolute;
   left: 50%;
-  top: 10px;
-  width: 220px;
-  height: 130px;
+  top: 0;
+  width: 260px;
+  height: 150px;
   transform: translateX(-50%);
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--sig) 16%, transparent), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--sig) 18%, transparent), transparent);
   pointer-events: none;
 }
 
 .hero-cold::after {
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--bad) 14%, transparent), transparent);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--bad) 16%, transparent), transparent);
+}
+
+.tactile-hero {
+  padding-bottom: 1px;
+}
+
+.tactile-hero-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.btn-pill-sig {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--sig) 28%, transparent);
+  background: color-mix(in srgb, var(--sig) 12%, transparent);
+  color: var(--sig);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), transform 120ms ease, opacity var(--transition-fast);
+}
+
+.btn-pill-sig:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sig) 20%, transparent);
+  border-color: color-mix(in srgb, var(--sig) 42%, transparent);
+}
+
+.btn-pill-sig:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.btn-pill-sig:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.btn-pill-sig:focus-visible {
+  outline: 2px solid var(--sig);
+  outline-offset: 2px;
+}
+
+.tactile-hero-title {
+  position: relative;
+  z-index: 1;
+  margin: var(--sp-3) 0 0;
+}
+
+.tactile-hero-verdict {
+  position: relative;
+  z-index: 1;
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-xs);
+  line-height: var(--lh-normal);
+  color: var(--dim);
+  overflow-wrap: break-word;
+}
+
+.tactile-group {
+  border-radius: 18px;
+}
+
+.tactile-group-section {
+  padding: var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.tactile-group-section:last-child {
+  border-bottom: none;
+}
+
+.tactile-active-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tactile-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--sp-3);
+  border-top: 1px solid var(--line2);
+}
+
+.tactile-traffic .tactile-metrics {
+  margin-top: 0;
+  border-top: none;
+}
+
+.tactile-metrics .stat {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+}
+
+.tactile-metrics .stat + .stat {
+  border-left: 1px solid var(--line);
+}
+
+.tactile-active-tunnel .tactile-metrics .stat:first-child {
+  padding-left: 0;
+}
+
+.tactile-active-tunnel .tactile-metrics .stat:last-child {
+  padding-right: 0;
+}
+
+.tactile-group-section .hero-replace {
+  margin-bottom: 0;
+}
+
+.tactile-group-foot {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  border-top: 1px solid var(--line);
+}
+
+.tactile-reserve-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.tactile-reserve-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tactile-reserve-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.tactile-reserve-note {
+  font-size: var(--fs-xs);
+  color: var(--dim);
+  line-height: var(--lh-tight);
+  overflow-wrap: break-word;
+}
+
+.tactile-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--dim);
+}
+
+.tactile-dot-ok {
+  background: var(--ok);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
+.tactile-dot-warn {
+  background: var(--warn);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--warn) 50%, transparent);
+}
+
+.tactile-dot-danger {
+  background: var(--bad);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--bad) 55%, transparent);
+}
+
+.tactile-group > .tunnels-more {
+  border-bottom: 1px solid var(--line);
+}
+
+.tactile-group > .tunnels-more:last-child {
+  border-bottom: none;
+}
+
+.tactile-evidence-slot:empty {
+  display: none;
+}
+
+.tactile-evidence-slot .evidence-summary {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  padding: var(--sp-2) var(--sp-4);
+  background: rgba(255, 255, 255, 0.015);
 }
 
 /* Строка данных. Правило дизайн-системы: строка ВСЕГДА несёт значение
@@ -3103,64 +3310,73 @@ body {
   color: var(--bad);
 }
 
-/* Схема пути трафика. Занимает всю ширину карточки-героя: утопленная
-   тактильная полость, в которой виден живой поток по активным веткам. */
+/* Схема пути трафика: утопленный тактильный слот из концепции «Тактильный пульт». */
 .traffic-path {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  align-items: center;
   width: 100%;
   margin-top: var(--sp-3);
-  padding: var(--sp-3);
+  padding: 14px;
   border-radius: var(--radius);
   background: var(--surf-recess);
   border: 1px solid var(--line2);
   box-shadow: var(--shadow-recess);
 }
 
-/* Узлы схемы: «Ваши устройства» и «Роутер». */
-.tp-node {
-  display: inline-flex;
+.tp-head {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
-  /* Схема компактна по высоте: под ней на 360 px должна оставаться видимой
-     без прокрутки кнопка «Починить» при тревоге. */
-  min-height: 34px;
-  padding: 0 var(--sp-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surf);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-
-.tp-devices {
+  justify-content: space-between;
+  gap: 4px var(--sp-2);
+  margin-bottom: var(--sp-2);
   font-size: var(--fs-xs);
   color: var(--dim);
 }
 
-.tp-devices svg {
-  flex: none;
+.tp-head-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 500;
 }
 
-.tp-router {
-  min-height: 36px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--ink);
+.tp-head-fresh {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--dim);
+  text-align: right;
+  margin: 0;
 }
 
-.tp-router-up { border-color: color-mix(in srgb, var(--sig) 34%, transparent); }
-.tp-router-down { border-color: color-mix(in srgb, var(--bad) 38%, transparent); }
+.tp-head-fresh.tunnel-freshness {
+  display: inline;
+  margin: 0;
+  font-weight: 500;
+}
+
+.tp-head-fresh.tunnel-freshness::before {
+  display: none;
+}
+
+.tp-head-fresh.tunnel-freshness-warn {
+  color: var(--warn);
+}
 
 .tp-dot {
   flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ok);
+  color: var(--ok);
+  background: currentColor;
 }
 
-.tp-dot-stale { background: var(--dim); }
+.tp-dot-bad { color: var(--bad); }
+.tp-dot-stale { color: var(--dim); }
 
 @media (prefers-reduced-motion: no-preference) {
   .tp-dot:not(.tp-dot-stale) {
@@ -3169,12 +3385,12 @@ body {
 
   .tp-line-flow {
     stroke-dasharray: 8 10;
-    animation: tp-flow 1.4s linear infinite;
+    animation: tp-flow 1.35s linear infinite;
   }
 }
 
 @keyframes tp-dot-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 45%, transparent); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 35%, transparent); }
   50% { box-shadow: 0 0 0 5px transparent; }
 }
 
@@ -3183,27 +3399,26 @@ body {
   to { stroke-dashoffset: 0; }
 }
 
-.tp-stem {
-  width: 1.5px;
-  height: 12px;
-  background: var(--border-strong);
-}
-
 .tp-fork {
   display: block;
   width: 100%;
-  height: 36px;
+  height: 52px;
 }
 
+.tp-fork-node { fill: var(--sig); }
+.tp-fork-node-up { fill: var(--sig); }
+.tp-fork-node-down { fill: var(--bad); }
+.tp-fork-node-unknown { fill: var(--dim); }
+
 .tp-line {
-  stroke-width: 1.8;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 
-.tp-line-up { stroke: color-mix(in srgb, var(--sig) 45%, transparent); }
-.tp-line-down { stroke: var(--bad); stroke-dasharray: 5 5; }
-.tp-line-unknown { stroke: var(--border-strong); }
-.tp-line-flow-sig { stroke: var(--sig); stroke-width: 2.1; stroke-linecap: round; }
+.tp-line-up { stroke: color-mix(in srgb, var(--sig) 38%, transparent); }
+.tp-line-down { stroke: var(--bad); stroke-dasharray: 5 6; opacity: 0.78; }
+.tp-line-unknown { stroke: var(--border-strong); opacity: 0.55; }
+.tp-line-flow-sig { stroke: var(--sig); stroke-width: 2.3; stroke-linecap: round; }
 
 /* Две ветки -- карточки равной ширины; строки (ярлык, имя, пояснение) стоят
    на общих линиях, даже когда ярлык одной ветки переносится на вторую строку. */
@@ -3213,19 +3428,20 @@ body {
   grid-template-rows: repeat(3, auto);
   gap: 0 var(--sp-2);
   width: 100%;
+  margin-top: 2px;
 }
 
 .tp-branch {
   display: grid;
   grid-row: span 3;
   grid-template-rows: subgrid;
-  row-gap: 2px;
+  row-gap: 3px;
   align-items: start;
   min-width: 0;
   padding: 10px var(--sp-3);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surf);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
 }
 
 /* Старые WebView без subgrid: строки веток не делят общие ряды -- без запасного
@@ -4174,10 +4390,12 @@ body {
 .filter-search {
   width: 100%;
   box-sizing: border-box;
+  min-height: 44px;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surf2);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  background: var(--surf-recess);
+  box-shadow: var(--shadow-recess);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-md);
@@ -4732,7 +4950,7 @@ body {
     flex-direction: column;
     gap: var(--sp-5);
     padding: var(--sp-6) var(--sp-4) var(--sp-5);
-    background: var(--surf);
+    background: var(--surf-recess);
     border-right: 1px solid var(--line);
     overflow-y: auto;
   }
@@ -4891,7 +5109,8 @@ body {
 
   .side-link-active,
   .side-link-active:hover:not(:disabled) {
-    background: var(--surf2);
+    background: color-mix(in srgb, var(--sig) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--sig) 26%, transparent);
     color: var(--sig);
   }
   .side-link:disabled { opacity: 0.45; cursor: default; }
@@ -5254,15 +5473,17 @@ body {
     padding: var(--sp-4);
     background: var(--surf);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
+    border-radius: 18px;
+    box-shadow: var(--shadow-card);
     color: var(--ink);
     font-family: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background var(--transition-fast), border-color var(--transition-fast);
+    transition: background var(--transition-fast), border-color var(--transition-fast), transform 120ms ease;
   }
 
   .fleet-card:hover { background: var(--surf2); border-color: var(--border-strong); }
+  .fleet-card:active { transform: scale(0.985); }
 
   /* Плашка всегда под именем: при узких карточках она то влезала в строку,
      то нет, и соседние карточки выглядели по-разному. */
@@ -6101,6 +6322,7 @@ body {
 
 .tunnel-overview {
   padding: 0;
+  border-radius: 18px;
   overflow: hidden;
 }
 
@@ -6110,7 +6332,7 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--sp-2);
-  padding: 0 var(--sp-3) 0 0;
+  padding: 0 var(--sp-3);
   align-items: center;
   border-bottom: 1px solid var(--line);
 }
@@ -6120,11 +6342,11 @@ body {
 
 .tunnel-overview-main {
   display: grid;
-  grid-template-columns: 4px minmax(0, 1fr) auto;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
   gap: var(--sp-3);
-  align-items: stretch;
+  align-items: center;
   min-width: 0;
-  min-height: 88px;
+  min-height: 76px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -6137,20 +6359,21 @@ body {
 .tunnel-overview-main:hover .tunnel-overview-name { color: var(--sig); }
 
 .tunnel-overview-rail {
-  width: 4px;
-  height: 100%;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--radius-pill);
   background: var(--dim);
 }
 
-.tunnel-overview-active .tunnel-overview-rail { background: var(--sig); box-shadow: 0 0 14px color-mix(in srgb, var(--sig) 55%, transparent); }
+.tunnel-overview-active .tunnel-overview-rail { background: var(--sig); box-shadow: 0 0 10px color-mix(in srgb, var(--sig) 65%, transparent); }
 .tunnel-overview-ready .tunnel-overview-rail,
-.tunnel-overview-unusedUp .tunnel-overview-rail { background: var(--ok); }
+.tunnel-overview-unusedUp .tunnel-overview-rail { background: var(--ok); box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 55%, transparent); }
 .tunnel-overview-activeDown .tunnel-overview-rail,
-.tunnel-overview-down .tunnel-overview-rail { background: var(--bad); }
+.tunnel-overview-down .tunnel-overview-rail { background: var(--bad); box-shadow: 0 0 10px color-mix(in srgb, var(--bad) 55%, transparent); }
 .tunnel-overview-activeUnknown .tunnel-overview-rail,
 .tunnel-overview-checkUnknown .tunnel-overview-rail,
 .tunnel-overview-activeStale .tunnel-overview-rail,
-.tunnel-overview-checkStale .tunnel-overview-rail { background: var(--warn); }
+.tunnel-overview-checkStale .tunnel-overview-rail { background: var(--warn); box-shadow: 0 0 10px color-mix(in srgb, var(--warn) 50%, transparent); }
 
 .tunnel-overview-copy {
   overflow-wrap: anywhere;
@@ -6186,7 +6409,7 @@ body {
 .tunnel-overview-chevron {
   align-self: center;
   color: var(--dim);
-  font-size: var(--fs-xl);
+  flex: none;
 }
 
 .tunnel-overview-actions {
@@ -6259,8 +6482,8 @@ body {
   .tunnel-overview-head > :last-child { text-align: left; }
   .tunnel-overview-row,
   .tunnel-overview-row.settings-row,
-  .tunnel-overview-row.chain-link { grid-template-columns: minmax(0, 1fr); padding-right: 0; }
-  .tunnel-overview-actions { flex-wrap: wrap; padding: 0 var(--sp-3) var(--sp-3) var(--sp-4); }
+  .tunnel-overview-row.chain-link { grid-template-columns: minmax(0, 1fr); padding: 0 var(--sp-3); }
+  .tunnel-overview-actions { flex-wrap: wrap; padding: 0 0 var(--sp-3) 22px; }
   .tunnel-overview-actions:empty { display: none; }
   .snapshot-banner { grid-template-columns: minmax(0, 1fr); }
   .snapshot-banner > .btn { grid-column: 1; grid-row: auto; justify-self: start; }
@@ -6304,21 +6527,26 @@ body {
    Unified Tunnels / DNS / Open Settings (v0.69 redesign)
    ============================================================ */
 .status-strip {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4);
-  background: var(--surface);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surf2) 55%, var(--surf) 45%) 0%, var(--surf) 65%);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-hero);
+  box-shadow: var(--shadow-hero);
+  overflow: hidden;
 }
 
 .status-strip-bad {
-  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--danger) 10%, var(--surf2)) 0%, var(--surf) 65%);
 }
 
 .status-strip-warn {
-  border-color: color-mix(in srgb, var(--warn) 42%, var(--border));
+  border-color: color-mix(in srgb, var(--warn) 48%, var(--border));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--warn) 9%, var(--surf2)) 0%, var(--surf) 65%);
 }
 
 .status-strip-head {
@@ -6453,11 +6681,14 @@ body {
 }
 
 .app-header-park {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 40px;
-  padding: 6px 14px;
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.06);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: var(--text);
   font-family: inherit;

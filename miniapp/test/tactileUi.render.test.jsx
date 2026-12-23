@@ -10,6 +10,7 @@ const { PhoneLayout } = await import('../src/ui/PhoneLayout.jsx')
 const { Sheet } = await import('../src/ui/Sheet.jsx')
 const { TrafficPath } = await import('../src/components/TrafficPath.jsx')
 const { TabBar } = await import('../src/ui/TabBar.jsx')
+const { Header } = await import('../src/ui/Header.jsx')
 
 async function mount(node) {
   const root = document.createElement('div')
@@ -140,6 +141,49 @@ describe('Тактильный пульт: UI-примитивы', () => {
       'DNS',
       'Настройки',
     ])
+    root.remove()
+  })
+
+  it('TrafficPath: показывает шапку «Устройства → Роутер», свежесть и задержку в ветке VPN-туннеля', async () => {
+    const root = await mount(
+      <TrafficPath
+        traffic={{ mode: 'full', egress_tunnel_id: 'awg10', egress_tunnel_name: 'Амстердам' }}
+        incidents={[]}
+        tunnels={[{ tunnel_id: 'awg10', name: 'Амстердам', status: 'ok', run_state: 'running' }]}
+        stale={false}
+        latencyMs={42}
+        freshnessLabel="Проверено 8 с назад"
+      />,
+    )
+    expect(root.querySelector('.traffic-path').getAttribute('role')).toBe('group')
+    expect(root.querySelector('.tp-head').textContent).toContain('Устройства → Роутер')
+    expect(root.querySelector('.tp-head-fresh').textContent).toBe('Проверено 8 с назад')
+    expect(root.querySelector('.tp-branch-up .tp-note').textContent).toBe('42 мс · заблокированное')
+    expect(root.querySelector('.tp-line-flow-sig')).toBeTruthy()
+    root.remove()
+  })
+
+  it('TrafficPath: при unknown без stale точка нейтральная (не зелёная)', async () => {
+    const root = await mount(
+      <TrafficPath
+        traffic={null}
+        incidents={[]}
+        tunnels={[]}
+        stale={false}
+        tunnelNoteOverride="проверки не загрузились"
+      />,
+    )
+    expect(root.querySelector('.tp-dot').classList.contains('tp-dot-stale')).toBe(true)
+    expect(root.querySelector('.tp-branch-unknown .tp-note').textContent).toBe('проверки не загрузились')
+    expect(root.querySelector('.tp-line-flow-sig')).toBe(null)
+    root.remove()
+  })
+
+  it('Header: кнопка «Парк» содержит скрытую от скринридера иконку и текст ровно «Парк»', async () => {
+    const root = await mount(<Header title="Дом" onPick={() => {}} onPark={() => {}} />)
+    const btn = root.querySelector('.app-header-park')
+    expect(btn.querySelector('svg[aria-hidden="true"]')).toBeTruthy()
+    expect(btn.textContent.trim()).toBe('Парк')
     root.remove()
   })
 })
