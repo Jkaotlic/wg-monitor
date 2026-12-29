@@ -60,7 +60,12 @@ describe('обслуживание на экране настроек', () => {
   })
 
   it('выбранные пакеты уходят отдельной командой, а сбой постпроверки виден после установки', async () => {
-    const { root, sheets, unmount } = await mount()
+    const old = await mount({ settings: { role: 'operator', agent_version: 'v0.67.9' } })
+    expect(old.root.querySelector('#opkg-packages')).toBeNull()
+    expect(old.root.textContent).toContain('v0.68.0')
+    old.unmount()
+
+    const { root, sheets, unmount } = await mount({ settings: { role: 'operator', agent_version: 'v0.68.0' } })
     const input = root.querySelector('#opkg-packages')
     const selected = button(root, 'Обновить выбранные')
     expect(selected.disabled).toBe(true)

@@ -196,13 +196,23 @@ func parsePeerField(peer *awgmgr.PeerConfig, key, val string) error {
 }
 
 // preferredBackend returns the backend for newly imported provider configs.
-// Amnezia/HideMy configs must be created through NativeWG; inheriting "kernel"
-// from an older tunnel makes fresh imports come up with the wrong engine.
-func preferredBackend(_ context.Context, _ *awgmgr.Client, requested string, conf []byte) string {
-	if requested = normalizeImportBackend(requested); requested != "" {
-		return requested
+// Amnezia/HideMy configs default to NativeWG unless AWG 3.x parameters require
+// kernel; on KeeneticOS 5.x routers without amneziawg.ko (e.g. 4.9-ndm-6),
+// fall back to nativewg because nativewg runs AWG 3.1 natively there.
+func preferredBackend(ctx context.Context, client *awgmgr.Client, requested string, conf []byte) string {
+	backend := normalizeImportBackend(requested)
+	if backend == "" {
+		backend = wire.SelectAWGImportBackend(conf, "")
 	}
-	return wire.SelectAWGImportBackend(conf, "")
+	if backend == "kernel" && client != nil {
+		if sys, err := client.SystemInfo(ctx); err == nil && sys != nil {
+			if strings.EqualFold(strings.TrimSpace(sys.ActiveBackend), defaultImportBackend) ||
+				(sys.IsOS5 && !sys.KernelModuleLoaded && !sys.KernelModuleExists) {
+				return defaultImportBackend
+			}
+		}
+	}
+	return backend
 }
 
 func normalizeImportBackend(s string) string {
@@ -259,11 +269,15 @@ func endpointHost(ep string) string {
 }
 
 func shouldRecreateTunnelForBackend(t awgmgr.Tunnel, requestedBackend string) bool {
-	if normalizeImportBackend(requestedBackend) != defaultImportBackend {
+	wantBackend := normalizeImportBackend(requestedBackend)
+	if wantBackend != defaultImportBackend && wantBackend != "kernel" {
 		return false
 	}
 	oldBackend := normalizeImportBackend(tunnelBackend(t))
-	return oldBackend != "" && oldBackend != defaultImportBackend
+	if oldBackend != defaultImportBackend && oldBackend != "kernel" {
+		return false
+	}
+	return oldBackend != wantBackend
 }
 
 func tunnelBackend(t awgmgr.Tunnel) string {
@@ -409,6 +423,12 @@ func ImportTunnel(ctx context.Context, client *awgmgr.Client, exec ExecFunc, sle
 		fmt.Fprintf(&result, "\n⚠️ Запустить туннель не удалось: %v", err)
 	}
 
+	if warnings := awg3EtalonWarnings(rawConf); len(warnings) > 0 {
+		for _, w := range warnings {
+			fmt.Fprintf(&result, "\n⚠️ AWG 3.1: %s", w)
+		}
+	}
+
 	if line := verifyImportedTunnel(ctx, client, sleep, newID); line != "" {
 		fmt.Fprintf(&result, "\n%s", line)
 	}
@@ -424,14 +444,15 @@ func ImportTunnel(ctx context.Context, client *awgmgr.Client, exec ExecFunc, sle
 		slog.Warn("tunnel import: hydraroute status unknown", "name", name, "id", newID, "err", hsErr)
 		notInPolicy = fmt.Sprintf("⚠️ VPN-туннель «%s» %s, но проверить HydraRoute не вышло — убедитесь, что туннель есть в политике HydraRoute.", name, verb)
 	}
-	if hsErr == nil && hs.Installed && hs.LocalOnly && targetID == "" {
-		fmt.Fprintf(&result, "\nHydraRoute Neo: привязки туннеля настраиваются в HRWeb.")
-	}
-	if hsErr == nil && hs.Installed && !hs.LocalOnly {
+	if hsErr == nil && hs.Installed {
+		if hs.LocalOnly && targetID == "" {
+			fmt.Fprintf(&result, "\nHydraRoute Neo: привязки правил настраиваются в HRWeb.")
+		}
 		// Замена по target_id наборов правил не трогает: членство в них -- по
 		// id туннеля, а он тот же. Дописать туннель во все политики HydraRoute
 		// Neo значило бы вернуть его туда, откуда человек его убрал. Перезапуск
-		// ниже подхватит новый конфиг.
+		// ниже подхватит новый конфиг. On awg-manager 2.21+ (hs.LocalOnly), NDMS
+		// /api/access-policies/permit still works and S99hrneo still runs locally.
 		if targetID == "" {
 			imported, ferr := waitImportedStarted(ctx, client, sleep, newID)
 			switch {
@@ -596,4 +617,52 @@ func tunnelStartSummary(tu awgmgr.Tunnel) string {
 		parts = append(parts, fmt.Sprintf("rx=%d tx=%d", tu.RxBytes, tu.TxBytes))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// awg3EtalonWarnings returns non-blocking sanity warnings for AWG 3.1 configs
+// (e.g. RandomTrailers without ContentPaddingAddition, S4 > 32, or S < 12 with HPK).
+func awg3EtalonWarnings(rawConf string) []string {
+	fields := map[string]string{}
+	section := ""
+	scanner := bufio.NewScanner(strings.NewReader(rawConf))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			continue
+		}
+		if section != "interface" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		fields[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+	}
+	var out []string
+	rt := strings.ToLower(fields["randomtrailers"])
+	rtOn := rt == "on" || rt == "1" || rt == "true" || rt == "yes"
+	cpa := strings.TrimSpace(fields["contentpaddingaddition"])
+	if rtOn && (cpa == "" || cpa == "0" || cpa == "0-0") {
+		out = append(out, "RandomTrailers включён без ContentPaddingAddition — это вызывает деградацию скорости в десятки раз")
+	}
+	if fields["headerprotectionkey"] != "" {
+		for _, k := range []string{"s1", "s2", "s3", "s4"} {
+			if raw := fields[k]; raw != "" {
+				if n, err := strconv.Atoi(raw); err == nil && n < 12 {
+					out = append(out, fmt.Sprintf("%s=%d < 12 при заданном HeaderProtectionKey", strings.ToUpper(k), n))
+				}
+			}
+		}
+	}
+	if raw := fields["s4"]; raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 32 {
+			out = append(out, fmt.Sprintf("S4=%d > 32 (предел amneziawg-tools)", n))
+		}
+	}
+	return out
 }

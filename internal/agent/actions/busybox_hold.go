@@ -2,6 +2,7 @@ package actions
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -90,6 +91,16 @@ func (o *OpkgRunner) UnholdBusybox(ctx context.Context) (status, output string) 
 	upd := parseOpkgUpdate(string(updateOut))
 	if updateErr != nil && upd.feedsUpdated == 0 {
 		return "err", "Hold BusyBox снят, но не удалось обновить списки Entware: " + updateErr.Error() + "\n" + string(updateOut)
+	}
+
+	freeKB, totalKB, dfErr := o.dfOpt(ctx)
+	if dfErr != nil {
+		return "err", "Hold BusyBox снят, но не удалось проверить свободное место на /opt: " + dfErr.Error()
+	}
+	neededKB := o.estimateInstallSizeKB(ctx, []string{"busybox"})
+	if ok, headroomKB := spaceVerdict(freeKB, totalKB, neededKB); !ok {
+		return "err", fmt.Sprintf("Hold BusyBox снят, но не хватит места на /opt для обновления BusyBox: нужно %s, свободно %s из %s (порог headroom %s = 10%%).",
+			humanKB(neededKB), humanKB(freeKB), humanKB(totalKB), humanKB(headroomKB))
 	}
 
 	upCtx, cancelUp := context.WithTimeout(context.WithoutCancel(ctx), opkgUpgradeHardCap)

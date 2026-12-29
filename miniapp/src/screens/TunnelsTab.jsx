@@ -32,6 +32,8 @@ import { TunnelScreen } from './TunnelScreen.jsx'
 import { ConfImportScreen } from './ConfImportScreen.jsx'
 import { ErrorLine } from '../ui/ErrorLine.jsx'
 import { AwgmLine } from '../ui/AwgmLine.jsx'
+import { Quoted } from '../ui/Q.jsx'
+import { PULSE_MS, shouldPulse } from '../pulse.js'
 import { currentStatusEvidence, statusEvidenceCopy } from '../statusEvidence.js'
 import { EvidenceSummary } from '../components/EvidenceSummary.jsx'
 
@@ -73,8 +75,7 @@ export async function requestTunnelStatus(run, deadline) {
 // Кабинет -- слой навигации (cabinet), а не внутреннее состояние вкладки:
 // его адрес переживает обновление страницы, и «назад» Telegram закрывает его.
 // onOpenRebind(tunnelID) -- «Маршруты» с выбором цели переноса для этого
-// VPN-туннеля. routesOpen -- слой «Маршрутов» открыт поверх вкладки: после его
-// закрытия снимок перечитывается, правила могли уехать.
+// VPN-туннеля.
 export function TunnelsTab({
   routerID,
   panelURL,
@@ -289,13 +290,6 @@ export function TunnelsTab({
   const [versions, setVersions] = useState(null)
   const loadMeta = () => {
     const rid = routerID
-    Promise.resolve(fetchRouter(rid))
-      .then((r) => {
-        if (routerRef.current !== rid || !r) return
-        if (r.router) setRouterMeta(r.router)
-        setIncidents(r.incidents ?? [])
-      })
-      .catch(() => {})
     Promise.resolve(fetchRouterVersions(rid))
       .then((v) => {
         if (routerRef.current !== rid || !v) return
@@ -308,13 +302,6 @@ export function TunnelsTab({
     setRouterMeta(null)
     setIncidents([])
     setVersions(null)
-    Promise.resolve(fetchRouter(routerID))
-      .then((r) => {
-        if (!alive || routerRef.current !== routerID || !r) return
-        if (r.router) setRouterMeta(r.router)
-        setIncidents(r.incidents ?? [])
-      })
-      .catch(() => {})
     Promise.resolve(fetchRouterVersions(routerID))
       .then((v) => {
         if (!alive || routerRef.current !== routerID || !v) return
@@ -337,6 +324,16 @@ export function TunnelsTab({
     setChecksRefreshSeq((n) => n + 1)
     checksTimerRef.current = setTimeout(() => { setChecksRefreshSeq((n) => n + 1) }, 1500)
   }
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (busyRef.current) return
+      if (!shouldPulse({ visible: typeof document === 'undefined' || document.visibilityState !== 'hidden', routerID })) return
+      setChecksRefreshSeq((n) => n + 1)
+    }, PULSE_MS)
+    return () => clearInterval(timer)
+  }, [routerID])
   useEffect(() => {
     let alive = true
     fetchRouterChecksWithIncidents(routerID)
@@ -344,6 +341,18 @@ export function TunnelsTab({
         if (!alive) return
         setChecks(ev)
         setChecksFailed(false)
+        if (ev?.router) {
+          setRouterMeta(ev.router)
+          setIncidents(ev.incidents ?? [])
+        } else {
+          Promise.resolve(fetchRouter(routerID))
+            .then((r) => {
+              if (!alive || routerRef.current !== routerID || !r) return
+              if (r.router) setRouterMeta(r.router)
+              setIncidents(r.incidents ?? [])
+            })
+            .catch(() => {})
+        }
       })
       .catch(() => {
         if (alive) {
@@ -638,9 +647,13 @@ export function TunnelsTab({
             {busy ? 'Читаю…' : 'Обновить'}
           </button>
         </div>
-        <h1 class="screen-title tactile-hero-title">{!wide && routerMeta?.nickname ? routerMeta.nickname : 'Туннели'}</h1>
-        {panelURL && <PanelLine url={panelURL} />}
-        {headline?.verdict && <p class="tactile-hero-verdict">{headline.verdict}</p>}
+        {wide ? (
+          <h2 class="screen-title tactile-hero-title">Туннели</h2>
+        ) : (
+          <h1 class="screen-title tactile-hero-title">{routerMeta?.nickname || 'Туннели'}</h1>
+        )}
+        {!wide && panelURL && <PanelLine url={panelURL} />}
+        {headline?.verdict && <p class="tactile-hero-verdict"><Quoted text={headline.verdict} /></p>}
         {view.active?.awgm && <AwgmLine badge={view.active.awgm} />}
         {(routerMeta || snapshot || checks) && (
           <TrafficPath
@@ -825,8 +838,8 @@ export function TunnelsTab({
           {backupInfo && (
             <div class="tactile-reserve-row">
               <div class="tactile-reserve-copy">
-                <span class="tactile-reserve-title">{backupInfo.title}</span>
-                <span class="tactile-reserve-note">{backupInfo.note}</span>
+                <span class="tactile-reserve-title"><Quoted text={backupInfo.title} /></span>
+                <span class="tactile-reserve-note"><Quoted text={backupInfo.note} /></span>
               </div>
               <span class={`tactile-dot tactile-dot-${reserveDotTone}`} aria-hidden="true" />
             </div>

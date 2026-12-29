@@ -33,7 +33,8 @@ const (
 	StepRestart  = "restart"  // 1. поднять: перезапуск
 	StepReissue  = "reissue"  // 2. тот же конфиг заново, в тот же VPN-туннель
 	StepRecreate = "recreate" // 3. пересоздать: новый пир / другая локация
-	StepFailback = "failback" // 4. вернуть трафик на починенный VPN-туннель
+	StepFailback       = "failback"        // 4. вернуть трафик на починенный VPN-туннель
+	StepServiceRestart = "service_restart" // 1-шаговый перезапуск службы (hrdns / hrneo)
 )
 
 // tunnelCheckPrefix -- тот же префикс, которым агент называет проверку
@@ -44,9 +45,10 @@ const tunnelCheckPrefix = "tunnel_"
 
 // Scenario -- что и на какой линии чинить.
 type Scenario struct {
-	CheckName string
-	Steps     []provision.Step
-	TunnelID  string
+	CheckName   string
+	Steps       []provision.Step
+	TunnelID    string
+	ServiceName string // задано для сервисных сценариев (hrdns / hrneo)
 }
 
 // Steps -- полный чеклист задания: лесенка целиком, по порядку.
@@ -69,4 +71,28 @@ func ScenarioFor(checkName string) (Scenario, bool) {
 		return Scenario{}, false
 	}
 	return Scenario{CheckName: checkName, Steps: Steps(), TunnelID: id}, true
+}
+
+// ServiceScenarioFor возвращает одношаговый сценарий перезапуска службы для
+// проверок hydraroute (hrneo) и dns/dns_ru, когда не запущен HydraRoute DNS.
+func ServiceScenarioFor(checkName string, details map[string]any) (Scenario, bool) {
+	switch checkName {
+	case "hydraroute":
+		return Scenario{
+			CheckName:   checkName,
+			ServiceName: "hrneo",
+			Steps:       []provision.Step{{Name: StepServiceRestart, Status: provision.StepPending}},
+		}, true
+	case "dns", "dns_ru":
+		reason, _ := details["reason"].(string)
+		running, hasRunning := details["hrdns_running"].(bool)
+		if reason == "hrdns_not_running" || (hasRunning && !running) {
+			return Scenario{
+				CheckName:   checkName,
+				ServiceName: "hrdns",
+				Steps:       []provision.Step{{Name: StepServiceRestart, Status: provision.StepPending}},
+			}, true
+		}
+	}
+	return Scenario{}, false
 }

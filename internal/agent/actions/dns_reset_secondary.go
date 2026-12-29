@@ -31,6 +31,10 @@ func dnsOverrideBlockedOutput(hrdnsInstalled bool) string {
 	return DNSOverrideActiveCode + ": на роутере включён opkg dns-override (сторонний DNS в Entware) — встроенный dns-proxy роутера отключён. Настраивайте DNS в активной службе Entware."
 }
 
+func fircDNSBlockedOutput() string {
+	return DNSOverrideActiveCode + ": на роутере активен AWGM Route (fircd) — DNS клиентов перехватывается в fircd (FIRC_DNSOR). Настраивайте DNS и группы в разделе AWGM Route."
+}
+
 // This fixed mode adds redundancy without replacing the operator's DNS policy.
 // There is deliberately no caller-controlled upstream or shell command.
 const dnsSecondaryLine = dnsref.SecondaryDoTLine
@@ -53,6 +57,9 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 	}
 	if keenetic.HasOpkgDNSOverride(string(rc)) {
 		return "err", dnsOverrideBlockedOutput(opts.hrdnsPresent()), res
+	}
+	if opts.FircActive != nil && opts.FircActive(ctx) {
+		return "err", fircDNSBlockedOutput(), res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))
 	plain := parsePlainNameServers(string(rc))

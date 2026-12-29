@@ -172,14 +172,14 @@ func buildRouteStatusSnapshot(ctx context.Context, c *awgmgr.Client) (wire.Route
 			PolicyName: settings.SingboxRouter.PolicyName,
 		}
 	}
-	if in.awgmRoute != nil && (in.awgmRoute.IsActive() || in.awgmRoute.Enabled || in.awgmRoute.Installed) {
+	if in.awgmRoute != nil && (in.awgmRoute.IsActive() || in.awgmRoute.IsEnabled() || in.awgmRoute.Installed) {
 		snap.AWGMRoute = &wire.AWGMRouteStatus{
 			Installed: in.awgmRoute.Installed,
-			Enabled:   in.awgmRoute.Enabled,
+			Enabled:   in.awgmRoute.IsEnabled(),
 			Active:    in.awgmRoute.IsActive(),
 			Mode:      strings.TrimSpace(in.awgmRoute.Mode),
 			Version:   strings.TrimSpace(in.awgmRoute.Version),
-			RuleCount: in.awgmRoute.RuleCount,
+			RuleCount: in.awgmRoute.EffectiveRuleCount(),
 		}
 	}
 	if routingErr != nil {

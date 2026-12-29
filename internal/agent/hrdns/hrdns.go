@@ -39,17 +39,20 @@ type Status struct {
 // GroupSummary summarizes a non-default or interface-bound DNS group without
 // exposing raw private server URLs or IPs.
 type GroupSummary struct {
-	Name      string
-	Providers []string
-	Transport string
-	Interface string
-	Domains   int
+	Name        string
+	Providers   []string
+	Transport   string
+	Interface   string
+	Interfaces  []string
+	HRNeoTarget string
+	Domains     int
 }
 
 // ParsedConfig holds DNSEndpoints projected for monitoring plus group summaries.
 type ParsedConfig struct {
 	Endpoints []keenetic.DNSEndpoint
 	Groups    []GroupSummary
+	Warnings  []string
 }
 
 // Detector locates and parses local HydraRoute DNS (`hrdns`) configuration.
@@ -129,9 +132,17 @@ type parsedServer struct {
 }
 
 type rawState struct {
-	servers    []parsedServer
-	domainSets map[string][]string
-	groupRules map[string][]string // groupName (lower) -> domain patterns mapped to this group
+	servers      []parsedServer
+	domainSets   map[string][]string
+	groupRules   map[string][]string // groupName (lower) -> domain patterns mapped to this group
+	hrneoTargets map[string]string   // groupName (lower) -> hrneo policy name
+	warnings     []string
+}
+
+func (st *rawState) addWarning(code string) {
+	if code != "" && !slices.Contains(st.warnings, code) {
+		st.warnings = append(st.warnings, code)
+	}
 }
 
 // ParseConfig reads and parses hrdns.conf (including bounded `conf-file` and
@@ -141,8 +152,9 @@ func (d *Detector) ParseConfig() (ParsedConfig, error) {
 		return ParsedConfig{}, nil
 	}
 	st := &rawState{
-		domainSets: make(map[string][]string),
-		groupRules: make(map[string][]string),
+		domainSets:   make(map[string][]string),
+		groupRules:   make(map[string][]string),
+		hrneoTargets: make(map[string]string),
 	}
 	visited := make(map[string]bool)
 	if err := st.parseFile(d.configPath(), "", 0, visited); err != nil {
@@ -199,8 +211,36 @@ func (st *rawState) parseFile(path, curGroup string, depth int, visited map[stri
 			st.parseNameserver(tokens[1:])
 		case "domain-rules":
 			st.parseDomainRules(tokens[1:])
+		case "hrneo-target":
+			if len(tokens) >= 3 {
+				policy := strings.TrimSpace(tokens[1])
+				group := strings.ToLower(strings.TrimSpace(tokens[2]))
+				if policy != "" && group != "" {
+					st.hrneoTargets[group] = policy
+				}
+			}
+		case "force-qtype-soa":
+			for _, arg := range tokens[1:] {
+				if strings.TrimSpace(arg) == "65" {
+					st.addWarning("force_qtype_soa_65")
+					break
+				}
+			}
+		case "rr-ttl-max":
+			if len(tokens) >= 2 {
+				if v, err := strconv.Atoi(strings.TrimSpace(tokens[1])); err == nil && v > 0 && v <= 60 {
+					st.addWarning("rr_ttl_max_low")
+				}
+			}
 		case "server", "server-tcp", "server-tls", "server-https", "server-quic":
 			if srv, ok := parseServerLine(key, tokens[1:], curGroup); ok {
+				prov := dnsref.IdentifyProvider(srv.endpoint.Host, srv.endpoint.SNI, srv.endpoint.URL)
+				if srv.bootstrap && srv.endpoint.Type == "plain" && prov != "" && prov != "yandex" && prov != "custom" {
+					st.addWarning("foreign_plain_bootstrap")
+				}
+				if !srv.bootstrap && prov == "adguard" {
+					st.addWarning("adguard_upstream")
+				}
 				st.servers = append(st.servers, srv)
 			}
 		}
@@ -413,10 +453,12 @@ func (st *rawState) project() ParsedConfig {
 	}
 
 	type groupAccum struct {
-		providers []string
-		transport string
-		iface     string
-		domains   int
+		providers   []string
+		transport   string
+		iface       string
+		interfaces  []string
+		hrneoTarget string
+		domains     int
 	}
 	groups := make(map[string]*groupAccum)
 
@@ -427,6 +469,13 @@ func (st *rawState) project() ParsedConfig {
 		// Default (global/foreign) membership: SmartDNS puts every non-excluded
 		// server into the default group unless -exclude-default-group is set.
 		if !srv.excludeDefault {
+			ep := srv.endpoint
+			ep.Zone = ""
+			out.Endpoints = append(out.Endpoints, ep)
+		} else if srv.endpoint.NDMSName != "" && !srv.bootstrap {
+			// Ensure VPN-bound hrdns 3.0 group upstreams (which carry
+			// -exclude-default-group -interface nwgX) are actually probed by
+			// checks/dns instead of being silently dropped.
 			ep := srv.endpoint
 			ep.Zone = ""
 			out.Endpoints = append(out.Endpoints, ep)
@@ -445,22 +494,32 @@ func (st *rawState) project() ParsedConfig {
 				out.Endpoints = append(out.Endpoints, ep)
 			}
 
-			// Collect privacy-safe group summary for non-pure-RU groups or VPN-bound groups.
+			// Collect privacy-safe group summary for non-pure-RU groups,
+			// HR-Neo-targeted groups, or VPN-bound groups.
 			customN := groupCustomCount[g]
-			if customN == 0 && srv.endpoint.NDMSName == "" {
+			hrTarget := st.hrneoTargets[g]
+			if customN == 0 && hrTarget == "" && srv.endpoint.NDMSName == "" {
 				continue
 			}
 			acc := groups[g]
 			if acc == nil {
-				acc = &groupAccum{domains: customN}
+				acc = &groupAccum{domains: customN, hrneoTarget: hrTarget}
 				groups[g] = acc
+			}
+			if acc.hrneoTarget == "" && hrTarget != "" {
+				acc.hrneoTarget = hrTarget
 			}
 			prov := dnsref.IdentifyProvider(srv.endpoint.Host, srv.endpoint.SNI, srv.endpoint.URL)
 			if !slices.Contains(acc.providers, prov) {
 				acc.providers = append(acc.providers, prov)
 			}
-			if acc.iface == "" && srv.endpoint.NDMSName != "" {
-				acc.iface = srv.endpoint.NDMSName
+			if srv.endpoint.NDMSName != "" {
+				if acc.iface == "" {
+					acc.iface = srv.endpoint.NDMSName
+				}
+				if !slices.Contains(acc.interfaces, srv.endpoint.NDMSName) {
+					acc.interfaces = append(acc.interfaces, srv.endpoint.NDMSName)
+				}
 			}
 			acc.transport = mergeTransportLabel(acc.transport, srv.endpoint.Type)
 		}
@@ -474,13 +533,20 @@ func (st *rawState) project() ParsedConfig {
 	for _, name := range groupNames {
 		acc := groups[name]
 		sort.Strings(acc.providers)
+		sort.Strings(acc.interfaces)
 		out.Groups = append(out.Groups, GroupSummary{
-			Name:      name,
-			Providers: acc.providers,
-			Transport: acc.transport,
-			Interface: acc.iface,
-			Domains:   acc.domains,
+			Name:        name,
+			Providers:   acc.providers,
+			Transport:   acc.transport,
+			Interface:   acc.iface,
+			Interfaces:  acc.interfaces,
+			HRNeoTarget: acc.hrneoTarget,
+			Domains:     acc.domains,
 		})
+	}
+	if len(st.warnings) > 0 {
+		out.Warnings = append([]string(nil), st.warnings...)
+		sort.Strings(out.Warnings)
 	}
 	return out
 }

@@ -121,7 +121,7 @@ func (m *EntwareCleanManager) Install(ctx context.Context, schedule string) (wir
 	if free < entwareCleanInstallMinKB {
 		return wire.EntwareCleanStatus{}, fmt.Errorf("not enough free space on /opt: free %d KB, need at least %d KB for the cleanup script", free, entwareCleanInstallMinKB)
 	}
-	if _, err := ensureCronInstalled(ctx, m.exec); err != nil {
+	if _, err := ensureCronInstalledLocked(ctx, m.exec, OpkgCronSharedLockDir); err != nil {
 		return wire.EntwareCleanStatus{}, err
 	}
 	if err := m.writeScript(); err != nil {

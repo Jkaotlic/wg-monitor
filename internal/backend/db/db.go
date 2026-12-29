@@ -142,6 +142,10 @@ func Open(path string) (*DB, error) {
 		d.Close()
 		return nil, fmt.Errorf("migrate tunnel_repair_settings.policy_json: %w", err)
 	}
+	if err := addColumnIfMissing(d, "awgm_unstick_events", "error", `ALTER TABLE awgm_unstick_events ADD COLUMN error TEXT NOT NULL DEFAULT ''`); err != nil {
+		d.Close()
+		return nil, fmt.Errorf("migrate awgm_unstick_events.error: %w", err)
+	}
 	if _, err := d.Exec(`DROP INDEX IF EXISTS idx_events_user_check_ts`); err != nil {
 		d.Close()
 		return nil, fmt.Errorf("drop legacy idx_events_user_check_ts: %w", err)

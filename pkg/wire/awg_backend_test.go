@@ -19,6 +19,7 @@ func TestSelectAWGImportBackend(t *testing.T) {
 		"HeaderProtectionKey = hpkey",
 		"randomtrailers = 16-32",
 		"ContentPaddingAddition = 64",
+		"DisableCookies = on",
 	} {
 		conf := append([]byte{}, baseConf...)
 		conf = append(conf, []byte(line+"\n")...)

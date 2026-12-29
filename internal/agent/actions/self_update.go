@@ -916,6 +916,7 @@ fi
 `
 	}
 	return `#!/bin/sh
+export PATH="${SELF_UPDATE_PATH:-/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin}"
 bin=` + quote(binPath) + `
 candidate="$bin.new"
 backup="$bin.bak"

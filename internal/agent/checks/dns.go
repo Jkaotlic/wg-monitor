@@ -63,7 +63,10 @@ type DNS struct {
 	PerProbeTimeout  time.Duration
 	IfaceMap         map[string]string
 	IfaceMapProvider func(context.Context) (map[string]string, error)
-	RKNTestDomains   []string // empty → DefaultRKNTestDomains
+	// IfaceExists checks whether a direct Linux interface name (e.g. opkgtun10,
+	// eth3) exists on the host when absent from IfaceMap. Injectable for tests.
+	IfaceExists    func(iface string) bool
+	RKNTestDomains []string // empty → DefaultRKNTestDomains
 	// TLSConfig is the base config for DoT probes (cloned per probe, SNI set
 	// from the endpoint). nil → system roots; tests supply RootCAs.
 	TLSConfig *tls.Config
@@ -311,6 +314,27 @@ func (c DNS) Run(ctx context.Context, _ Deps) wire.Check {
 		"rkn_suspect":      rknBlockedCount,
 		"rkn_test_domains": rknDomains,
 		"endpoints_detail": results,
+	}
+	var dnsWarnings []string
+	hasLoop := false
+	for _, r := range results {
+		if !hasLoop && strings.Contains(r.Err, "lookup ") && strings.Contains(r.Err, "127.0.0.1:53") {
+			hasLoop = true
+			dnsWarnings = append(dnsWarnings, "dot_hostname_loop")
+		}
+	}
+	allPlain := len(endpoints) > 0
+	for _, ep := range endpoints {
+		if !strings.EqualFold(strings.TrimSpace(ep.Type), "plain") {
+			allPlain = false
+			break
+		}
+	}
+	if allPlain {
+		dnsWarnings = append(dnsWarnings, "plain_udp_only")
+	}
+	if len(dnsWarnings) > 0 {
+		details["dns_warnings"] = dnsWarnings
 	}
 	if endpointProviderErr != nil {
 		details["discovery_error"] = redact.DoHText(endpointProviderErr.Error())
@@ -614,9 +638,14 @@ func probeInconclusive(ctx context.Context, err error) bool {
 }
 
 func hasSpoofIP(ips []string) bool {
-	for _, ip := range ips {
-		if _, ok := spoofIPs[ip]; ok {
+	for _, raw := range ips {
+		if _, ok := spoofIPs[raw]; ok {
 			return true
+		}
+		if ip := net.ParseIP(strings.TrimSpace(raw)); ip != nil {
+			if ip.IsLoopback() || ip.IsUnspecified() || ip.Equal(net.IPv4bcast) {
+				return true
+			}
 		}
 	}
 	return false
@@ -633,6 +662,9 @@ func (c DNS) resolveIface(ndms string) string {
 		if iface == ndms {
 			return iface
 		}
+	}
+	if c.IfaceExists != nil && c.IfaceExists(ndms) {
+		return ndms
 	}
 	return ""
 }

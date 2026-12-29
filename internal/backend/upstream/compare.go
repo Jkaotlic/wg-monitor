@@ -165,7 +165,9 @@ func RebootHint(installedKmod, loadedKmod string) string {
 
 // SoftwareNewerThan returns true if `candidate` is strictly newer than
 // `installed` in semver order, including optional opkg `-<rev>` package
-// revisions (e.g. `3.24.1-2` > `3.24.1-1`, `3.24.2-1+auto2` > `3.24.2`).
+// revisions and `+r<N>` / `+auto<N>` build-metadata revisions (e.g.
+// `3.24.1-2` > `3.24.1-1`, `2.22.0+r2` > `2.22.0+r1` > `2.22.0`,
+// `3.24.2-1+auto2` > `3.24.2-1+auto1` > `3.24.2-1`).
 // Returns false if either input is empty or not parseable as semver —
 // false-positive update warnings are worse than missed ones.
 //
@@ -175,21 +177,25 @@ func SoftwareNewerThan(installed, candidate string) bool {
 	if installed == "" || candidate == "" {
 		return false
 	}
-	iBase, iRev, iOK := parseOpkgSemver(installed)
-	cBase, cRev, cOK := parseOpkgSemver(candidate)
+	iBase, iRev, iMeta, iOK := parseOpkgSemver(installed)
+	cBase, cRev, cMeta, cOK := parseOpkgSemver(candidate)
 	if !iOK || !cOK {
 		return false
 	}
 	if cmp := semver.Compare(cBase, iBase); cmp != 0 {
 		return cmp > 0
 	}
-	return cRev > iRev
+	if cRev != iRev {
+		return cRev > iRev
+	}
+	return cMeta > iMeta
 }
 
-func parseOpkgSemver(raw string) (base string, rev int, ok bool) {
+func parseOpkgSemver(raw string) (base string, rev int, metaRev int, ok bool) {
 	s := normalize(raw)
 	core := s
 	if plus := strings.IndexByte(core, '+'); plus >= 0 {
+		metaRev = parseBuildMetaRevision(core[plus+1:])
 		core = core[:plus]
 	}
 	if idx := strings.LastIndexByte(core, '-'); idx > 0 {
@@ -204,14 +210,38 @@ func parseOpkgSemver(raw string) (base string, rev int, ok bool) {
 		prefix := core[:idx]
 		if isDigits && semver.IsValid(prefix) && semver.Prerelease(prefix) == "" {
 			if r, err := strconv.Atoi(suffix); err == nil {
-				return prefix, r, true
+				return prefix, r, metaRev, true
 			}
 		}
 	}
 	if !semver.IsValid(s) {
-		return "", 0, false
+		return "", 0, 0, false
 	}
-	return s, 0, true
+	return s, 0, metaRev, true
+}
+
+// parseBuildMetaRevision extracts a trailing numeric revision from common
+// opkg/awg-manager build metadata tags such as "r2" or "auto3". Returns 0 when
+// the metadata does not carry a numeric revision.
+func parseBuildMetaRevision(meta string) int {
+	m := strings.ToLower(strings.TrimSpace(meta))
+	for _, prefix := range []string{"auto", "r"} {
+		if strings.HasPrefix(m, prefix) {
+			num := m[len(prefix):]
+			if num == "" {
+				return 0
+			}
+			for i := 0; i < len(num); i++ {
+				if num[i] < '0' || num[i] > '9' {
+					return 0
+				}
+			}
+			if v, err := strconv.Atoi(num); err == nil {
+				return v
+			}
+		}
+	}
+	return 0
 }
 
 func normalize(s string) string {

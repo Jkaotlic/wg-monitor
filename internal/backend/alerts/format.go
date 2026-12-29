@@ -690,7 +690,11 @@ func writeTunnelWhatBroke(b *strings.Builder, d map[string]any) {
 			parts = append(parts, be)
 		}
 		if awgVer != "" {
-			parts = append(parts, "AWG "+awgVer)
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(awgVer)), "awg") {
+				parts = append(parts, awgVer)
+			} else {
+				parts = append(parts, "AWG "+awgVer)
+			}
 		}
 		if mtu > 0 {
 			parts = append(parts, fmt.Sprintf("MTU %d", mtu))
@@ -731,7 +735,23 @@ func allReachableDNSSuspect(d map[string]any) bool {
 	return probed > 0 && suspect == probed && probed >= total-failed-skipped
 }
 
+func isHRDNSNotRunning(d map[string]any) bool {
+	if strOrEmpty(d, "reason") == "hrdns_not_running" {
+		return true
+	}
+	if strOrEmpty(d, "engine") == "hrdns" {
+		if running, ok := boolOrFalse(d, "hrdns_running"); ok && !running {
+			return true
+		}
+	}
+	return false
+}
+
 func writeDNSWhatBroke(b *strings.Builder, d map[string]any, ns []NeighborSummary) {
+	if isHRDNSNotRunning(d) {
+		b.WriteString("  HydraRoute DNS (hrdns) не запущен при активном opkg dns-override\n")
+		return
+	}
 	total, _ := intOrZero(d, "endpoints")
 	failed, _ := intOrZero(d, "failed_count")
 	rknSus, _ := intOrZero(d, "rkn_suspect")
@@ -1227,6 +1247,9 @@ func failedDNSIface(d map[string]any) (string, int) {
 }
 
 func diagnoseDNS(d map[string]any, ns []NeighborSummary) string {
+	if isHRDNSNotRunning(d) {
+		return "При включённом opkg dns-override роутер ждёт ответов от локального HydraRoute DNS (hrdns), но процесс не запущен — запросы имён не обслуживаются."
+	}
 	if allReachableDNSSuspect(d) {
 		return "На всех проверенных серверах ответы похожи на блокировку: серверы имён живы, но ответ подменяют по дороге. Помогает шифрованный поиск имён или другой сервер."
 	}
@@ -1381,7 +1404,7 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 	case "entware_space":
 		return "Откройте приложение, раздел «Настройки» → «Обслуживание», и очистите место на накопителе (доступно администратору)."
 	case "dns_ru":
-		return dnsRuAdvice
+		return dnsRuAdvise(d)
 	case "awgm_unstick":
 		return "Откройте VPN-туннель в приложении: если конфиг выдан кабинетом — замените его, иначе пересоздайте VPN-туннель."
 	case "bypass_leak":
@@ -1410,25 +1433,69 @@ func suggestAction(checkName string, d map[string]any, ns []NeighborSummary) str
 }
 
 func adviseDNS(d map[string]any, ns []NeighborSummary) string {
+	if isHRDNSNotRunning(d) {
+		return "Запустите или перезапустите службу HydraRoute DNS (S09hrdns) на роутере (или откройте HRweb)."
+	}
 	if allReachableDNSSuspect(d) {
-		return "Похоже, провайдер подменяет ответы на запросы имён. Откройте приложение, экран «Туннели» — там видно, через какой VPN-туннель уходят эти запросы; их стоит увести в обход."
+		return "Похоже, провайдер подменяет ответы на запросы имён. Откройте приложение, экран «Туннели» — там видно, через какой VPN-туннель уходят эти запросы; их стоит увести в обход." + dnsWarningsAdvice(d)
 	}
 
 	if iface, _ := failedDNSIface(d); iface != "" {
 		label := humanTunnelLabelByNDMS(iface, ns)
 		name := humanTunnelNameByNDMS(iface, ns)
 		if neighborsAlive(ns) {
-			return fmt.Sprintf("Откройте приложение, экран «Туннели», и найдите VPN-туннель %s — начните с его перезапуска.", label)
+			return fmt.Sprintf("Откройте приложение, экран «Туннели», и найдите VPN-туннель %s — начните с его перезапуска.", label) + dnsWarningsAdvice(d)
 		}
-		return fmt.Sprintf("Откройте приложение, экран «Диагностика»: там видно, работает ли интернет напрямую. Если напрямую работает, а через обход нет — дело в VPN-туннеле «%s».", name)
+		return fmt.Sprintf("Откройте приложение, экран «Диагностика»: там видно, работает ли интернет напрямую. Если напрямую работает, а через обход нет — дело в VPN-туннеле «%s».", name) + dnsWarningsAdvice(d)
 	}
-	return "Подождите минуту — сервер имён мог не ответить разово. Если не вернётся, откройте приложение: на экране «DNS» видно состояние серверов имён."
+	return "Подождите минуту — сервер имён мог не ответить разово. Если не вернётся, откройте приложение: на экране «DNS» видно состояние серверов имён." + dnsWarningsAdvice(d)
+}
+
+func hasDNSWarning(d map[string]any, code string) bool {
+	switch ws := d["dns_warnings"].(type) {
+	case []string:
+		for _, w := range ws {
+			if w == code {
+				return true
+			}
+		}
+	case []any:
+		for _, w := range ws {
+			if s, ok := w.(string); ok && s == code {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func dnsWarningsAdvice(d map[string]any) string {
+	var parts []string
+	if hasDNSWarning(d, "dot_hostname_loop") {
+		parts = append(parts, "Адрес сервера имён указан именем и пытается определиться сам через себя — добавьте серверы по IP-адресу.")
+	}
+	if hasDNSWarning(d, "plain_udp_only") {
+		parts = append(parts, "Все серверы имён настроены без шифрования — переведите их на защищённый режим (DoH).")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " " + strings.Join(parts, " ")
+}
+
+func dnsRuAdvise(d map[string]any) string {
+	if hasDNSWarning(d, "single_ru_hostname_upstream") {
+		return dnsRuAdvice + " Для русских сайтов задан один сервер имён по доменному имени — добавьте второй запасной сервер по IP-адресу."
+	}
+	return dnsRuAdvice
 }
 
 func adviseTunnel(d map[string]any, ns []NeighborSummary) string {
 	age, hasAge := intOrZero(d, "handshake_age_sec")
-	conflict, hasConflict := boolOrFalse(d, "address_conflict")
-	if (hasConflict && conflict) || strOrEmpty(d, "failure_kind") == "address_conflict" {
+	if unsupported, _ := boolOrFalse(d, "kernel_backend_unsupported"); unsupported {
+		return "После обновления прошивки этот тип VPN-туннеля больше не поддерживается роутером — пересоздайте или замените его в приложении, роутер сам выберет рабочий режим."
+	}
+	if conflict, hasConflict := boolOrFalse(d, "address_conflict"); (hasConflict && conflict) || strOrEmpty(d, "failure_kind") == "address_conflict" {
 		return "У этого VPN-туннеля адрес совпал с адресом другого VPN-туннеля — сам он не поднимется. Нажмите «Починить» в приложении: оно перевыпустит настройки VPN-туннеля заново."
 	}
 	if tunnelProbeOnly(d) {

@@ -54,11 +54,9 @@ retention:
   vacuum_interval: 168h
   wal_checkpoint_every: 1h
 
-# Amnezia Premium cabinet helper. vpn:// keys are added in the mini app
-# (router -> Tunnels -> New VPN tunnel) and stored outside state.db, encrypted with revive.key.
-# The backup archive carries the encrypted store, but NOT revive.key itself:
-# keep a copy of /etc/wg-monitor/revive.key (or wherever revive.key_file
-# points) separately, or the restored secrets are unreadable.
+# Amnezia Premium cabinet helper (disabled since v0.61.3 — kept only for
+# backwards-compatible config parsing and existing sealed store migration).
+# The backup archive carries the encrypted store, but NOT revive.key itself.
 amnezia_premium:
   secrets_path: /var/lib/wg-monitor/amnezia-premium.json
 

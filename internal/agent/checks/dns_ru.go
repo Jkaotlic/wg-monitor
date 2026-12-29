@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -317,6 +318,9 @@ func (c *DNSRu) Run(ctx context.Context, _ Deps) []wire.Check {
 		"router_resolves":  routerResolves,
 		"endpoints_detail": results,
 	}
+	if len(ru) == 1 && isHostnameTarget(epTarget(ru[0])) {
+		details["dns_warnings"] = []string{"single_ru_hostname_upstream"}
+	}
 	switch {
 	case len(ru)-failed-inconclusive > 0:
 		// Хотя бы один ру-апстрим ответил.
@@ -328,6 +332,24 @@ func (c *DNSRu) Run(ctx context.Context, _ Deps) []wire.Check {
 	}
 	return []wire.Check{Fail(DNSRuName, start,
 		fmt.Sprintf("all %d ru upstreams unreachable", len(ru)), details)}
+}
+
+func isHostnameTarget(target string) bool {
+	s := strings.TrimSpace(target)
+	if s == "" {
+		return false
+	}
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		s = h
+	}
+	s = strings.Trim(s, "[]")
+	return s != "" && net.ParseIP(s) == nil
 }
 
 // routerResolves -- отвечает ли dns-proxy роутера СВЕЖИМ ответом. Имя каждый

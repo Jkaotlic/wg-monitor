@@ -1,6 +1,9 @@
 package awgmgr
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // DNSRouteEntry is one element of DNSRoute.Routes — explicit tunnel binding.
 // `Interface` is the fresh kernel iface from /api/routing/tunnels (e.g.
@@ -201,19 +204,99 @@ type autolistStatusEnvelope struct {
 }
 
 // AWGMRouteStatus mirrors /api/firc/status and /api/awgm-route/status .data
-// introduced in awg-manager v2.21.4+ (AWGM Route / firc).
+// introduced in awg-manager v2.21.x+ (AWGM Route / firc).
 type AWGMRouteStatus struct {
-	Installed bool     `json:"installed"`
-	Enabled   bool     `json:"enabled"`
-	Active    bool     `json:"active"`
-	Running   bool     `json:"running"`
-	Mode      string   `json:"mode,omitempty"`
-	Version   string   `json:"version,omitempty"`
-	RuleCount int      `json:"ruleCount,omitempty"`
-	Policies  []string `json:"policies,omitempty"`
+	Installed        bool     `json:"installed"`
+	Enabled          bool     `json:"enabled"`
+	Selected         bool     `json:"selected"`
+	Active           bool     `json:"active"`
+	Running          bool     `json:"running"`
+	Mode             string   `json:"mode,omitempty"`
+	Version          string   `json:"version,omitempty"`
+	RuleCount        int      `json:"ruleCount,omitempty"`
+	GroupsCount      int      `json:"groupsCount,omitempty"`
+	DNSProxyEndpoint string   `json:"dnsProxyEndpoint,omitempty"`
+	Policies         []string `json:"policies,omitempty"`
+}
+
+// IsEnabled reports whether AWGM Route (firc) is enabled or selected as the
+// router's active routing engine.
+func (s *AWGMRouteStatus) IsEnabled() bool {
+	return s != nil && (s.Enabled || s.Selected)
 }
 
 // IsActive reports whether AWGM Route (firc) is actively routing traffic.
 func (s *AWGMRouteStatus) IsActive() bool {
 	return s != nil && (s.Active || s.Running)
+}
+
+// EffectiveRuleCount returns ruleCount when reported, otherwise groupsCount
+// from /api/firc/status.
+func (s *AWGMRouteStatus) EffectiveRuleCount() int {
+	if s == nil {
+		return 0
+	}
+	if s.RuleCount > 0 {
+		return s.RuleCount
+	}
+	return s.GroupsCount
+}
+
+// FircGroup mirrors one entry of GET /api/firc/groups .data[].
+type FircGroup struct {
+	ID         string
+	Name       string
+	Interfaces []string
+	Enable     bool
+	Live       bool
+	Active     bool
+}
+
+func (g *FircGroup) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Interface json.RawMessage `json:"interface"`
+		Enable    bool            `json:"enable"`
+		Live      bool            `json:"live"`
+		Active    bool            `json:"active"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	g.ID = raw.ID
+	g.Name = raw.Name
+	g.Enable = raw.Enable
+	g.Live = raw.Live
+	g.Active = raw.Active
+	g.Interfaces = parseFlexInterfaces(raw.Interface)
+	return nil
+}
+
+func parseFlexInterfaces(raw json.RawMessage) []string {
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		return splitInterfaceChain(single)
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		var out []string
+		for _, item := range list {
+			out = append(out, splitInterfaceChain(item)...)
+		}
+		return out
+	}
+	return nil
+}
+
+func splitInterfaceChain(s string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(s, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	}) {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

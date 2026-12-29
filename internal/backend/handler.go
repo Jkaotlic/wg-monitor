@@ -873,6 +873,29 @@ func clearMissingResolverGuardHard(d Deps, userID int64, nickname string, checks
 // когда в настройках роутера нет ру-апстримов.
 const dnsRuCheck = "dns_ru"
 
+// unstickStuckTunnelIDs extracts tunnel_id strings from awgm_unstick details.
+func unstickStuckTunnelIDs(details map[string]any) []string {
+	raw, ok := details["tunnels"].([]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := m["tunnel_id"].(string)
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // clearMissingDNSRuHard закрывает открытую тревогу dns_ru, когда свежий полный
 // отчёт её больше не несёт: ру-апстримы убрали из настроек роутера (или агент
 // откатили). Иначе напоминания шли бы вечно.
@@ -1377,15 +1400,55 @@ func reportHandler(d Deps) http.HandlerFunc {
 			// (relayParent, не r.Context() -- C6): отвал агента посреди
 			// отчёта не должен рвать отправку тревоги; срок свой, 30 с.
 			if tr.Kind == state.Hard && d.StartLinkRepair != nil {
-				if _, ok := linkrepair.ScenarioFor(c.Name); ok {
+				_, tunnelOK := linkrepair.ScenarioFor(c.Name)
+				_, serviceOK := linkrepair.ServiceScenarioFor(c.Name, c.Details)
+				if tunnelOK || serviceOK {
 					tunnelName, _ := c.Details["tunnel_name"].(string)
 					tr.Next.RepairIntent = &db.RepairIntentSource{ReportAt: ts,
 						ExpiresAt: time.Now().Add(autoRepairIntentLife), AgentVersion: rep.AgentVersion, TunnelName: tunnelName}
 				}
 			}
+			// awgm_unstick (gave_up): escalate autorepair-enabled stuck tunnels
+			// into linkrepair and suppress duplicate Telegram alert when every
+			// stuck tunnel already has an open HARD incident on tunnel_<id>.
+			suppressUnstickAlert := false
+			if c.Name == "awgm_unstick" && c.Status == "fail" {
+				if reason, _ := c.Details["reason"].(string); reason == "gave_up" {
+					stuckIDs := unstickStuckTunnelIDs(c.Details)
+					if len(stuckIDs) > 0 {
+						allAlreadyHard := true
+						for _, tid := range stuckIDs {
+							chkName := miniappTunnelPrefix + tid
+							st, serr := d.DB.State().Get(uid, chkName)
+							if serr != nil || st.CurrentStatus != "hard" || st.HardSince == nil {
+								allAlreadyHard = false
+								continue
+							}
+							if d.StartLinkRepair != nil {
+								if tset, found, gerr := d.DB.TunnelRepairSettings().Get(uid, tid); gerr == nil && found && tset.Enabled {
+									if pend, perr := d.DB.RepairIntents().Pending(uid, chkName, *st.HardSince, time.Now()); perr == nil && !pend {
+										_ = d.DB.RepairIntents().Ensure(uid, chkName, *st.HardSince, db.RepairIntentSource{
+											ReportAt:     ts,
+											ExpiresAt:    time.Now().Add(autoRepairIntentLife),
+											AgentVersion: rep.AgentVersion,
+											TunnelName:   tset.TunnelName,
+										})
+									}
+								}
+							}
+						}
+						if tr.Kind == state.Hard && allAlreadyHard {
+							suppressUnstickAlert = true
+						}
+					}
+				}
+			}
 			deliver, err := d.Dispatcher.Apply(uid, nick, c.Name, tr, c)
 			if err != nil {
 				d.Logger.Warn("dispatch", "check", c.Name, "kind", tr.Kind, "err", err)
+			}
+			if suppressUnstickAlert {
+				deliver = nil
 			}
 			// VPN-туннель ожил сам -- стоп автопочинки после провала снимается
 			// (D1): иначе однажды не починенный туннель не чинился бы больше

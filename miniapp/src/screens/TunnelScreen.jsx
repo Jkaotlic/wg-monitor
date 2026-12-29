@@ -266,7 +266,17 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
   // Слово awg-manager (v0.65) -- из проекции проверки (events.tunnels), не из
   // снимка с вердиктом: здесь же «Состояние» говорит слово бота, и обе строки
   // рядом показывают расхождение. Пояснение -- задержка или причина.
-  const awgm = awgmBadge((eventTunnels ?? []).find((x) => x?.tunnel_id === card?.id), freshnessOptions)
+  const evTun = (eventTunnels ?? []).find((x) => x?.tunnel_id === card?.id)
+  const awgm = awgmBadge(evTun, freshnessOptions)
+  const engineLabel = (() => {
+    const parts = []
+    if (evTun?.backend) parts.push(evTun.backend)
+    if (evTun?.awg_version) {
+      const v = String(evTun.awg_version).trim()
+      parts.push(/^awg/i.test(v) ? v : `AWG ${v}`)
+    }
+    return parts.join(' · ')
+  })()
 
   const meta = (snapshot?.tunnels ?? []).find((x) => x.id === card?.id)
   const tunnelRunning = meta ? Boolean(meta.enabled) && (!meta.status || meta.status === 'running') : true
@@ -280,6 +290,12 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
         <div class="card card-rows">
           <DataRow title="Состояние" code={card.id} value={fresh ? card.stateLabel : outcome?.done ? 'удалён с роутера' : 'нет в снимке роутера'} />
           {fresh && awgm && <DataRow title="awg-manager" value={awgm.label} valueSub={awgm.note || undefined} valueTone={awgmToneClass(awgm.tone)} />}
+          {fresh && engineLabel && <DataRow title="Движок" value={engineLabel} />}
+          {fresh && evTun?.kernel_backend_unsupported && (
+            <p class="hint" role="note">
+              После обновления прошивки этот тип VPN-туннеля больше не поддерживается роутером — пересоздайте или замените его в приложении, роутер сам выберет рабочий режим.
+            </p>
+          )}
           {/* Пропавший из снимка VPN-туннель: прежние интерфейс и правила
               были бы вчерашней картиной. */}
           {fresh && <DataRow title="Интерфейс" value={card.iface || 'роутер не сообщил'} />}

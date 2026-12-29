@@ -410,6 +410,7 @@ CREATE TABLE IF NOT EXISTS awgm_unstick_events (
     steps       TEXT    NOT NULL DEFAULT '',
     result      TEXT    NOT NULL,
     to_status   TEXT    NOT NULL DEFAULT '',
+    error       TEXT    NOT NULL DEFAULT '',
     at          TEXT    NOT NULL,
     PRIMARY KEY (user_id, event_id)
 );

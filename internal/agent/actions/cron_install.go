@@ -2,8 +2,13 @@ package actions
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // cronInitScript is the init script the Entware `cron` package drops in. Its
@@ -13,20 +18,40 @@ const cronInitScript = "/opt/etc/init.d/S10cron"
 // ensureCronInstalled makes sure the Entware `cron` package (crond +
 // /opt/etc/init.d/S10cron) exists before a managed schedule is written.
 //
-// On a fresh router that package is missing, so editing the root crontab and
-// running `S10cron start` both fail silently and the schedule never fires — the
-// long-standing "the cron scripts don't install cron themselves" gap. Detection
-// and install both go through exec so the agent's per-command timeout applies
-// and tests can fake them.
-//
-// Returns installedNow=true only when this call installed the package (lets the
-// caller surface "cron package installed" in the status it reports back).
+// Returns installedNow=true only when this call installed the package.
 func ensureCronInstalled(ctx context.Context, exec ExecFunc) (installedNow bool, err error) {
+	return ensureCronInstalledLocked(ctx, exec, "")
+}
+
+// ensureCronInstalledLocked acquires lockDir (when non-empty) around
+// `opkg install cron` / `opkg update` so installing cron never races with a
+// concurrent opkg upgrade (AGENT-14).
+func ensureCronInstalledLocked(ctx context.Context, exec ExecFunc, lockDir string) (installedNow bool, err error) {
 	if exec == nil {
 		return false, fmt.Errorf("ensure cron: exec not configured")
 	}
 	if cronPackagePresent(ctx, exec) {
 		return false, nil
+	}
+	if lockDir != "" {
+		if err := os.Mkdir(lockDir, 0o755); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				switch MkdirLockState(lockDir, time.Now(), opkgSharedLockStale) {
+				case LockHeld:
+					return false, fmt.Errorf("install cron package: %w", errOpkgCronBusy)
+				case LockHeldUnknownOwner:
+					return false, fmt.Errorf("install cron package: %w", errOpkgLockUnknownOwner)
+				case LockAbandoned:
+					_ = os.RemoveAll(lockDir)
+				}
+				err = os.Mkdir(lockDir, 0o755)
+			}
+			if err != nil {
+				return false, fmt.Errorf("install cron package: acquire opkg lock: %w", err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(lockDir, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+		defer os.RemoveAll(lockDir)
 	}
 	if _, installErr := exec(ctx, "opkg", "install", "cron"); installErr != nil {
 		// A fresh Entware install often has no package lists yet, so the first

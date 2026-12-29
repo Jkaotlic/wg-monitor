@@ -39,7 +39,6 @@ describe('VPN-туннели → перенос во вкладке «Маршр
   it('кнопка открывает вкладку «Маршруты» с VPN-туннелем для переноса; id в адрес не пишется', async () => {
     const sent = []
     const root = await draw(<TabBody nav={base} dispatch={(a) => sent.push(a)} routers={ROUTERS} isAdmin={false} />)
-    expect(mocks.props.tunnels.routesOpen).toBe(false)
     mocks.props.tunnels.onOpenRebind('nwg1')
     const params = { rebindFrom: 'nwg1', returnTo: 'tunnel', returnParams: { tunnelID: 'nwg1' } }
     expect(sent).toEqual([{ type: 'overlay', overlay: 'routes', params }])

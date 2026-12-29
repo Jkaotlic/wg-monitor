@@ -42,7 +42,7 @@ func TestTallyRouteCounts_ExplicitAndFallThrough(t *testing.T) {
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -135,7 +135,7 @@ func TestTallyRouteCounts_ExplicitRouteUsesTunnelIDWhenInterfaceMissing(t *testi
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -187,7 +187,7 @@ func TestTunnelsCheck_UnusedTunnelWithPingCheckDisabledDoesNotFailOnNoHandshake(
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -235,7 +235,7 @@ func TestTunnelsCheck_DoesNotSuppressFailureWhenRouteListsUnreadable(t *testing.
 			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":""}}}`))
 		case "/api/monitoring/matrix":
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -288,7 +288,7 @@ func TestTunnelsCheck_EmitsRouteCountsInDetails(t *testing.T) {
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -404,7 +404,7 @@ func TestTunnelsCheck_PingCheckDisabledDoesNotFailLiveTunnel(t *testing.T) {
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -444,7 +444,7 @@ func TestTunnelsCheck_FutureHandshakeDoesNotReportOK(t *testing.T) {
 		case "/api/monitoring/matrix":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -491,7 +491,7 @@ func TestTallyRouteCounts_CreditsAuthoritativeDefaultFromRouteTag(t *testing.T) 
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -536,7 +536,7 @@ func TestTunnelsCheck_RouteTagCreditsRealDefaultNotFirstListed(t *testing.T) {
 		case "/api/monitoring/matrix", "/api/routing/access-policies", "/api/routing/policy-interfaces":
 			// Роутер до 2.18: эндпоинта нет. Проверка обязана это пережить.
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -666,7 +666,7 @@ func matrixStub(t *testing.T, withMatrix bool, stamp string) *httptest.Server {
 				"tunnels":[{"id":"awg10","name":"line-a","ifaceName":"opkgtun10"}],
 				"cells":[{"targetId":"cc","tunnelId":"awg10","latencyMs":84,"ok":true,"isSelf":true}],
 				"updatedAt":"` + stamp + `"}}`))
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -757,7 +757,7 @@ func TestTunnelsCheck_IdleTunnelAnsweringMatrixIsNotDown(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[
 				{"targetId":"t1","tunnelId":"awg10","latencyMs":84,"ok":true,"ts":"` + now + `"}
 			],"updatedAt":"` + now + `"}}`))
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -815,7 +815,7 @@ func probeStub(t *testing.T, cells string, updatedAt time.Time) *httptest.Server
 		case "/api/monitoring/matrix":
 			ts := updatedAt.UTC().Format(time.RFC3339)
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[` + strings.ReplaceAll(cells, "TS", ts) + `],"updatedAt":"` + ts + `"}}`))
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -922,7 +922,7 @@ func TestTunnelsCheck_DoesNotSuppressDeadTunnelThatCarriesTraffic(t *testing.T) 
 						return
 					}
 					_, _ = w.Write([]byte(`{"success":true,"data":` + tc.clientRoutes + `}`))
-				case "/api/monitoring/matrix", "/api/test/connectivity":
+				case "/api/monitoring/matrix", "/api/test/connectivity", "/api/firc/status", "/api/awgm-route/status":
 					w.WriteHeader(http.StatusNotFound)
 				default:
 					t.Errorf("unexpected path: %s", r.URL.Path)
@@ -1020,7 +1020,7 @@ func probeStubIdleReserve(t *testing.T, cells string) *httptest.Server {
 		case "/api/monitoring/matrix":
 			ts := now.Format(time.RFC3339)
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[` + strings.ReplaceAll(cells, "TS", ts) + `],"updatedAt":"` + ts + `"}}`))
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -1081,7 +1081,7 @@ func TestTunnelsCheck_AllStaleAndProbeSilentStaysFail(t *testing.T) {
 		case "/api/monitoring/matrix":
 			ts := now.Format(time.RFC3339)
 			_, _ = w.Write([]byte(`{"success":true,"data":{"cells":[{"targetId":"t1","tunnelId":"awg10","ok":false,"ts":"` + ts + `"},{"targetId":"t1","tunnelId":"awg11","ok":false,"ts":"` + ts + `"}],"updatedAt":"` + ts + `"}}`))
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:
@@ -1138,7 +1138,7 @@ func TestTunnelsCheck_PolicyRulesCreditedToLiveLink(t *testing.T) {
 			_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"OpkgTun10","label":"reserve","up":true},{"name":"Wireguard2","label":"main","up":true}]}`))
 		case "/api/monitoring/matrix":
 			w.WriteHeader(http.StatusNotFound)
-		case "/api/test/connectivity", "/api/client-routes":
+		case "/api/test/connectivity", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			// Сборка без проверки связи / client-routes (404): на вердикт не влияет.
 			w.WriteHeader(http.StatusNotFound)
 		default:

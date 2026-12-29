@@ -440,7 +440,12 @@ func miniappTunnelImportHandler(d Deps, previews *miniappImportPreviews, questio
 				return
 			}
 			if pendingEntry.state == miniappImportAnalyzing {
-				writeMiniappTunnelError(w, http.StatusConflict, "analysis_pending")
+				writeMiniappCabinetJSON(w, http.StatusConflict, map[string]any{
+					"code":    "analysis_pending",
+					"error":   "analysis_pending",
+					"message": miniappTunnelErrorText("analysis_pending"),
+					"token":   pendingToken,
+				})
 				return
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/agent/keenetic"
@@ -44,6 +45,7 @@ type OpkgRunner struct {
 	// операций (AGENT-14): два opkg разом ломают базу пакетов. Пусто -- не
 	// брать (тесты); сборка агента ставит OpkgCronSharedLockDir.
 	SharedLockDir string
+	mu            sync.Mutex
 	sharedHeld    bool
 }
 
@@ -196,6 +198,18 @@ func (o *OpkgRunner) smartUpgrade(ctx context.Context, selection []string) (stat
 		}
 	}
 
+	// hrweb.conf is NOT an opkg conffile — upgrading hrweb silently resets it.
+	hrwebBakNote := ""
+	if slices.Contains(pkgs, "hrweb") {
+		const hrwebConf = "/opt/etc/HydraRoute/hrweb.conf"
+		const hrwebBak = "/opt/etc/HydraRoute/hrweb.conf.wgmon-bak"
+		if body, rerr := os.ReadFile(hrwebConf); rerr == nil {
+			if werr := writeFileAtomic(hrwebBak, body, 0o600); werr == nil {
+				hrwebBakNote = "Копия hrweb.conf сохранена в " + hrwebBak + "."
+			}
+		}
+	}
+
 	// AGENT-14: установка отвязана от срока команды -- SIGKILL посреди
 	// распаковки оставляет пакеты сломанными. Свой потолок у неё есть.
 	upCtx, cancelUp := context.WithTimeout(context.WithoutCancel(ctx), opkgUpgradeHardCap)
@@ -238,6 +252,9 @@ func (o *OpkgRunner) smartUpgrade(ctx context.Context, selection []string) (stat
 		strings.TrimSpace(string(upgradeOut)),
 	)
 	out = appendFailedFeedsBlock(out, upd.failedFeeds)
+	if hrwebBakNote != "" {
+		out = hrwebBakNote + "\n" + out
+	}
 	payload.Output = out
 	return "ok", out, payload
 }
@@ -293,9 +310,10 @@ func parseDfOptOutput(out []byte) (free, total int64, err error) {
 	return free, total, nil
 }
 
-// estimateInstallSizeKB sums Installed-Size: from `opkg info <pkg>` for
-// every upgradable package. Best-effort — any per-pkg failure is silently
-// skipped (the 10% headroom margin in SmartUpgrade absorbs underestimates).
+// estimateInstallSizeKB sums the candidate (or single) block's Installed-Size
+// plus download Size from `opkg info <pkg>` for every upgradable package.
+// Best-effort — any per-pkg failure is silently skipped (the 10% headroom
+// margin in SmartUpgrade absorbs underestimates).
 func (o *OpkgRunner) estimateInstallSizeKB(ctx context.Context, pkgs []string) int64 {
 	var totalKB int64
 	for _, p := range pkgs {
@@ -303,17 +321,42 @@ func (o *OpkgRunner) estimateInstallSizeKB(ctx context.Context, pkgs []string) i
 		if err != nil {
 			continue
 		}
-		for _, line := range strings.Split(string(out), "\n") {
-			v, ok := strings.CutPrefix(line, "Installed-Size:")
-			if !ok {
-				continue
-			}
-			bytes, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-			totalKB += bytes / 1024
-			break
-		}
+		totalKB += estimatePkgInfoBytes(string(out)) / 1024
 	}
 	return totalKB
+}
+
+func estimatePkgInfoBytes(info string) int64 {
+	var fallbackBytes, candidateBytes int64
+	for _, block := range strings.Split(strings.ReplaceAll(info, "\r\n", "\n"), "\n\n") {
+		var installedSize, pkgSize int64
+		status := ""
+		for _, line := range strings.Split(block, "\n") {
+			if v, ok := strings.CutPrefix(line, "Installed-Size:"); ok {
+				installedSize, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			} else if v, ok := strings.CutPrefix(line, "Size:"); ok {
+				pkgSize, _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			} else if v, ok := strings.CutPrefix(line, "Status:"); ok {
+				status = strings.TrimSpace(v)
+			}
+		}
+		sum := installedSize + pkgSize
+		if sum <= 0 {
+			continue
+		}
+		if fallbackBytes == 0 {
+			fallbackBytes = sum
+		}
+		if status == "" || strings.Contains(status, "not-installed") || !strings.HasSuffix(status, " installed") {
+			if sum > candidateBytes {
+				candidateBytes = sum
+			}
+		}
+	}
+	if candidateBytes > 0 {
+		return candidateBytes
+	}
+	return fallbackBytes
 }
 
 // parseUpgradablePkgs extracts package names from `opkg list-upgradable`
@@ -709,7 +752,9 @@ func (o *OpkgRunner) takeSharedLock() error {
 		return err
 	}
 	_ = os.WriteFile(filepath.Join(o.SharedLockDir, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
+	o.mu.Lock()
 	o.sharedHeld = true
+	o.mu.Unlock()
 	return nil
 }
 
@@ -727,10 +772,13 @@ func opkgLockOwner(dir string) (pid int, alive bool) {
 }
 
 func (o *OpkgRunner) releaseSharedLock() {
-	if !o.sharedHeld {
+	o.mu.Lock()
+	held := o.sharedHeld
+	o.sharedHeld = false
+	o.mu.Unlock()
+	if !held {
 		return
 	}
-	o.sharedHeld = false
 	_ = os.RemoveAll(o.SharedLockDir)
 }
 

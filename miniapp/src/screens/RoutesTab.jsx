@@ -80,13 +80,18 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
   // Роль -- для кнопок HydraRoute Neo: запуск и остановка у владельца и админа,
   // перезапуск -- тем же кругом, что в Настройках.
   const [role, setRole] = useState('')
+  const [agentVersion, setAgentVersion] = useState('')
   const [selectingSource, setSelectingSource] = useState(false)
   useEffect(() => {
     setRole('')
+    setAgentVersion('')
     let alive = true
     fetchRouterSettings(routerID)
       .then((s) => {
-        if (alive) setRole(s?.role ?? '')
+        if (alive) {
+          setRole(s?.role ?? '')
+          setAgentVersion(s?.agent_version ?? '')
+        }
       })
       .catch(() => {})
     return () => {
@@ -598,7 +603,7 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
                         Убрать
                       </button>
                     )}
-                    {canMutate && canMigrateRule(r, snapshot) && (
+                    {canMutate && canMigrateRule(r, snapshot, agentVersion) && (
                       <button
                         type="button"
                         class="btn btn-ghost btn-row"
@@ -733,7 +738,21 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
         )}
 
         <HeadingGroup>
-          <HrneoBlock routerID={routerID} asleep={asleep} snapshot={snapshot} role={role} openSheet={openSheet} onChanged={refresh} />
+          {(snapshot?.awgm_route?.active || snapshot?.awgm_route?.enabled) ? (
+            <div class="card card-rows" style="margin-top:12px">
+              <p class="traffic-title">AWGM Route (firc)</p>
+              <p class="traffic-detail">
+                {[
+                  snapshot.awgm_route.active ? 'активен' : 'включён, но не активен',
+                  snapshot.awgm_route.mode ? `режим: ${snapshot.awgm_route.mode}` : '',
+                  snapshot.awgm_route.version ? `версия: ${snapshot.awgm_route.version}` : '',
+                  Number.isFinite(snapshot.awgm_route.rule_count) ? `правил: ${snapshot.awgm_route.rule_count}` : '',
+                ].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+          ) : (snapshot?.singbox_router?.active || snapshot?.singbox_router?.enabled) ? null : (
+            <HrneoBlock routerID={routerID} asleep={asleep} snapshot={snapshot} role={role} openSheet={openSheet} onChanged={refresh} />
+          )}
         </HeadingGroup>
       </details>
 
@@ -767,6 +786,7 @@ export function RoutesTab({ routerID, asleep, openSheet, rebindFrom = '', layer 
           routerID={routerID}
           asleep={asleep}
           snapshot={shown}
+          agentVersion={agentVersion}
           openSheet={openSheet}
           onClose={closeLayer}
           onApplied={refresh}

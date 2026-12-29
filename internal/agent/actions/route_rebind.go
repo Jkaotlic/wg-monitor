@@ -282,7 +282,7 @@ func hrPoliciesWithOwnChain(ctx context.Context, c *awgmgr.Client) (map[string]b
 }
 
 func isMovableHRNeoFallthrough(r awgmgr.DNSRoute) bool {
-	if r.Routes != nil || !isHydraRouteBackend(r) || strings.TrimSpace(r.HRPolicyName) == "" {
+	if len(r.Routes) > 0 || !isHydraRouteBackend(r) || strings.TrimSpace(r.HRPolicyName) == "" {
 		return false
 	}
 	return !isDirectProviderHRNeoPolicy(r)

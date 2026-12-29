@@ -131,7 +131,7 @@ func confirmSuspectTunnels(ctx context.Context, checks []wire.Check, tunnels []a
 			checks[i].Details["error"] = reason
 		}
 		classifyTunnelFailure(&checks[i])
-		if !confirmationCanResolve(checks[i]) {
+		if !confirmationCanResolveForTunnel(checks[i], tu) {
 			continue
 		}
 		wg.Add(1)
@@ -177,11 +177,28 @@ func allProbeReasons(results []TunnelProbeResult, reason string) bool {
 }
 
 func confirmationCanResolve(c wire.Check) bool {
+	return confirmationCanResolveForTunnel(c, awgmgr.Tunnel{})
+}
+
+func isNativeWGTunnel(tu awgmgr.Tunnel) bool {
+	return strings.EqualFold(strings.TrimSpace(tu.Backend), "nativewg") ||
+		strings.EqualFold(strings.TrimSpace(tu.BackendType), "nativewg")
+}
+
+// confirmationCanResolveForTunnel allows independent HTTPS confirmation to
+// resolve a false NDMS ping-check failure on KeeneticOS 5.2.x nativewg tunnels
+// (where NDMS ping-check can report status=fail/successcount=0 while data flows).
+func confirmationCanResolveForTunnel(c wire.Check, tu awgmgr.Tunnel) bool {
 	reason, _ := c.Details["error"].(string)
+	allowNativeWGPing := isNativeWGTunnel(tu)
 	for _, r := range strings.Split(reason, "; ") {
-		if r != probeFailedReason && !strings.HasPrefix(r, "handshake stale") && r != "no handshake ever" {
-			return false
+		if r == probeFailedReason || strings.HasPrefix(r, "handshake stale") || r == "no handshake ever" {
+			continue
 		}
+		if allowNativeWGPing && strings.HasPrefix(r, "pingCheck=") {
+			continue
+		}
+		return false
 	}
 	return reason != ""
 }
@@ -223,18 +240,23 @@ func applyTunnelConfirmation(c *wire.Check, tu awgmgr.Tunnel, results []TunnelPr
 		state = "unreachable"
 	}
 	c.Details["tunnel_confirmation"] = state
-	if !confirmationCanResolve(*c) {
+	if !confirmationCanResolveForTunnel(*c, tu) {
 		return
 	}
 	switch state {
 	case "reachable":
+		origErr, _ := c.Details["error"].(string)
 		c.Status = "ok"
 		delete(c.Details, "error")
 		delete(c.Details, "unverified")
 		delete(c.Details, "unverified_reason")
 		delete(c.Details, "unverified_problems")
 		c.Details["failure_kind"] = "probe_target"
-		c.Details["note"] = "независимая HTTPS-проверка через VPN-туннель прошла; отказ контрольной пробы не подтверждает обрыв"
+		if isNativeWGTunnel(tu) && strings.Contains(origErr, "pingCheck=") {
+			c.Details["note"] = "независимая HTTPS-проверка через NativeWG-туннель прошла; отказ NDMS ping-check не подтверждает обрыв"
+		} else {
+			c.Details["note"] = "независимая HTTPS-проверка через VPN-туннель прошла; отказ контрольной пробы не подтверждает обрыв"
+		}
 	case "unreachable":
 		delete(c.Details, "unverified")
 		delete(c.Details, "unverified_reason")

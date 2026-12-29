@@ -863,9 +863,45 @@ func TestMiniappRolloutToleratesSingleSoftNetworkFlapAndRecordsPauseDetail(t *te
 	if err := d.Events().Insert(canaryID, "bypass_leak", "fail", `{}`, eventTS.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	got2, err := engine.Tick(job2.ID)
+	// Disabled bypass_leak (default) must NOT pause the rollout.
+	gotQuiet, err := engine.Tick(job2.ID)
+	if err != nil || gotQuiet.State == "paused" {
+		t.Fatalf("disabled bypass_leak fail must not pause rollout: got=%+v err=%v", gotQuiet, err)
+	}
+	// When bypass_leak alerts are enabled, a single fail MUST pause immediately.
+	engineEnabled, ok := miniappRolloutEngine(Deps{
+		DB: d, CommandSink: sink, PublicBaseURL: "https://backend.example.com",
+		AlertPolicy: AlertPolicy{BypassLeakEnabled: true},
+	}, context.Background(), 999)
+	if !ok {
+		t.Fatal("miniappRolloutEngine returned !ok")
+	}
+	got2, err := engineEnabled.Tick(job2.ID)
 	if err != nil || got2.State != "paused" || got2.PauseReason != "failed_post_update_check" ||
 		got2.PauseRouter != "router-owned" || got2.PauseCheck != "bypass_leak" {
 		t.Fatalf("single bypass_leak fail: got=%+v err=%v", got2, err)
+	}
+
+	// Pre-existing HARD incident (HardSince < queuedAt) must NOT pause rollout.
+	job3, err := engine.CreateWithCanaries("v0.70.5", 999, []int64{canaryID, fleetID}, 1, got2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Tick(job3.ID); err != nil {
+		t.Fatal(err)
+	}
+	oldHard := now.Add(-10 * time.Minute)
+	if err := d.Events().Insert(canaryID, "bypass_leak", "ok", `{}`, eventTS.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Events().Insert(canaryID, "dns", "fail", `{}`, eventTS.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.State().Save(canaryID, "dns", db.IncidentState{ConsecutiveFails: 5, CurrentStatus: "hard", HardSince: &oldHard}); err != nil {
+		t.Fatal(err)
+	}
+	got3, err := engine.Tick(job3.ID)
+	if err != nil || got3.State == "paused" {
+		t.Fatalf("pre-existing HARD incident paused rollout: got=%+v err=%v", got3, err)
 	}
 }

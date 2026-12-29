@@ -88,16 +88,21 @@ server 192.168.1.1 -bootstrap-dns -exclude-default-group
 		t.Fatalf("ParseConfig error: %v", err)
 	}
 
-	var globals, ruEps int
-	var hasGoogleRU, hasYandexRU, hasCloudflareGlobal, hasBootstrap bool
+	var globals, vpnBound, ruEps int
+	var hasGoogleRU, hasYandexRU, hasCloudflareGlobal, hasVPNCloudflare, hasBootstrap bool
 	for _, ep := range parsed.Endpoints {
 		if ep.Host == "192.168.1.1" {
 			hasBootstrap = true
 		}
-		if ep.Zone == "" {
+		if ep.Zone == "" && ep.NDMSName == "" {
 			globals++
 			if ep.Type == "dot" && ep.SNI == "cloudflare-dns.com" {
 				hasCloudflareGlobal = true
+			}
+		} else if ep.Zone == "" && ep.NDMSName != "" {
+			vpnBound++
+			if ep.Type == "doh" && ep.URL == "https://cloudflare-dns.com/dns-query" && ep.NDMSName == "nwg0" {
+				hasVPNCloudflare = true
 			}
 		} else if ep.Zone == "ru" {
 			ruEps++
@@ -114,6 +119,9 @@ server 192.168.1.1 -bootstrap-dns -exclude-default-group
 	}
 	if globals != 2 || !hasCloudflareGlobal {
 		t.Fatalf("globals = %d (want 2 Cloudflare DoT), endpoints=%+v", globals, parsed.Endpoints)
+	}
+	if vpnBound != 1 || !hasVPNCloudflare {
+		t.Fatalf("vpnBound = %d (want 1 VPN-bound Cloudflare DoH), endpoints=%+v", vpnBound, parsed.Endpoints)
 	}
 	if ruEps != 3 || !hasYandexRU || !hasGoogleRU {
 		t.Fatalf("ruEps = %d (want 3: Yandex DoT + Yandex plain + Google DoH), endpoints=%+v", ruEps, parsed.Endpoints)
@@ -183,8 +191,14 @@ nameserver /openai.com/g1
 	if err != nil {
 		t.Fatalf("ParseConfig: %v", err)
 	}
-	if len(parsed.Endpoints) != 1 || parsed.Endpoints[0].URL != "https://dns.yandex.ru/dns-query" {
-		t.Fatalf("endpoints = %+v, want only default Yandex DoH without bootstrap servers", parsed.Endpoints)
+	if len(parsed.Endpoints) != 2 ||
+		parsed.Endpoints[0].URL != "https://dns.yandex.ru/dns-query" ||
+		parsed.Endpoints[1].URL != "https://cloudflare-dns.com/dns-query" ||
+		parsed.Endpoints[1].NDMSName != "nwg4" {
+		t.Fatalf("endpoints = %+v, want default Yandex DoH + VPN-bound g1 DoH without bootstrap servers", parsed.Endpoints)
+	}
+	if !slices.Contains(parsed.Warnings, "foreign_plain_bootstrap") {
+		t.Fatalf("expected foreign_plain_bootstrap warning, got %+v", parsed.Warnings)
 	}
 	if len(parsed.Groups) != 1 {
 		t.Fatalf("groups = %+v, want 1 group (g1)", parsed.Groups)
@@ -192,5 +206,40 @@ nameserver /openai.com/g1
 	g := parsed.Groups[0]
 	if g.Name != "g1" || g.Interface != "nwg4" || g.Transport != "doh" || g.Domains != 1 || !slices.Equal(g.Providers, []string{"cloudflare"}) {
 		t.Fatalf("group = %+v, want g1 over nwg4", g)
+	}
+}
+
+func TestParseConfigHRNeoTargetMultiIfaceAndWarnings(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "hrdns.conf")
+	if err := os.WriteFile(conf, []byte(`
+force-qtype-SOA 65
+rr-ttl-max 60
+server 8.8.8.8 -bootstrap-dns
+server-https https://dns.adguard-dns.com/dns-query
+server-https https://1.1.1.1/dns-query -e -g r1 -if nwg1
+server-https https://8.8.8.8/dns-query -e -g r1 -if nwg0
+hrneo-target HydraRoute r1
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := (&Detector{ConfigPath: conf}).ParseConfig()
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if len(parsed.Groups) != 1 {
+		t.Fatalf("groups = %+v, want 1", parsed.Groups)
+	}
+	g := parsed.Groups[0]
+	if g.HRNeoTarget != "HydraRoute" {
+		t.Fatalf("HRNeoTarget = %q, want HydraRoute", g.HRNeoTarget)
+	}
+	if !slices.Equal(g.Interfaces, []string{"nwg0", "nwg1"}) {
+		t.Fatalf("Interfaces = %+v, want [nwg0 nwg1]", g.Interfaces)
+	}
+	for _, want := range []string{"adguard_upstream", "force_qtype_soa_65", "foreign_plain_bootstrap", "rr_ttl_max_low"} {
+		if !slices.Contains(parsed.Warnings, want) {
+			t.Fatalf("missing warning %q in %+v", want, parsed.Warnings)
+		}
 	}
 }

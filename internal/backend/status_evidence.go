@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/Jkaotlic/wg-monitor/internal/backend/db"
@@ -46,7 +47,7 @@ func deriveStatusEvidence(tunnels []miniappTunnel, traffic miniappTraffic, now t
 		return base
 	}
 
-	base.AffectedRoutes = carrier.RoutesDNS + carrier.RoutesStatic
+	base.AffectedRoutes = carrier.RoutesDNS + carrier.RoutesStatic + carrier.RoutesClient
 	base.Sources = []statusEvidenceSource{
 		{Source: "bot_check", State: carrier.Status, ObservedAt: carrier.TS},
 		{Source: "router", State: carrier.RunState, ObservedAt: carrier.TS},
@@ -125,6 +126,9 @@ func deriveStatusEvidenceFromChecks(tunnels []miniappTunnel, traffic miniappTraf
 		if !ok || row.TS.IsZero() {
 			base.State, base.ReasonCode, base.Confidence = "unknown", "routing_evidence_missing", "none"
 			return base
+		}
+		if base.AffectedRoutes == 0 {
+			base.AffectedRoutes = policyAffectedRoutes(row.DetailsJSON, traffic.CarrierTunnelID)
 		}
 		observed := row.TS.UTC()
 		base.Sources = append(base.Sources, statusEvidenceSource{Source: "hydraroute", State: row.Status, ObservedAt: observed.Format(time.RFC3339)})
@@ -228,4 +232,26 @@ func awgmEvidenceState(t *miniappTunnel) string {
 		return "unverified"
 	}
 	return "unknown"
+}
+
+func policyAffectedRoutes(detailsJSON, carrierTunnelID string) int {
+	if carrierTunnelID == "" || detailsJSON == "" {
+		return 0
+	}
+	var hd struct {
+		Policies []struct {
+			ActiveTunnelID string `json:"active_tunnel_id"`
+			DNS            int    `json:"dns"`
+		} `json:"policies"`
+	}
+	if json.Unmarshal([]byte(detailsJSON), &hd) != nil {
+		return 0
+	}
+	total := 0
+	for _, pol := range hd.Policies {
+		if pol.ActiveTunnelID == carrierTunnelID {
+			total += pol.DNS
+		}
+	}
+	return total
 }

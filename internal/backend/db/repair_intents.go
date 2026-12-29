@@ -89,3 +89,17 @@ func (r *RepairIntentsRepo) Delete(userID int64, checkName string) error {
 	_, err := r.d.db.Exec(`DELETE FROM repair_intents WHERE user_id=? AND check_name=?`, userID, checkName)
 	return err
 }
+
+// Ensure queues a repair intent for an existing hard incident (e.g. escalated
+// from awgm_unstick gave_up) if no newer intent already exists for that incident.
+func (r *RepairIntentsRepo) Ensure(userID int64, check string, hardSince time.Time, src RepairIntentSource) error {
+	tx, err := r.d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := insertRepairIntent(tx, userID, check, hardSince, src); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

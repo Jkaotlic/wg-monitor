@@ -154,14 +154,19 @@ func main() {
 	// newReviveService) отрабатывает синхронно, ДО того как Deps.Revive
 	// вообще станет виден HTTP-обработчикам ниже (carry #5).
 	reviveSvc := newReviveService(ctx, cfg, d, provisionDeps, tgClient, logger)
+	autoReviveDone := make(chan struct{})
 	if reviveSvc != nil {
 		go reviveSvc.Run(ctx)
 		// Авто-оживление давно не обновлявшихся (v0.45): по сохранённому
 		// паролю root, рядом с воркером оживления.
-		go backend.RunAutoRevive(ctx, backend.AutoReviveDeps{
-			DB: d, Revive: reviveSvc, CommandSink: cmdQueue, Logger: logger.With("component", "auto-revive"),
-		})
+		go func() {
+			defer close(autoReviveDone)
+			backend.RunAutoRevive(ctx, backend.AutoReviveDeps{
+				DB: d, Revive: reviveSvc, CommandSink: cmdQueue, Logger: logger.With("component", "auto-revive"),
+			})
+		}()
 	} else {
+		close(autoReviveDone)
 		// Fix round 1, Important #2 (мандатное ревью): без ключа Service.Run
 		// никогда не пройдёт по базе, и просроченные секреты лежали бы в
 		// revive_secrets вечно -- решение оператора «затем стирается»
@@ -188,7 +193,11 @@ func main() {
 		defer close(telegramDeliveryDone)
 		core.Repairs.RunDelivery(ctx)
 	}()
-	go backend.RunRolloutWorker(ctx, muxDeps, 15*time.Second)
+	rolloutWorkerDone := make(chan struct{})
+	go func() {
+		defer close(rolloutWorkerDone)
+		backend.RunRolloutWorker(ctx, muxDeps, 15*time.Second)
+	}()
 	repairWorkerDone := make(chan struct{})
 	go func() {
 		defer close(repairWorkerDone)
@@ -335,13 +344,17 @@ func main() {
 	// Тревога админу в личку о бэкапе: давно не делался, прогон кончился
 	// ошибкой, проверка восстановления не прошла; не чаще раза в сутки на
 	// причину и одно «снова в порядке». Состояние -- в tg_state.
-	go backend.NewBackupAlerter(backend.BackupAlertConfig{
-		StatusPath:  backup.StatusPath(cfg.DBPath),
-		KV:          d.KV(),
-		Sender:      tgClient,
-		AdminUserID: cfg.Telegram.AdminUserID,
-		StartedAt:   time.Now(),
-	}).Run(ctx)
+	backupAlerterDone := make(chan struct{})
+	go func() {
+		defer close(backupAlerterDone)
+		backend.NewBackupAlerter(backend.BackupAlertConfig{
+			StatusPath:  backup.StatusPath(cfg.DBPath),
+			KV:          d.KV(),
+			Sender:      tgClient,
+			AdminUserID: cfg.Telegram.AdminUserID,
+			StartedAt:   time.Now(),
+		}).Run(ctx)
+	}()
 
 	// Суточный опрос версий. Обычный отчёт приносит панель, прошивку,
 	// KeeneticOS и модуль ядра бесплатно, но про версию HydraRoute Neo и про
@@ -350,7 +363,11 @@ func main() {
 	// молчащим команду не ставит (у неё TTL, а мобильный роутер спит) и в
 	// GitHub не ходит ни разу -- сравнение живёт в общем upCache.
 	updPoller := updatespoll.NewPoller(d, cmdQueue, updatespoll.Config{})
-	go updPoller.Run(ctx)
+	updPollerDone := make(chan struct{})
+	go func() {
+		defer close(updPollerDone)
+		updPoller.Run(ctx)
+	}()
 
 	go func() {
 		logger.Info("backend listening", "addr", cfg.Listen, "version", Version)
@@ -388,6 +405,10 @@ func main() {
 	// ждут, а потеря записи стоила бы возврата.
 	waits = append(waits, shutdownWait{name: "увод трафика", wait: core.LinkRepair.WaitMoves})
 	waits = append(waits, shutdownWait{name: "очередь автопочинки", wait: func() { <-repairWorkerDone }})
+	waits = append(waits, shutdownWait{name: "rollout worker", wait: func() { <-rolloutWorkerDone }})
+	waits = append(waits, shutdownWait{name: "auto-revive", wait: func() { <-autoReviveDone }})
+	waits = append(waits, shutdownWait{name: "backup alerter", wait: func() { <-backupAlerterDone }})
+	waits = append(waits, shutdownWait{name: "updates poller", wait: func() { <-updPollerDone }})
 	if maintPoller != nil {
 		waits = append(waits, shutdownWait{name: "maintnotify", wait: maintPoller.WaitForExit})
 	}

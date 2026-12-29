@@ -46,7 +46,7 @@ func (m *OpkgCronManager) Install(ctx context.Context, schedule string) (wire.Op
 	if free < m.minFreeKB() {
 		return wire.OpkgCronStatus{}, fmt.Errorf("not enough free space on /opt: free %d KB, need at least %d KB", free, m.minFreeKB())
 	}
-	cronInstalledNow, err := ensureCronInstalled(ctx, m.exec)
+	cronInstalledNow, err := ensureCronInstalledLocked(ctx, m.exec, OpkgCronSharedLockDir)
 	if err != nil {
 		return wire.OpkgCronStatus{}, err
 	}
@@ -293,14 +293,14 @@ func parseOpkgCronLogTail(tail string) (lastRun, lastStatus string) {
 		}
 		lower := strings.ToLower(line)
 		switch {
+		case strings.Contains(lower, "failed") || strings.Contains(lower, "error") || strings.Contains(lower, "not ok"):
+			lastStatus = "err"
 		case strings.Contains(lower, "status=checked"):
 			lastStatus = "checked"
-		case strings.Contains(lower, "status=ok") || strings.HasSuffix(lower, " ok") || strings.Contains(lower, " ok"):
+		case strings.Contains(lower, "status=ok") || strings.HasSuffix(lower, " ok"):
 			lastStatus = "ok"
 		case strings.Contains(lower, "skipped"):
 			lastStatus = "skipped"
-		case strings.Contains(lower, "failed") || strings.Contains(lower, "error"):
-			lastStatus = "err"
 		default:
 			lastStatus = "unknown"
 		}
@@ -347,7 +347,7 @@ trim_log() {
 }
 
 free_kb() {
-  df -k /opt | awk 'NR==2 {print $4}'
+  df -k /opt | awk 'NR>1 && NF>=4 {print $(NF-2); exit}'
 }
 
 if ! mkdir "$LOCK" 2>/dev/null; then

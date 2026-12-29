@@ -213,6 +213,14 @@ export function routingVerdict(snapshot, traffic, incidents = []) {
         'Для каждого адреса отдельно. Ни правила HydraRoute Neo — движка умной раздельной маршрутизации, ни статические маршруты на этом роутере не действуют: картинка ниже показывает их, но не то, куда реально идёт трафик.',
     }
   }
+  if (snapshot?.awgm_route?.enabled && !snapshot?.awgm_route?.active) {
+    return {
+      mode: 'unknown',
+      partial,
+      title: 'AWGM Route включён, но не активен',
+      detail: 'Режим AWGM Route (firc) выбран на роутере, но служба сейчас не активна. Изменение правил на этом экране заблокировано.',
+    }
+  }
   if (snapshot?.awgm_route?.active || traffic?.mode === 'awgm_route') {
     return {
       mode: 'unknown',

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,6 +31,12 @@ type Deps struct {
 	// UpgradeInProgress -- идёт автообновление пакетов по cron (оно само
 	// перезапускает awg-manager); nil -- не проверять.
 	UpgradeInProgress func() bool
+	// WANReachable -- доступен ли прямой WAN при массовом падении ≥2 туннелей;
+	// nil -- считать доступным.
+	WANReachable func(ctx context.Context) bool
+	// KernelUnavailable -- на OS 5 нет рабочего amneziawg.ko (активен nativewg):
+	// перезапуск kernel-туннелей бесполезен; nil -- считать доступным.
+	KernelUnavailable func(ctx context.Context) bool
 	Logger            *slog.Logger
 }
 
@@ -75,12 +82,13 @@ type track struct {
 }
 
 type due struct {
-	t      awgmgr.Tunnel
-	from   string
-	remedy Remedy
-	since  time.Time
-	steps  []string
-	retry  bool // повтор после RetryAfterGiveUp: ступень 2 не положена
+	t       awgmgr.Tunnel
+	from    string
+	remedy  Remedy
+	since   time.Time
+	steps   []string
+	lastErr string
+	retry   bool // повтор после RetryAfterGiveUp: ступень 2 не положена
 }
 
 const (
@@ -130,6 +138,7 @@ type Watcher struct {
 	ready       bool
 	active      string
 	unknown     map[string]string // id -> незнакомый статус, уже записанный в журнал
+	kernelSkip  map[string]bool   // id -> уже залогировали пропуск kernel-туннеля на OS 5
 	lastSaved   []byte
 	pausedUntil time.Time // после прерванной лесенки до конца окна; не сохраняется
 	// wasUpgrading -- на прошлом опросе шло cron-обновление: его конец
@@ -144,8 +153,9 @@ func New(cfg Config, d Deps) *Watcher {
 		log:       d.Logger,
 		tracks:    map[string]track{},
 		gaveUp:    map[string]giveUp{},
-		cmdTunnel: map[string]time.Time{},
-		unknown:   map[string]string{},
+		cmdTunnel:  map[string]time.Time{},
+		unknown:    map[string]string{},
+		kernelSkip: map[string]bool{},
 	}
 	if w.log == nil {
 		w.log = slog.Default()
@@ -224,10 +234,64 @@ func (w *Watcher) Tick(ctx context.Context) {
 		return
 	}
 	list := w.observe(all.Tunnels, w.now())
+	if len(list) > 0 && w.d.KernelUnavailable != nil {
+		hasKernel := false
+		for _, d := range list {
+			if strings.EqualFold(d.t.Backend, "kernel") {
+				hasKernel = true
+				break
+			}
+		}
+		if hasKernel && w.d.KernelUnavailable(ctx) {
+			filtered := list[:0]
+			for _, d := range list {
+				if strings.EqualFold(d.t.Backend, "kernel") {
+					w.mu.Lock()
+					logged := w.kernelSkip[d.t.ID]
+					w.kernelSkip[d.t.ID] = true
+					w.mu.Unlock()
+					if !logged {
+						w.log.Warn("unstick: пропускаю kernel-туннель — модуль ядра недоступен, нужна миграция на nativewg", "tunnel", d.t.ID, "status", d.t.Status)
+					}
+					continue
+				}
+				filtered = append(filtered, d)
+			}
+			list = filtered
+		}
+	}
+	if len(list) > 0 && w.d.WANReachable != nil && wanOutageSuspected(list) && !w.d.WANReachable(ctx) {
+		w.log.Warn("unstick: WAN недоступен — откладываю лесенку до возврата интернета", "stuck_count", len(list))
+		w.mu.Lock()
+		if until := w.now().Add(w.cfg.GuardWindow); until.After(w.pausedUntil) {
+			w.pausedUntil = until
+		}
+		w.mu.Unlock()
+		w.save()
+		return
+	}
 	if len(list) > 0 {
 		w.ladder(ctx, list)
 	}
 	w.save()
+}
+
+// wanOutageSuspected -- одновременное зависание ≥2 туннелей на разных VPS
+// (или без endpoint) указывает на падение WAN, а не на сбой одного туннеля.
+func wanOutageSuspected(list []*due) bool {
+	if len(list) < 2 {
+		return false
+	}
+	eps := map[string]bool{}
+	anyEP := false
+	for _, d := range list {
+		ep := strings.TrimSpace(d.t.Endpoint)
+		if ep != "" {
+			anyEP = true
+			eps[ep] = true
+		}
+	}
+	return !anyEP || len(eps) >= 2
 }
 
 // observe обновляет учёт и возвращает туннели, которым пора лесенку.
@@ -320,6 +384,11 @@ func (w *Watcher) observe(tunnels []awgmgr.Tunnel, now time.Time) []*due {
 			delete(w.unknown, id)
 		}
 	}
+	for id := range w.kernelSkip {
+		if !seen[id] {
+			delete(w.kernelSkip, id)
+		}
+	}
 	for id := range w.cmdTunnel {
 		if !seen[id] {
 			delete(w.cmdTunnel, id)
@@ -339,7 +408,11 @@ func (w *Watcher) ladder(ctx context.Context, list []*due) {
 			return
 		}
 		w.setActive(d.t.ID)
-		d.steps = append(d.steps, w.apply(ctx, d.t.ID, d.remedy))
+		step, errText := w.apply(ctx, d.t.ID, d.remedy)
+		d.steps = append(d.steps, step)
+		if errText != "" {
+			d.lastErr = errText
+		}
 	}
 	if err := w.sleep(ctx, w.cfg.Verify1); err != nil {
 		return
@@ -372,7 +445,11 @@ func (w *Watcher) ladder(ctx context.Context, list []*due) {
 				d.steps = append(d.steps, "service_restart")
 			}
 			if err := w.d.RestartService(ctx); err != nil {
-				w.log.Warn("unstick: перезапуск awg-manager не удался", "err", err)
+				errText := clipDetails(err.Error())
+				for _, d := range list {
+					d.lastErr = errText
+				}
+				w.log.Warn("unstick: перезапуск awg-manager не удался", "err", errText)
 			}
 		}
 		if err := w.sleep(ctx, w.cfg.Verify2); err != nil {
@@ -390,29 +467,33 @@ func (w *Watcher) ladder(ctx context.Context, list []*due) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for _, d := range list {
+		details := clipDetails(d.t.StatusDetails)
+		if details == "" {
+			details = d.lastErr
+		}
 		if d.retry {
 			// повтор не помог: запись обновляется, следующий повтор -- через
 			// RetryAfterGiveUp; владельцу событие не шлём -- ничего не изменилось.
 			// «Зависает снова и снова» и счёт выводов остаются (AG-07)
 			prev := w.gaveUp[d.t.ID]
 			w.gaveUp[d.t.ID] = giveUp{
-				Name: d.t.Name, Enabled: d.t.Enabled, Status: d.t.Status, Details: clipDetails(d.t.StatusDetails),
+				Name: d.t.Name, Enabled: d.t.Enabled, Status: d.t.Status, Details: details,
 				Steps: mergeSteps(prev.Steps, d.steps), Since: d.since, At: now,
 				Flapping: prev.Flapping, Fixes: prev.Fixes,
 			}
-			w.log.Warn("unstick: повтор не помог", "tunnel", d.t.ID, "status", d.t.Status, "steps", d.steps)
+			w.log.Warn("unstick: повтор не помог", "tunnel", d.t.ID, "status", d.t.Status, "steps", d.steps, "err", d.lastErr)
 			continue
 		}
 		w.gaveUp[d.t.ID] = giveUp{
-			Name: d.t.Name, Enabled: d.t.Enabled, Status: d.t.Status, Details: clipDetails(d.t.StatusDetails),
+			Name: d.t.Name, Enabled: d.t.Enabled, Status: d.t.Status, Details: details,
 			Steps: d.steps, Since: d.since, At: now,
 		}
 		w.addEventLocked(start, d, wire.UnstickGaveUp, now)
-		w.log.Warn("unstick: не выводится", "tunnel", d.t.ID, "status", d.t.Status, "steps", d.steps)
+		w.log.Warn("unstick: не выводится", "tunnel", d.t.ID, "status", d.t.Status, "steps", d.steps, "err", d.lastErr)
 	}
 }
 
-func (w *Watcher) apply(ctx context.Context, id string, r Remedy) string {
+func (w *Watcher) apply(ctx context.Context, id string, r Remedy) (string, string) {
 	var err error
 	step := string(r)
 	switch r {
@@ -433,11 +514,12 @@ func (w *Watcher) apply(ctx context.Context, id string, r Remedy) string {
 		}
 	}
 	if err != nil {
-		w.log.Warn("unstick: действие не удалось", "tunnel", id, "step", step, "err", err)
-	} else {
-		w.log.Info("unstick: действие", "tunnel", id, "step", step)
+		errText := clipDetails(err.Error())
+		w.log.Warn("unstick: действие не удалось", "tunnel", id, "step", step, "err", errText)
+		return step, errText
 	}
-	return step
+	w.log.Info("unstick: действие", "tunnel", id, "step", step)
+	return step, ""
 }
 
 // recheck перечитывает туннели; вышедшие -- событие fixed, удалённые --
@@ -574,6 +656,7 @@ func (w *Watcher) addEventLocked(start time.Time, d *due, result string, now tim
 		Steps:      append([]string(nil), d.steps...),
 		Result:     result,
 		To:         d.t.Status,
+		Error:      d.lastErr,
 		At:         now,
 	})
 	w.pruneEventsLocked(now)

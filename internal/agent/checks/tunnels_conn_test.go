@@ -297,7 +297,7 @@ func slowPolicyRun(t *testing.T, tunnel, policies string, connHang bool) wire.Ch
 				return
 			}
 			_, _ = w.Write([]byte(`{"success":true,"data":` + policies + `}`))
-		case "/api/monitoring/matrix", "/api/routing/policy-interfaces", "/api/client-routes":
+		case "/api/monitoring/matrix", "/api/routing/policy-interfaces", "/api/client-routes", "/api/firc/status", "/api/awgm-route/status":
 			w.WriteHeader(http.StatusNotFound)
 		case "/api/test/connectivity":
 			if !connHang {

@@ -134,6 +134,9 @@ func TestUnholdBusyboxSuccessAndPartialFeed(t *testing.T) {
 				if name == "/opt/bin/sh" {
 					return []byte("ok\n"), nil
 				}
+				if name == "df" && len(args) == 2 && args[0] == "-k" && args[1] == "/opt" {
+					return []byte("Filesystem 1024-blocks Used Available Use% Mounted on\n/dev/sda1 100000 10000 90000 10% /opt\n"), nil
+				}
 				if name != "opkg" || len(args) == 0 {
 					t.Fatalf("unexpected call: %s", call)
 				}
@@ -148,6 +151,8 @@ func TestUnholdBusyboxSuccessAndPartialFeed(t *testing.T) {
 					return []byte("Package: busybox\nVersion: 1.38.0-5\nStatus: install user installed\n"), nil
 				case "update":
 					return []byte(tc.updateOut), tc.updateErr
+				case "info":
+					return []byte("Package: busybox\nVersion: 1.38.0-5\nInstalled-Size: 1048576\nSize: 524288\n"), nil
 				case "upgrade":
 					return []byte("Upgrading busybox on root from 1.37.0-6 to 1.38.0-5...\n"), nil
 				default:
@@ -167,6 +172,8 @@ func TestUnholdBusyboxSuccessAndPartialFeed(t *testing.T) {
 				"opkg flag user busybox",
 				"opkg status busybox",
 				"opkg update",
+				"df -k /opt",
+				"opkg info busybox",
 				"opkg upgrade busybox",
 				"opkg status busybox",
 				"/opt/bin/sh -c echo ok",
@@ -218,12 +225,17 @@ func TestUnholdBusyboxErrors(t *testing.T) {
 		},
 		{
 			name: "upgrade fails",
-			exec: func(_ int, _ string, args []string) ([]byte, error) {
+			exec: func(_ int, name string, args []string) ([]byte, error) {
+				if name == "df" {
+					return []byte("Filesystem 1024-blocks Used Available Use% Mounted on\n/dev/sda1 100000 10000 90000 10% /opt\n"), nil
+				}
 				switch args[0] {
 				case "status":
 					return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install user installed\n"), nil
 				case "update":
 					return []byte("Updated list of available packages in /opt/var/opkg-lists/entware\n"), nil
+				case "info":
+					return []byte("Package: busybox\nVersion: 1.38.0-5\nInstalled-Size: 1048576\nSize: 524288\n"), nil
 				case "upgrade":
 					return []byte("wget failed"), errors.New("exit 1")
 				}
@@ -232,7 +244,10 @@ func TestUnholdBusyboxErrors(t *testing.T) {
 		},
 		{
 			name: "post status still held",
-			exec: func(reads int, _ string, args []string) ([]byte, error) {
+			exec: func(reads int, name string, args []string) ([]byte, error) {
+				if name == "df" {
+					return []byte("Filesystem 1024-blocks Used Available Use% Mounted on\n/dev/sda1 100000 10000 90000 10% /opt\n"), nil
+				}
 				switch args[0] {
 				case "status":
 					if reads == 1 {
@@ -241,6 +256,8 @@ func TestUnholdBusyboxErrors(t *testing.T) {
 					return []byte("Package: busybox\nVersion: 1.37.0-6\nStatus: install hold installed\n"), nil
 				case "update":
 					return []byte("Updated list of available packages in /opt/var/opkg-lists/entware\n"), nil
+				case "info":
+					return []byte("Package: busybox\nVersion: 1.38.0-5\nInstalled-Size: 1048576\nSize: 524288\n"), nil
 				}
 				return nil, nil
 			},
@@ -248,6 +265,9 @@ func TestUnholdBusyboxErrors(t *testing.T) {
 		{
 			name: "shell check fails",
 			exec: func(_ int, name string, args []string) ([]byte, error) {
+				if name == "df" {
+					return []byte("Filesystem 1024-blocks Used Available Use% Mounted on\n/dev/sda1 100000 10000 90000 10% /opt\n"), nil
+				}
 				if name == "/opt/bin/sh" {
 					return []byte("bad interpreter"), errors.New("exec error")
 				}
@@ -256,6 +276,8 @@ func TestUnholdBusyboxErrors(t *testing.T) {
 					return []byte("Package: busybox\nVersion: 1.38.0-5\nStatus: install user installed\n"), nil
 				case "update":
 					return []byte("Updated list of available packages in /opt/var/opkg-lists/entware\n"), nil
+				case "info":
+					return []byte("Package: busybox\nVersion: 1.38.0-5\nInstalled-Size: 1048576\nSize: 524288\n"), nil
 				}
 				return nil, nil
 			},

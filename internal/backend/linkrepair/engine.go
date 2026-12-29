@@ -311,7 +311,7 @@ func (d Deps) begin(ctx context.Context, req StartReq) Thread {
 func (d Deps) Start(req StartReq) (string, error) {
 	sc, ok := ScenarioFor(req.CheckName)
 	if !ok {
-		return "", ErrNoScenario
+		return d.startServiceRepair(req)
 	}
 	ctx := d.baseCtx()
 	if ctx.Err() != nil || !d.autoStillNeeded(req) {
@@ -452,6 +452,88 @@ func (d Deps) Start(req StartReq) (string, error) {
 	th := d.begin(ctx, req)
 	go d.run(job.ID, req, sc, set, renamedTo, th)
 	return job.ID, nil
+}
+
+func (d Deps) startServiceRepair(req StartReq) (string, error) {
+	var details map[string]any
+	if d.LatestCheck != nil {
+		if chk, err := d.LatestCheck(req.RouterID, req.CheckName); err == nil {
+			details = chk.Details
+		}
+	}
+	sc, ok := ServiceScenarioFor(req.CheckName, details)
+	if !ok {
+		return "", ErrNoScenario
+	}
+	ctx := d.baseCtx()
+	if ctx.Err() != nil || !d.autoStillNeeded(req) {
+		return "", ErrAutoDeferred
+	}
+	if req.Auto && !req.IncidentAt.IsZero() {
+		history, err := d.Attempts.load(req.Nickname, req.CheckName)
+		if err != nil {
+			return "", fmt.Errorf("%w: %v", ErrAutoDeferred, err)
+		}
+		if !req.IncidentAt.After(history.LastIncident) {
+			return "", nil
+		}
+	}
+	if req.Auto {
+		if allow, why, _, err := d.Attempts.verdict(req.Nickname, req.CheckName); !allow {
+			if err != nil {
+				d.logWarn("linkrepair: service attempts unreadable", "nickname", req.Nickname, "check", req.CheckName, "err", err)
+			}
+			return "", fmt.Errorf("%w: %s", ErrAutoDisabled, why)
+		}
+	}
+	if !d.Store.TryLock(req.Nickname) {
+		return "", ErrAlreadyRunning
+	}
+	if req.Auto {
+		started, err := d.Attempts.start(req.Nickname, req.CheckName, req.IncidentAt)
+		if err != nil {
+			d.Store.Unlock(req.Nickname)
+			if !req.IncidentAt.IsZero() {
+				return "", fmt.Errorf("%w: %v", ErrAutoDeferred, err)
+			}
+			return "", fmt.Errorf("%w: %v", ErrAutoDisabled, err)
+		}
+		if !started {
+			d.Store.Unlock(req.Nickname)
+			return "", nil
+		}
+	}
+	job := d.Store.Create(KindLinkRepair, req.Nickname, sc.Steps)
+	d.Store.Update(job.ID, func(j *provision.Job) { j.Target = req.CheckName })
+	th := d.begin(ctx, req)
+	go d.runServiceRestart(job.ID, req, sc, th)
+	return job.ID, nil
+}
+
+func (d Deps) runServiceRestart(jobID string, req StartReq, sc Scenario, th Thread) {
+	defer d.Store.Unlock(req.Nickname)
+	ctx := d.baseCtx()
+	label := "HydraRoute Neo"
+	if sc.ServiceName == "hrdns" {
+		label = "HydraRoute DNS"
+	}
+	d.step(jobID, StepServiceRestart, provision.StepActive, "перезапускаю "+label)
+	th.Progress(ctx, "Перезапускаю службу "+label+"…")
+	if _, err := d.command(ctx, req.RouterID, "service_restart", map[string]any{"name": sc.ServiceName}); err != nil {
+		d.step(jobID, StepServiceRestart, provision.StepFailed, err.Error())
+		d.Store.Update(jobID, func(j *provision.Job) { j.State = provision.StateFailed })
+		if req.Auto {
+			_ = d.Attempts.Finish(req.Nickname, req.CheckName, false)
+		}
+		th.NeedHuman(ctx, "Не удалось перезапустить "+label+": "+err.Error(), "Проверьте состояние службы на роутере.")
+		return
+	}
+	d.step(jobID, StepServiceRestart, provision.StepDone, "перезапущено")
+	d.Store.Update(jobID, func(j *provision.Job) { j.State = provision.StateSuccess })
+	if req.Auto {
+		_ = d.Attempts.Finish(req.Nickname, req.CheckName, true)
+	}
+	th.Done(ctx, "Служба "+label+" перезапущена.")
 }
 
 // run -- лесенка. renamedTo -- новое имя VPN-туннеля, если запускающий уже

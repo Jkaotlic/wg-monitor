@@ -212,8 +212,51 @@ func (t TunnelsCheck) Run(ctx context.Context, _ Deps) []wire.Check {
 	annotateAwgmDown(out, t.AwgmDownSince)
 	t.Traffic.Annotate(out, tunnels.Tunnels, time.Now())
 	confirmSuspectTunnels(ctx, out, tunnels.Tunnels, t.Confirm)
+	annotateKernelUnsupported(ctx, out, tunnels.Tunnels, t.Client)
 	annotateAwgmConns(out, tunnels.Tunnels, <-connCh)
 	return out
+}
+
+// annotateKernelUnsupported marks failing enabled kernel-backend tunnels when
+// the router reports nativewg / missing amneziawg.ko on KeeneticOS 5.
+// SystemInfo is fetched lazily at most once per tick.
+func annotateKernelUnsupported(ctx context.Context, checks []wire.Check, tunnels []awgmgr.Tunnel, c *awgmgr.Client) {
+	if c == nil {
+		return
+	}
+	byID := make(map[string]awgmgr.Tunnel, len(tunnels))
+	for _, tu := range tunnels {
+		byID[tu.ID] = tu
+	}
+	checked := false
+	unsupported := false
+	for i := range checks {
+		if checks[i].Status != "fail" || !strings.HasPrefix(checks[i].Name, tunnelCheckPrefix) {
+			continue
+		}
+		id := strings.TrimPrefix(checks[i].Name, tunnelCheckPrefix)
+		tu, ok := byID[id]
+		if !ok || !tu.Enabled || !strings.EqualFold(tu.Backend, "kernel") {
+			continue
+		}
+		if tu.Status != "disabled" && tu.Status != "broken" && tu.Status != "needs_start" {
+			continue
+		}
+		if !checked {
+			checked = true
+			if info, err := c.SystemInfo(ctx); err == nil && info != nil {
+				unsupported = strings.EqualFold(info.ActiveBackend, "nativewg") ||
+					(info.IsOS5 && !info.KernelModuleLoaded && !info.KernelModuleExists)
+			}
+		}
+		if unsupported {
+			if checks[i].Details == nil {
+				checks[i].Details = map[string]any{}
+			}
+			checks[i].Details["kernel_backend_unsupported"] = true
+			checks[i].Details["recommended_backend"] = "nativewg"
+		}
+	}
 }
 
 // tunnelCarrierLookup -- несёт ли туннель трафик помимо правил маршрутизации:
@@ -235,6 +278,18 @@ func newTunnelCarrierLookup(ctx context.Context, c *awgmgr.Client, activeDefault
 		if !loaded {
 			loaded = true
 			links, linksOK = accessPolicyLinks(ctx, c)
+			if fircLinks, fircActive, fircOK := fircGroupLinks(ctx, c); fircActive {
+				if !fircOK {
+					linksOK = false
+				} else {
+					if links == nil {
+						links = map[string]bool{}
+					}
+					for k := range fircLinks {
+						links[k] = true
+					}
+				}
+			}
 		}
 		if !linksOK {
 			return false, false
@@ -246,6 +301,34 @@ func newTunnelCarrierLookup(ctx context.Context, c *awgmgr.Client, activeDefault
 		}
 		return false, true
 	}
+}
+
+// fircGroupLinks returns interface names referenced by enabled AWGM Route
+// (fircd) groups when fircd is active or selected on awg-manager 2.21+.
+func fircGroupLinks(ctx context.Context, c *awgmgr.Client) (links map[string]bool, active bool, ok bool) {
+	if c == nil {
+		return nil, false, false
+	}
+	ar, err := c.AWGMRouteStatus(ctx)
+	if err != nil || ar == nil || (!ar.IsActive() && !ar.IsEnabled()) {
+		return nil, false, false
+	}
+	groups, err := c.FircGroups(ctx)
+	if err != nil {
+		return nil, true, false
+	}
+	out := map[string]bool{}
+	for _, g := range groups {
+		if !g.Enable {
+			continue
+		}
+		for _, iface := range g.Interfaces {
+			if k := strings.ToLower(strings.TrimSpace(iface)); k != "" {
+				out[k] = true
+			}
+		}
+	}
+	return out, true, true
 }
 
 // accessPolicyLinks -- все имена звеньев цепочек политик доступа (в нижнем

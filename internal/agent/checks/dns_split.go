@@ -20,6 +20,7 @@ type DNSEngineInfo struct {
 	Engine       string               // "keenetic" | "hrdns" | "override_other"
 	HRDNSRunning bool                 // meaningful when Engine == "hrdns"
 	Groups       []hrdns.GroupSummary // non-default/VPN-scoped groups from hrdns.conf
+	Warnings     []string             // privacy-safe hrdns tuning warnings
 }
 
 // VPNDNSItem is a privacy-safe summary of a VPN-scoped DNS upstream or group.
@@ -135,6 +136,14 @@ func (c *DNSSplit) Run(ctx context.Context, _ Deps) wire.Check {
 	}
 
 	foreignVerdict, foreignProviders, foreignHost := analyzeForeign(eps, endpointsOK)
+	if eng.Engine == "hrdns" && endpointsOK && (foreignVerdict == foreignRUResolver || foreignVerdict == foreignNone) {
+		if gv, gprovs, ghost := analyzeForeignHRDNSGroups(eps, eng.Groups); gv != "" {
+			foreignVerdict, foreignProviders = gv, gprovs
+			if ghost != "" {
+				foreignHost = ghost
+			}
+		}
+	}
 	if foreignVerdict == foreignUnknown {
 		anyUnknown = true
 	}
@@ -163,6 +172,9 @@ func (c *DNSSplit) Run(ctx context.Context, _ Deps) wire.Check {
 		details["hrdns_running"] = eng.HRDNSRunning
 		if !eng.HRDNSRunning {
 			anyUnknown = true
+		}
+		if len(eng.Warnings) > 0 {
+			details["hrdns_warnings"] = slices.Clone(eng.Warnings)
 		}
 	}
 	if len(ruProviders) > 0 {
@@ -355,6 +367,76 @@ func analyzeForeign(eps []keenetic.DNSEndpoint, ok bool) (verdict string, provid
 		verdict = foreignNone
 	}
 	return verdict, providers, lookupHost
+}
+
+func analyzeForeignHRDNSGroups(eps []keenetic.DNSEndpoint, groups []hrdns.GroupSummary) (verdict string, providers []string, lookupHost string) {
+	provSet := map[string]bool{}
+	var hasEncCF, hasEncCustom, hasEncOther bool
+	var cfHost, encHost string
+	for _, ep := range eps {
+		if ep.Zone != "" || ep.NDMSName == "" {
+			continue
+		}
+		if ep.Type != "dot" && ep.Type != "doh" && ep.Type != "doq" {
+			continue
+		}
+		prov := endpointProvider(ep)
+		if prov == "" || prov == "yandex" {
+			continue
+		}
+		provSet[prov] = true
+		h := endpointLookupHost(ep)
+		if encHost == "" && h != "" {
+			encHost = h
+		}
+		switch prov {
+		case "cloudflare":
+			hasEncCF = true
+			if cfHost == "" && h != "" {
+				cfHost = h
+			}
+		case "custom":
+			hasEncCustom = true
+		default:
+			hasEncOther = true
+		}
+	}
+	for _, g := range groups {
+		if g.Transport == "plain" || g.Transport == "" {
+			continue
+		}
+		for _, prov := range g.Providers {
+			if prov == "" || prov == "yandex" {
+				continue
+			}
+			provSet[prov] = true
+			switch prov {
+			case "cloudflare":
+				hasEncCF = true
+			case "custom":
+				hasEncCustom = true
+			default:
+				hasEncOther = true
+			}
+		}
+	}
+	if len(provSet) == 0 {
+		return "", nil, ""
+	}
+	switch {
+	case hasEncCF:
+		verdict = foreignCloudflare
+		lookupHost = cfHost
+	case hasEncCustom:
+		verdict = foreignCustom
+		lookupHost = encHost
+	case hasEncOther:
+		verdict = foreignOther
+		lookupHost = encHost
+	default:
+		return "", nil, ""
+	}
+	return verdict, sortedKeys(provSet), lookupHost
 }
 
 func collectVPNDNS(eps []keenetic.DNSEndpoint, ok bool, groups []hrdns.GroupSummary) []VPNDNSItem {

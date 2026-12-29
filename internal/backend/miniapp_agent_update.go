@@ -272,6 +272,9 @@ func miniappRolloutEngine(d Deps, ctx context.Context, actorID int64) (rollout.E
 			failedCheck := ""
 			if fresh && !queuedAt.IsZero() {
 				for _, check := range []string{"dns", "external_reach", "awg_manager", "bypass_leak", "agent_heartbeat"} {
+					if check == "bypass_leak" && !d.AlertPolicy.BypassLeakEnabled {
+						continue
+					}
 					row, exists, err := d.DB.Events().LatestEvent(routerID, check)
 					if err != nil {
 						return rollout.Probe{Unavailable: true}
@@ -289,7 +292,16 @@ func miniappRolloutEngine(d Deps, ctx context.Context, actorID int64) (rollout.E
 					if err != nil {
 						return rollout.Probe{Unavailable: true}
 					}
-					if st.CurrentStatus == "hard" || st.ConsecutiveFails >= 2 {
+					if st.CurrentStatus == "hard" {
+						// Ignore pre-existing HARD incidents that started before this rollout wave.
+						if st.HardSince != nil && !st.HardSince.Before(queuedAt) {
+							criticalFailed = true
+							failedCheck = check
+							break
+						}
+						continue
+					}
+					if st.ConsecutiveFails >= 2 {
 						criticalFailed = true
 						failedCheck = check
 						break

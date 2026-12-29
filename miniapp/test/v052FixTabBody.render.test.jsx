@@ -28,18 +28,18 @@ async function flags(over) {
   const nav = { routerID: 7, tab: 'tunnels', overlay: null, sheet: null, ...over }
   await act(async () => render(<TabBody nav={nav} dispatch={() => {}} routers={ROUTERS} isAdmin={false} />, root))
   render(null, root)
-  return { cabinetOpen: mocks.props.cabinetOpen, routesOpen: mocks.props.routesOpen }
+  return { cabinetOpen: mocks.props.cabinetOpen }
 }
 
 describe('v0.52 fix 1: слой в слое -- не закрытие родителя', () => {
   it('cabinetOpen держится на cabinet и его дочерних слоях', async () => {
-    for (const overlay of ['cabinet', 'cabinetissue']) expect(await flags({ overlay })).toEqual({ cabinetOpen: true, routesOpen: false })
-    expect(await flags({ overlay: null })).toEqual({ cabinetOpen: false, routesOpen: false })
+    for (const overlay of ['cabinet', 'cabinetissue']) expect(await flags({ overlay })).toEqual({ cabinetOpen: true })
+    expect(await flags({ overlay: null })).toEqual({ cabinetOpen: false })
   })
   it('вкладка routes рисует RoutesTab напрямую без обнуления состояния', async () => {
     mocks.routesMounted = false
     await flags({ tab: 'routes', overlay: 'routeadd' })
     expect(mocks.routesMounted).toBe(true)
-    expect(await flags({ tab: 'tunnels', overlay: null })).toEqual({ cabinetOpen: false, routesOpen: false })
+    expect(await flags({ tab: 'tunnels', overlay: null })).toEqual({ cabinetOpen: false })
   })
 })

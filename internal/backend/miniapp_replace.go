@@ -90,7 +90,7 @@ func miniappReplaceStartHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		var req miniappReplaceReq
-		if !decodeWizardJSON(w, r, &req) {
+		if !decodeWizardJSONLimit(w, r, &req, miniappImportMaxBody) {
 			return
 		}
 		provider := strings.ToLower(strings.TrimSpace(req.Provider))

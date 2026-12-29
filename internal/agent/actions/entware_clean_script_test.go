@@ -59,7 +59,13 @@ fi
 echo $$ > "$LOCK/pid"
 trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true' EXIT INT TERM
 `
-	for _, r := range [][2]string{{oldLockLine, newLockLine}, {oldLock, newLock}} {
+	const oldDf = "df -k /opt | awk 'NR==2 {print $4}'"
+	const newDf = "df -k /opt | awk 'NR>1 && NF>=4 {print $(NF-2); exit}'"
+	const oldFindDir = "find \"$dir\" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true"
+	const newFindDir = "find \"$dir\" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} \\; 2>/dev/null || true"
+	const oldFindFiles = "find \"$dir\" -type f -mtime +1 -delete 2>/dev/null || true"
+	const newFindFiles = "find \"$dir\" -type f -mtime +1 -exec rm -f -- {} \\; 2>/dev/null || true"
+	for _, r := range [][2]string{{oldLockLine, newLockLine}, {oldLock, newLock}, {oldDf, newDf}, {oldFindDir, newFindDir}, {oldFindFiles, newFindFiles}} {
 		if strings.Count(want, r[0]) != 1 {
 			t.Fatalf("golden lost %q", r[0])
 		}

@@ -71,6 +71,9 @@ type DNSResetOpts struct {
 	// HRDNSInstalled checks whether HydraRoute DNS (`hrdns`) is active when
 	// `opkg dns-override` is set. Nil falls back to hrdns.NewDefault().Status().
 	HRDNSInstalled func() bool
+	// FircActive checks whether AWGM Route (`fircd`) is active or selected and
+	// intercepting LAN DNS (:53 -> :3553 via FIRC_DNSOR).
+	FircActive func(context.Context) bool
 }
 
 func (opts DNSResetOpts) now() time.Time {
@@ -142,6 +145,9 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 	}
 	if keenetic.HasOpkgDNSOverride(string(rc)) {
 		return "err", dnsOverrideBlockedOutput(opts.hrdnsPresent()), res
+	}
+	if opts.FircActive != nil && opts.FircActive(ctx) {
+		return "err", fircDNSBlockedOutput(), res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))
 	plain := parsePlainNameServers(string(rc))
@@ -391,8 +397,12 @@ func dnsProxyRemovalCommand(line string) (cmd string, ok bool) {
 	}
 	id := f[2]
 	if f[0] == "tls" {
-		if host, port, err := net.SplitHostPort(id); err == nil && port == "853" {
-			id = host
+		if host, port, err := net.SplitHostPort(id); err == nil {
+			if port == "853" {
+				id = host
+			}
+		} else {
+			id = strings.Trim(id, "[]")
 		}
 	}
 	return "dns-proxy no " + f[0] + " upstream " + id, true

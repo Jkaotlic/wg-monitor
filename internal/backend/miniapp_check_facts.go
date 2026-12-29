@@ -304,6 +304,10 @@ func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 				out["error"] = clean
 			}
 		}
+		var warnings []string
+		if v, ok := raw["dns_warnings"]; ok && json.Unmarshal(v, &warnings) == nil && len(warnings) > 0 {
+			out["dns_warnings"] = warnings
+		}
 		if checkName == "dns" {
 			var eps []struct {
 				Type       string `json:"type"`
@@ -352,7 +356,7 @@ func miniappCheckDetailsFrom(checkName, detailsJSON string) map[string]any {
 		if v, ok := raw["zones"]; ok && json.Unmarshal(v, &zones) == nil && len(zones) > 0 {
 			out["zones"] = zones
 		}
-		for _, k := range []string{"ru_providers", "foreign_providers"} {
+		for _, k := range []string{"ru_providers", "foreign_providers", "hrdns_warnings"} {
 			var provs []string
 			if v, ok := raw[k]; ok && json.Unmarshal(v, &provs) == nil && len(provs) > 0 {
 				out[k] = provs

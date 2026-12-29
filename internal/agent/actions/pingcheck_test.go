@@ -103,9 +103,9 @@ func TestPingCheckToggle_PrimaryFailsFallbackOK(t *testing.T) {
 		if name != "ndmc" {
 			t.Errorf("expected ndmc, got %s", name)
 		}
-		// Exact ndmc syntax assumed per Task 1 step 2 — `interface <name> ping-check`
-		// to enable, prefixed with `no` to disable. User will verify on testkeen.
-		want := `no interface Wireguard0 ping-check`
+		// KeeneticOS NDMS syntax: `interface <name> ping-check` to enable,
+		// `interface <name> no ping-check` to disable (`no interface ...` fails).
+		want := `interface Wireguard0 no ping-check`
 		if len(args) < 2 || args[1] != want {
 			t.Errorf("ndmc args mismatch: got %v, want -c %q", args, want)
 		}

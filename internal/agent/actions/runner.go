@@ -486,7 +486,10 @@ func (r *Runner) Execute(ctx context.Context, cmd wire.Command) wire.CommandResu
 func isMutatingAction(action string) bool {
 	switch action {
 	case "tunnel_power", "tunnel_restart", "tunnel_import", "tunnel_delete",
-		"route_rebind", "route_policy_promote", "dns_reset", "entware_clean_run", "restart_tunnel":
+		"route_rebind", "route_policy_promote", "route_add", "route_delete", "route_migrate",
+		"dns_reset", "service_restart", "entware_clean_run",
+		"opkg_upgrade", "opkg_upgrade_selected", "hrneo_update", "opkg_feed_disable",
+		"restart_tunnel":
 		return true
 	default:
 		return false
@@ -934,6 +937,12 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 				return "err", fmt.Sprintf("S99hrneo restart: %v\n%s", err, string(out)), payload
 			}
 			return "ok", "hrneo restart sent\n" + string(out), payload
+		case "hrdns":
+			out, err := r.Exec(ctx, "/opt/etc/init.d/S09hrdns", "restart")
+			if err != nil {
+				return "err", fmt.Sprintf("S09hrdns restart: %v\n%s", err, string(out)), payload
+			}
+			return "ok", "hrdns restart sent\n" + string(out), payload
 		case "awgmgr":
 			out, err := r.Exec(ctx, "/opt/etc/init.d/S99awg-manager", "restart")
 			if err != nil {
@@ -1048,6 +1057,13 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 			// Без этой строки DNSReset молча пропускает снимок, а экран
 			// обещал бы путь к файлу, которого нет.
 			SnapshotDir: dnsSnapshotDir(r.ConfigPath),
+			FircActive: func(fctx context.Context) bool {
+				if r.AwgClient == nil {
+					return false
+				}
+				ar, err := r.AwgClient.AWGMRouteStatus(fctx)
+				return err == nil && ar != nil && (ar.IsActive() || ar.IsEnabled())
+			},
 		})
 		// «err» -- настройки не прочитались и ничего не менялось.
 		if !dryRun && s != "err" && r.DNSChanged != nil {

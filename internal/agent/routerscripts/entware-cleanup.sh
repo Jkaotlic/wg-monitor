@@ -23,7 +23,7 @@ trim_log() {
 }
 
 opt_free_kb() {
-  df -k /opt | awk 'NR==2 {print $4}'
+  df -k /opt | awk 'NR>1 && NF>=4 {print $(NF-2); exit}'
 }
 
 mem_available_kb() {
@@ -33,13 +33,13 @@ mem_available_kb() {
 clean_dir_children() {
   dir="$1"
   [ -d "$dir" ] || return 0
-  find "$dir" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
+  find "$dir" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} \; 2>/dev/null || true
 }
 
 clean_old_files() {
   dir="$1"
   [ -d "$dir" ] || return 0
-  find "$dir" -type f -mtime +1 -delete 2>/dev/null || true
+  find "$dir" -type f -mtime +1 -exec rm -f -- {} \; 2>/dev/null || true
 }
 
 if ! mkdir "$LOCK" 2>/dev/null; then

@@ -240,7 +240,7 @@ func normalizeHideMyCodes(codes *hideMyCodes) {
 	out := codes.Codes[:0]
 	activeSeen := false
 	for i, code := range codes.Codes {
-		code.AccessCode = strings.TrimSpace(code.AccessCode)
+		code.AccessCode = hidemy.NormalizeAccessCode(code.AccessCode)
 		if code.AccessCode == "" {
 			continue
 		}

@@ -616,6 +616,7 @@ var miniappServiceRestartNames = map[string]bool{
 	"hrneo":       true,
 	"hrneo_start": true,
 	"hrneo_stop":  true,
+	"hrdns":       true,
 	"awgmgr":      true,
 	"router":      true,
 }

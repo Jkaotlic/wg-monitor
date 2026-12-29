@@ -43,7 +43,11 @@ var (
 )
 
 func decodeWizardJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, wizardMaxJSONBodyBytes))
+	return decodeWizardJSONLimit(w, r, dst, wizardMaxJSONBodyBytes)
+}
+
+func decodeWizardJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	if err := dec.Decode(dst); err != nil {
 		if strings.Contains(err.Error(), "http: request body too large") {
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "request_too_large", "request body too large")
@@ -1639,7 +1643,7 @@ func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, a
 	switch action {
 	case "opkg_busybox_hold", "opkg_busybox_unhold", "opkg_inventory_install", "opkg_upgrade_selected",
 		"porthop_status", "porthop_install", "porthop_remove", "porthop_logs",
-		"dns_reset":
+		"space_report", "dns_reset":
 		if minVer, ok := miniappActionMinAgentVersion[action]; ok && !agentAtLeast(version, minVer) {
 			msg := action + " requires agent " + minVer + " or newer"
 			if action == "opkg_busybox_hold" {

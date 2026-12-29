@@ -215,7 +215,7 @@ export function fetchRouterChecks(id) {
 // отчёта) вкладка звала работающим, а «Роутер» -- нет. Два чтения базы,
 // команд роутеру нет.
 export function fetchRouterChecksWithIncidents(id) {
-  const router = fetchRouter(id).then((r) => ({ incidents: r?.incidents ?? [], clockOffsetMs: serverClockOffset(r?.router) }))
+  const router = fetchRouter(id).then((r) => ({ router: r?.router ?? null, incidents: r?.incidents ?? [], clockOffsetMs: serverClockOffset(r?.router) }))
   return Promise.all([fetchRouterChecks(id), router]).then(([ev, detail]) => ({ ...ev, ...detail }))
 }
 

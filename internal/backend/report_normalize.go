@@ -79,7 +79,7 @@ func isLegacyPingCheckDisabledFalseFail(c wire.Check) bool {
 		return false
 	}
 	age, ok := intDetail(d, "handshake_age_sec")
-	return ok && age <= tunnelHandshakeHealthyMaxAgeSec
+	return ok && age >= 0 && age <= tunnelHandshakeHealthyMaxAgeSec
 }
 
 func isDisabledTunnelOK(c wire.Check) bool {

@@ -59,7 +59,6 @@ export function TabBody({ nav, dispatch, routers, isAdmin }) {
           onOpenSpace={() => dispatch({ type: 'overlay', overlay: 'space', params: { returnTo: 'tunnels' } })}
           onOpenRebind={openRebind}
           cabinetOpen={layerFamily(nav.overlay) === 'cabinet'}
-          routesOpen={nav.tab === 'routes'}
           repairOpen={nav.overlay === 'repair'}
           openSheet={openSheet}
         />

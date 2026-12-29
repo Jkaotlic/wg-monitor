@@ -35,6 +35,9 @@ type miniappTunnel struct {
 	TunnelID   string `json:"tunnel_id"`
 	Name       string `json:"name,omitempty"`
 	TunnelType string `json:"tunnel_type,omitempty"`
+	Backend                  string `json:"backend,omitempty"`
+	AWGVersion               string `json:"awg_version,omitempty"`
+	KernelBackendUnsupported bool   `json:"kernel_backend_unsupported,omitempty"`
 	// Status is the check verdict ("ok"|"fail") -- the FSM's opinion.
 	Status string `json:"status"`
 	// RunState is the router's own word for the tunnel ("running"|"stopped"|...).
@@ -94,6 +97,9 @@ type miniappTunnelDetails struct {
 	TunnelID           string `json:"tunnel_id"`
 	TunnelName         string `json:"tunnel_name"`
 	TunnelType         string `json:"tunnel_type"`
+	Backend                  string `json:"backend"`
+	AWGVersion               string `json:"awg_version"`
+	KernelBackendUnsupported bool   `json:"kernel_backend_unsupported"`
 	Status             string `json:"status"`
 	Enabled            *bool  `json:"enabled"`
 	HandshakeAgeSec    *int   `json:"handshake_age_sec"`
@@ -149,6 +155,9 @@ func miniappTunnelFromEvent(row db.EventRow) (miniappTunnel, bool) {
 	if tt := strings.TrimSpace(d.TunnelType); tt != "" && !strings.EqualFold(tt, "awg") && !strings.EqualFold(tt, "wg") {
 		out.TunnelType = tt
 	}
+	out.Backend = strings.TrimSpace(d.Backend)
+	out.AWGVersion = strings.TrimSpace(d.AWGVersion)
+	out.KernelBackendUnsupported = d.KernelBackendUnsupported
 	out.RunState = d.Status
 	out.Enabled = d.Enabled
 	out.HandshakeAgeSec = d.HandshakeAgeSec

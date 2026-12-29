@@ -121,9 +121,15 @@ func (f *LocalHRNeoFallback) parseDNSRoutes(requireComplete bool) ([]DNSRoute, e
 			return nil, err
 		}
 		// ip.list is supplementary; domain.conf alone still gives valid routing facts.
-		return rules, nil
+	} else {
+		rules = mergeHRNeoIPGroups(rules, ipGroups)
 	}
-	return mergeHRNeoIPGroups(rules, ipGroups), nil
+	if groupRules, gErr := parseHRNeoGroupsConf(dir); gErr == nil && len(groupRules) > 0 {
+		rules = append(rules, groupRules...)
+	} else if gErr != nil && requireComplete {
+		return nil, gErr
+	}
+	return rules, nil
 }
 
 // Control invokes the local S99hrneo init script for an allowlisted action.
@@ -431,7 +437,93 @@ func mergeHRNeoIPGroups(rules []DNSRoute, ipGroups []hrNeoIPGroup) []DNSRoute {
 	return rules
 }
 
-var directIfaceRe = regexp.MustCompile(`(?i)^(nwg\d+|opkgtun\d+|wireguard\d+|wg\d+|awg\d+|tun\d+|isp|ppp\d+|pppoe\d+|openvpn\d+|sstp\d+|l2tp\d+|pptp\d+|proxy\d+|singbox\d+|awgmbox\d+)$`)
+var directIfaceRe = regexp.MustCompile(`(?i)^(nwg\d+|opkgtun\d+|wireguard\d+|wg\d+|awg\d+|tun\d+|isp|ppp\d+|pppoe\d+|openvpn\d+|sstp\d+|l2tp\d+|pptp\d+|proxy\d+|singbox\d+|awgmbox\d+|gigabitethernet\d+|cdcethernet\d+|usblte\d+|usbqmi\d+|bridge\d+|eth\d+|cdc_br\d+)$`)
+
+// parseHRNeoGroupsConf parses HR Neo 4.0 groups.conf (if present) and expands
+// referenced group domain list files (e.g. g1.list) into read-only DNSRoute entries.
+func parseHRNeoGroupsConf(dir string) ([]DNSRoute, error) {
+	path := filepath.Join(dir, "groups.conf")
+	text, exists, err := readFileLimited(path, maxHRNeoIPListBytes)
+	if err != nil || !exists {
+		return nil, err
+	}
+	var out []DNSRoute
+	seenIDs := make(map[string]int)
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	scanner.Buffer(make([]byte, 64*1024), maxHRNeoIPListBytes)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		slash := strings.LastIndex(line, "/")
+		if slash <= 0 || slash == len(line)-1 {
+			continue
+		}
+		left := strings.TrimSpace(line[:slash])
+		target := strings.TrimSpace(line[slash+1:])
+		if comma := strings.IndexByte(target, ','); comma >= 0 {
+			target = strings.TrimSpace(target[:comma])
+		}
+		if left == "" || target == "" {
+			continue
+		}
+		var domains []string
+		for _, tok := range strings.Split(left, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" {
+				continue
+			}
+			// A token referencing a local *.list file expands its entries.
+			if strings.HasSuffix(strings.ToLower(tok), ".list") && !strings.Contains(tok, "..") {
+				listPath := tok
+				if !filepath.IsAbs(listPath) {
+					listPath = filepath.Join(dir, listPath)
+				}
+				if body, ok, lerr := readFileLimited(listPath, maxHRNeoIPListBytes); lerr == nil && ok {
+					for _, raw := range strings.Split(body, "\n") {
+						d := strings.TrimSpace(raw)
+						if d == "" || strings.HasPrefix(d, "#") {
+							continue
+						}
+						domains = append(domains, d)
+					}
+					continue
+				}
+			}
+			domains = append(domains, tok)
+		}
+		if len(domains) == 0 {
+			continue
+		}
+		name := fmt.Sprintf("group-%d", lineNo)
+		if parts := strings.Split(left, ","); len(parts) == 1 {
+			name = strings.TrimSuffix(filepath.Base(strings.TrimSpace(parts[0])), filepath.Ext(strings.TrimSpace(parts[0])))
+		}
+		baseID := "hr-grp:" + name
+		seenIDs[baseID]++
+		id := baseID
+		if seenIDs[baseID] > 1 {
+			id = fmt.Sprintf("%s#%d", baseID, seenIDs[baseID])
+		}
+		route := DNSRoute{
+			ID:       id,
+			Name:     name,
+			Domains:  domains,
+			Enabled:  true,
+			Backend:  "hydraroute",
+			ReadOnly: true,
+		}
+		applyHRNeoTarget(&route, target)
+		out = append(out, route)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 func looksLikeDirectInterface(target string) bool {
 	return directIfaceRe.MatchString(strings.TrimSpace(target))

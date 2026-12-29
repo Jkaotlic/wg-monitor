@@ -18,6 +18,7 @@ import {
 } from '../routeAdd.js'
 import { confirmSheet } from '../sheet.js'
 import { tunnelTargetLabel } from '../labels.js'
+import { agentAtLeast } from '../agentConfig.js'
 import { Overlay } from '../ui/Overlay.jsx'
 import { Section } from '../ui/Section.jsx'
 import { ListRow } from '../ui/ListRow.jsx'
@@ -34,7 +35,7 @@ import { ErrorLine } from '../ui/ErrorLine.jsx'
 // кнопку «назад». Системная кнопка Telegram закрывает весь слой маршрутов --
 // она принадлежит навигации приложения, а не этому экрану; терять при этом
 // нечего, ничего ещё не применено.
-export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose, onApplied }) {
+export function RouteAddScreen({ routerID, asleep, snapshot, agentVersion = '', openSheet, onClose, onApplied }) {
   const deadline = { deadlineMs: asleep ? 6 * 60_000 : 90_000 }
   const [step, setStep] = useState('where')
   const [tunnel, setTunnel] = useState(null)
@@ -57,6 +58,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
   const plan = useCommand(routerID)
 
   const hrNeoRunning = hrNeoRouteWritesAvailable(snapshot)
+  const geoAvailable = hrNeoRunning && (!agentVersion || agentAtLeast(agentVersion, 'v0.63.0'))
   const hrNeoRouting = { hrNeoRunning, hrNeoLocal: snapshot?.hr_neo?.source === 'local' }
   const tunnels = rebindTargets(tunnelRows(snapshot))
   const manualParsed = parseManualTargets(manual)
@@ -221,7 +223,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               </button>
               {/* Гео-теги разворачивает только HydraRoute Neo: без него
                   вкладка обещала бы правило, которое ничего не ведёт. */}
-              {hrNeoRunning && (
+              {geoAvailable && (
                 <button type="button" class={`seg-btn${mode === 'geo' ? ' seg-btn-on' : ''}`} aria-pressed={mode === 'geo'} onClick={openGeo}>
                   Гео
                 </button>
@@ -260,7 +262,7 @@ export function RouteAddScreen({ routerID, asleep, snapshot, openSheet, onClose,
               </>
             )}
 
-            {mode === 'geo' && hrNeoRunning && (
+            {mode === 'geo' && geoAvailable && (
               <Section title="Гео-теги роутера">
                 <div class="card card-form">
                   <div class="field">

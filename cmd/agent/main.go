@@ -176,7 +176,7 @@ func main() {
 		runner.OnCommand = unstickWatcher.NoteCommand
 	}
 	runner.OnMutationDone = func(action string) {
-		if action == "entware_clean_run" {
+		if action == "entware_clean_run" || action == "opkg_upgrade" || action == "opkg_upgrade_selected" || action == "hrneo_update" || action == "opkg_feed_disable" {
 			for _, c := range singleChecks {
 				if es, ok := c.(*checks.EntwareSpaceCheck); ok {
 					es.Invalidate()
@@ -281,6 +281,19 @@ func buildUnstick(cfg *agent.Config, awg unstick.AWG, exec actions.ExecFunc, log
 		exec = actions.DefaultExec
 	}
 	cronRunning := upgradeInProgress(actions.OpkgCronSharedLockDir, time.Now)
+	var kernelUnavailable func(context.Context) bool
+	if sysClient, ok := awg.(interface {
+		SystemInfo(context.Context) (*awgmgr.SystemInfo, error)
+	}); ok {
+		kernelUnavailable = func(ctx context.Context) bool {
+			info, err := sysClient.SystemInfo(ctx)
+			if err != nil || info == nil {
+				return false
+			}
+			return strings.EqualFold(info.ActiveBackend, "nativewg") ||
+				(info.IsOS5 && !info.KernelModuleLoaded && !info.KernelModuleExists)
+		}
+	}
 	w := unstick.New(unstick.Config{
 		Enabled:         true,
 		BrokenAfter:     unstickThreshold(cfg.Unstick.BrokenAfterSec),
@@ -291,9 +304,38 @@ func buildUnstick(cfg *agent.Config, awg unstick.AWG, exec actions.ExecFunc, log
 		AWG:               awg,
 		RestartService:    awgmServiceRestart(exec),
 		UpgradeInProgress: func() bool { return maintenanceActive != nil && maintenanceActive() || cronRunning() },
+		WANReachable:      directWANReachable,
+		KernelUnavailable: kernelUnavailable,
 		Logger:            logger.With("component", "unstick"),
 	})
 	return w, unstick.Check{Source: w}
+}
+
+// directWANReachable checks direct WAN connectivity via concurrent TCP dials
+// to Yandex DNS HTTPS endpoints before unstick restarts multiple tunnels.
+func directWANReachable(ctx context.Context) bool {
+	targets := []string{"77.88.8.8:443", "77.88.8.1:443"}
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	okCh := make(chan bool, len(targets))
+	var d net.Dialer
+	for _, addr := range targets {
+		go func(a string) {
+			conn, err := d.DialContext(pctx, "tcp", a)
+			if err == nil {
+				_ = conn.Close()
+				okCh <- true
+				return
+			}
+			okCh <- false
+		}(addr)
+	}
+	for range targets {
+		if <-okCh {
+			return true
+		}
+	}
+	return false
 }
 
 // unstickWaitLimit -- сколько выход агента ждёт сторожа: перезапуск службы
@@ -689,12 +731,6 @@ func readCachedDNSEndpoints(ctx context.Context) ([]keenetic.DNSEndpoint, error)
 	return eps, err
 }
 
-// readDNSEndpoints читает апстримы активного DNS-движка роутера (dns-proxy или hrdns при opkg dns-override).
-func readDNSEndpoints(ctx context.Context) ([]keenetic.DNSEndpoint, error) {
-	eps, _, err := readActiveDNSVia(ctx, checks.OSExec{}, hrdns.NewDefault())
-	return eps, err
-}
-
 // readDNSEndpointsVia -- то же чтение через заданный запуск команд. Сбой
 // чтения сбрасывает признак списков прошивки в «неизвестно»: число из прошлого
 // удачного чтения выдавалось бы за нынешнее (ревью v0.56, I2).
@@ -729,19 +765,13 @@ func readActiveDNSVia(ctx context.Context, r keenetic.CmdRunner, hd *hrdns.Detec
 				Engine:       "hrdns",
 				HRDNSRunning: st.Running,
 				Groups:       parsed.Groups,
+				Warnings:     parsed.Warnings,
 			}
 			lastDNSEngine.Store(&eng)
 			if parseErr != nil {
 				return nil, eng, parseErr
 			}
-			var perIface []keenetic.DNSEndpoint
-			for _, ep := range keenetic.ParseDNSEndpoints(rc) {
-				if ep.NDMSName != "" {
-					perIface = append(perIface, ep)
-				}
-			}
-			eps := append(append([]keenetic.DNSEndpoint(nil), parsed.Endpoints...), perIface...)
-			return eps, eng, nil
+			return append([]keenetic.DNSEndpoint(nil), parsed.Endpoints...), eng, nil
 		}
 		eng := checks.DNSEngineInfo{Engine: "override_other"}
 		lastDNSEngine.Store(&eng)
@@ -797,15 +827,6 @@ func buildDNSCheck(cfg *agent.Config, awgClient *awgmgr.Client, logger *slog.Log
 
 	var endpoints []keenetic.DNSEndpoint
 	var endpointProvider func(context.Context) ([]keenetic.DNSEndpoint, error)
-	if dc.AutoDiscover {
-		endpointProvider = func(ctx context.Context) ([]keenetic.DNSEndpoint, error) {
-			eps, err := readDNSEndpoints(ctx)
-			if err != nil && logger != nil {
-				logger.Warn("dns auto-discover skipped", "err", err)
-			}
-			return eps, err
-		}
-	}
 
 	for _, ec := range dc.Endpoints {
 		ep := keenetic.DNSEndpoint{
@@ -854,6 +875,7 @@ func buildDNSCheck(cfg *agent.Config, awgClient *awgmgr.Client, logger *slog.Log
 func dnsProbeBase(awgClient *awgmgr.Client, logger *slog.Logger) checks.DNS {
 	return checks.DNS{
 		IfaceDialFn:     checks.IfaceDialer,
+		IfaceExists:     func(iface string) bool { _, err := net.InterfaceByName(iface); return err == nil },
 		HTTPClient:      &http.Client{Timeout: 5 * time.Second},
 		PerProbeTimeout: 3 * time.Second,
 		IfaceMapProvider: func(ctx context.Context) (map[string]string, error) {
@@ -878,7 +900,11 @@ func fetchIfaceMap(ctx context.Context, awgClient *awgmgr.Client) (map[string]st
 	}
 	m := make(map[string]string, len(ta.Tunnels))
 	for _, t := range ta.Tunnels {
-		if t.NDMSName != "" && t.InterfaceName != "" && dnsIfaceMapTunnelUsable(t) {
+		if t.InterfaceName == "" || !dnsIfaceMapTunnelUsable(t) {
+			continue
+		}
+		m[t.InterfaceName] = t.InterfaceName
+		if t.NDMSName != "" {
 			m[t.NDMSName] = t.InterfaceName
 		}
 	}

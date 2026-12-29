@@ -150,11 +150,11 @@ func (h HydraRouteCheck) detectRouteMechanisms(ctx context.Context) (routeMechan
 		}
 	}
 	if ar, err := h.Client.AWGMRouteStatus(ctx); err == nil && ar != nil {
-		out.AWGMRouteEnabled = ar.Enabled
+		out.AWGMRouteEnabled = ar.IsEnabled()
 		out.AWGMRouteActive = ar.IsActive()
 		out.AWGMRouteMode = strings.TrimSpace(ar.Mode)
 		out.AWGMRouteVersion = strings.TrimSpace(ar.Version)
-		out.AWGMRouteRuleCount = ar.RuleCount
+		out.AWGMRouteRuleCount = ar.EffectiveRuleCount()
 	}
 	dns, err := h.Client.ListDNSRoutes(ctx)
 	if err != nil {

@@ -252,7 +252,7 @@ func TestRouteRebindRequiresReadableInventoryBeforeAnyWrites(t *testing.T) {
 	}
 }
 
-func TestImportTunnelLocalHRNeoDoesNotPermitOrRestart(t *testing.T) {
+func TestImportTunnelLocalHRNeoPermitsPolicyAndRestarts(t *testing.T) {
 	var permits []string
 	srv := hrImportFakeOpts(t, []string{"running"}, &permits, hrFakeOpts{hrStatus: http.StatusNotFound})
 	c := awgmgr.New(srv.URL)
@@ -268,9 +268,12 @@ func TestImportTunnelLocalHRNeoDoesNotPermitOrRestart(t *testing.T) {
 	conf := base64.StdEncoding.EncodeToString([]byte(awgConf))
 	out, err := ImportTunnel(context.Background(), c, exec, noSleep, conf, "a3-nl2_awgtop", true, "nativewg", "")
 	if err != nil {
-		t.Fatalf("import should still succeed: %v\n%s", err, out)
+		t.Fatalf("import should succeed: %v\n%s", err, out)
 	}
-	if len(permits) != 0 || restarted {
-		t.Fatalf("import changed local HR Neo: permits=%v restarted=%t\n%s", permits, restarted, out)
+	if len(permits) == 0 || !restarted {
+		t.Fatalf("expected NDMS policy permit and S99hrneo restart on local HR Neo: permits=%v restarted=%t\n%s", permits, restarted, out)
+	}
+	if !strings.Contains(out, "HRWeb") {
+		t.Fatalf("expected HRWeb note in output, got:\n%s", out)
 	}
 }

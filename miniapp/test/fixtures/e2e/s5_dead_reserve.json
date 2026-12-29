@@ -38,8 +38,10 @@
   "tunnels": [
     {
       "active_default_known": true,
+      "awg_version": "awg2",
       "awgm_conn": "disconnected",
       "awgm_conn_reason": "timeout",
+      "backend": "kernel",
       "default_route_intent": true,
       "enabled": true,
       "handshake_age_sec": 2400,
@@ -54,8 +56,10 @@
     },
     {
       "active_default_known": true,
+      "awg_version": "awg2",
       "awgm_conn": "connected",
       "awgm_conn_latency_ms": 42,
+      "backend": "kernel",
       "default_route_intent": true,
       "enabled": true,
       "handshake_age_sec": 2400,
@@ -73,8 +77,10 @@
     },
     {
       "active_default_known": true,
+      "awg_version": "awg2",
       "awgm_conn": "connected",
       "awgm_conn_latency_ms": 42,
+      "backend": "nativewg",
       "default_route_intent": true,
       "enabled": true,
       "handshake_age_sec": 17,

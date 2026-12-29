@@ -75,14 +75,16 @@ export function TrafficPath({
       {/* Развилка в стиле «Тактильного пульта»: верхний узел и две плавные
           кривые к карточкам веток. По живой ветке VPN-туннеля бежит мягкий
           световой импульс. */}
-      <svg class="tp-fork" viewBox="0 0 320 52" preserveAspectRatio="none" fill="none" aria-hidden="true">
-        <circle class={`tp-fork-node tp-fork-node-${s.tunnel}`} cx="160" cy="7" r="4.5" />
-        <path class={`tp-line tp-line-${s.tunnel}`} d="M160 11v9c0 7-8 9-16 9H92c-8 0-12 4-12 12v11" />
-        {s.tunnel === 'up' && (
-          <path class="tp-line tp-line-flow tp-line-flow-sig" d="M160 11v9c0 7-8 9-16 9H92c-8 0-12 4-12 12v11" />
-        )}
-        <path class={`tp-line tp-line-${s.direct}`} d="M160 11v9c0 7 8 9 16 9h52c8 0 12 4 12 12v11" />
-      </svg>
+      <div class="tp-fork-wrap" aria-hidden="true">
+        <span class={`tp-fork-dot tp-fork-node-${s.tunnel}`} />
+        <svg class="tp-fork" viewBox="0 0 320 52" preserveAspectRatio="none" fill="none" aria-hidden="true">
+          <path class={`tp-line tp-line-${s.tunnel}`} d="M160 11v9c0 7-8 9-16 9H92c-8 0-12 4-12 12v11" />
+          {s.tunnel === 'up' && (
+            <path class="tp-line tp-line-flow tp-line-flow-sig" d="M160 11v9c0 7-8 9-16 9H92c-8 0-12 4-12 12v11" />
+          )}
+          <path class={`tp-line tp-line-${s.direct}`} d="M160 11v9c0 7 8 9 16 9h52c8 0 12 4 12 12v11" />
+        </svg>
+      </div>
 
       <div class="tp-branches">
         <div class={`tp-branch tp-branch-${s.tunnel}`}>

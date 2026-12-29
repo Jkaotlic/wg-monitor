@@ -285,6 +285,8 @@ describe('canMigrateRule', () => {
   const RUNNING = { hr_neo: { installed: true, running: true } }
   it('только статический маршрут и только при работающем Neo', () => {
     expect(canMigrateRule({ kind: 'static', id: 's1' }, RUNNING)).toBe(true)
+    expect(canMigrateRule({ kind: 'static', id: 's1' }, RUNNING, 'v0.62.9')).toBe(false)
+    expect(canMigrateRule({ kind: 'static', id: 's1' }, RUNNING, 'v0.63.0')).toBe(true)
     expect(canMigrateRule({ kind: 'dns', id: 'd1' }, RUNNING)).toBe(false)
     expect(canMigrateRule({ kind: 'static', id: 's1' }, { hr_neo: { installed: true, running: false } })).toBe(false)
     expect(canMigrateRule({ kind: 'static', id: 's1' }, null)).toBe(false)

@@ -29,7 +29,7 @@ func ConfHasAWG3Params(conf []byte) bool {
 			continue
 		}
 		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "headerprotectionkey", "randomtrailers", "contentpaddingaddition":
+		case "headerprotectionkey", "randomtrailers", "contentpaddingaddition", "disablecookies":
 			return true
 		}
 	}

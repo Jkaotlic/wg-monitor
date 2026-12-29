@@ -400,6 +400,9 @@ func miniappFleetHandler(d Deps) http.HandlerFunc {
 		if resp.Notify.RoutersWithoutRecipients == nil {
 			resp.Notify.RoutersWithoutRecipients = []string{}
 		}
+		if resp.Notify.RoutersWithAllRecipientsMuted == nil {
+			resp.Notify.RoutersWithAllRecipientsMuted = []string{}
+		}
 		for _, t := range gaps.Unreachable {
 			resp.Notify.Unreachable = append(resp.Notify.Unreachable, miniappFleetUnreachable{
 				TelegramUserID: t.TelegramUserID,

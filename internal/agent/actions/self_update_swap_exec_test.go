@@ -127,7 +127,7 @@ exec /bin/mv "$@"
 	must(err)
 	defer lock.Close()
 	cmd := exec.Command("sh", script)
-	cmd.Env = append(os.Environ(), "PATH="+shims+":/usr/bin:/bin", "D="+d)
+	cmd.Env = append(os.Environ(), "PATH="+shims+":/usr/bin:/bin", "SELF_UPDATE_PATH="+shims+":/usr/bin:/bin", "D="+d)
 	cmd.ExtraFiles = []*os.File{lock}
 	out, runErr := cmd.CombinedOutput()
 	got, err := os.ReadFile(bin)

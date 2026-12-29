@@ -180,6 +180,20 @@ func TestRenderCaddyfileNoGlobalCSP(t *testing.T) {
 	}
 }
 
+func TestRenderCaddyfileScopesXFrameOptionsOutsideMiniapp(t *testing.T) {
+	got, err := RenderCaddyfile(CaddyParams{
+		Domain: "wgmon.example.com",
+		Email:  "admin@example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(got)
+	if !strings.Contains(s, "not path /miniapp*") || !strings.Contains(s, `header @not_miniapp X-Frame-Options "DENY"`) {
+		t.Errorf("Caddyfile must scope X-Frame-Options DENY outside /miniapp*:\n%s", s)
+	}
+}
+
 func TestStaticTemplates(t *testing.T) {
 	for _, name := range []string{
 		"wg-monitor-backend.service",

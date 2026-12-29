@@ -74,7 +74,7 @@ func PingCheckToggle(ctx context.Context, c *awgmgr.Client, exec ExecFunc, tunne
 	}
 	cmd := "interface " + ndmsName + " ping-check"
 	if !enable {
-		cmd = "no " + cmd
+		cmd = "interface " + ndmsName + " no ping-check"
 	}
 	out, ndmcErr := exec(ctx, "ndmc", "-c", cmd)
 	if ndmcErr == nil {

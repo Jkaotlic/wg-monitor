@@ -2109,7 +2109,7 @@ body {
   align-items: center;
   justify-content: center;
   flex: none;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb, var(--sig) 28%, transparent);
@@ -3399,11 +3399,32 @@ body {
   to { stroke-dashoffset: 0; }
 }
 
+.tp-fork-wrap {
+  position: relative;
+  width: 100%;
+  height: 52px;
+}
+
 .tp-fork {
   display: block;
   width: 100%;
   height: 52px;
 }
+
+.tp-fork-dot {
+  position: absolute;
+  top: 2.5px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--sig);
+  transform: translateX(-50%);
+}
+
+.tp-fork-dot.tp-fork-node-up { background: var(--sig); }
+.tp-fork-dot.tp-fork-node-down { background: var(--bad); }
+.tp-fork-dot.tp-fork-node-unknown { background: var(--dim); }
 
 .tp-fork-node { fill: var(--sig); }
 .tp-fork-node-up { fill: var(--sig); }
@@ -6454,6 +6475,12 @@ body {
 
 .snapshot-banner > span { color: var(--muted); }
 .snapshot-banner > .btn { grid-column: 2; grid-row: 1 / span 2; }
+.snapshot-banner-progress {
+  display: block;
+  border-color: color-mix(in srgb, var(--sig) 40%, var(--line));
+  background: color-mix(in srgb, var(--sig) 8%, var(--surface));
+  color: var(--sig);
+}
 .snapshot-banner-error { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); color: var(--bad); }
 
 .tunnel-freshness {
@@ -6684,7 +6711,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);

@@ -738,12 +738,30 @@ func parseServerConfig(conf string) (serverParams, error) {
 		val := strings.TrimSpace(v)
 		switch key {
 		case "Address":
-			p, err := netip.ParsePrefix(val)
-			if err != nil {
-				return out, fmt.Errorf("parse server Address: %w", err)
+			var foundV4 bool
+			for _, part := range strings.Split(val, ",") {
+				part = strings.TrimSpace(part)
+				if part == "" {
+					continue
+				}
+				p, err := netip.ParsePrefix(part)
+				if err != nil {
+					continue
+				}
+				out.Used[p.Addr()] = true
+				if !foundV4 && p.Addr().Is4() {
+					out.Prefix = p
+					foundV4 = true
+				}
 			}
-			out.Prefix = p
-			out.Used[p.Addr()] = true
+			if !foundV4 {
+				p, err := netip.ParsePrefix(strings.TrimSpace(strings.Split(val, ",")[0]))
+				if err != nil {
+					return out, fmt.Errorf("parse server Address: %w", err)
+				}
+				out.Prefix = p
+				out.Used[p.Addr()] = true
+			}
 		case "AllowedIPs":
 			for _, part := range strings.Split(val, ",") {
 				p, err := netip.ParsePrefix(strings.TrimSpace(part))
@@ -837,11 +855,12 @@ func buildClientConfig(cfg Config, params serverParams, privateKey, serverPublic
 		fmt.Fprintf(&b, "DNS = %s\n", strings.Join(cfg.DNS, ", "))
 	}
 	keys := []string{
+		"MTU",
 		"Jc", "Jmin", "Jmax",
 		"S1", "S2", "S3", "S4",
 		"H1", "H2", "H3", "H4",
 		"I1", "I2", "I3", "I4", "I5",
-		"HeaderProtectionKey", "RandomTrailers", "ContentPaddingAddition",
+		"HeaderProtectionKey", "RandomTrailers", "ContentPaddingAddition", "DisableCookies",
 	}
 	for _, key := range keys {
 		if value := params.Fields[key]; value != "" {
@@ -869,9 +888,11 @@ var amneziaClientFieldMap = map[string]string{
 	"i3":                     "I3",
 	"i4":                     "I4",
 	"i5":                     "I5",
+	"mtu":                    "MTU",
 	"headerprotectionkey":    "HeaderProtectionKey",
 	"randomtrailers":         "RandomTrailers",
 	"contentpaddingaddition": "ContentPaddingAddition",
+	"disablecookies":         "DisableCookies",
 }
 
 func amneziaClientField(key string) (string, bool) {

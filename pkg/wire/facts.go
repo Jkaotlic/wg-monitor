@@ -328,5 +328,6 @@ type UnstickEvent struct {
 	Steps      []string  `json:"steps"`
 	Result     string    `json:"result"`
 	To         string    `json:"to,omitempty"`
+	Error      string    `json:"error,omitempty"`
 	At         time.Time `json:"at"`
 }

@@ -1,5 +1,6 @@
 import { pluralRu } from './labels.js'
 import { plainHyphens } from './text.js'
+import { agentAtLeast } from './agentConfig.js'
 
 // Превью изменений маршрутизации: что именно уйдёт в туннель или исчезнет
 // из него. Чистые функции -- вся работа с планом агента живёт здесь, экран
@@ -250,7 +251,8 @@ export function hrNeoRouteWritesAvailable(snapshot) {
 }
 
 // Перенос в Neo доступен только для статического маршрута.
-export function canMigrateRule(rule, snapshot) {
+export function canMigrateRule(rule, snapshot, agentVersion = '') {
+  if (agentVersion && !agentAtLeast(agentVersion, 'v0.63.0')) return false
   return rule?.kind === 'static' && !rule.read_only && hrNeoRouteWritesAvailable(snapshot)
 }
 

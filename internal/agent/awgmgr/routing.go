@@ -52,6 +52,12 @@ func (c *Client) listDNSRoutes(ctx context.Context, requireComplete bool) ([]DNS
 		}
 	}
 	if !hasHR && c.LocalHRNeo != nil {
+		// On awg-manager 2.21+ running AWGM Route (fircd), /api/dns-routes/list
+		// is intentionally empty. Falling back to stale local HR-Neo domain.conf
+		// would inject phantom active rules into checks and snapshots.
+		if ar, arErr := c.AWGMRouteStatus(ctx); arErr == nil && ar != nil && (ar.IsActive() || ar.IsEnabled()) {
+			return env.Data, nil
+		}
 		localRules, err := c.LocalHRNeo.parseDNSRoutes(requireComplete)
 		if err != nil && requireComplete {
 			return nil, fmt.Errorf("read local HydraRoute Neo inventory: %w", err)
@@ -330,6 +336,22 @@ func (c *Client) AWGMRouteStatus(ctx context.Context) (*AWGMRouteStatus, error) 
 		return &env.Data, nil
 	}
 	return nil, nil
+}
+
+// FircGroups fetches GET /api/firc/groups .data[], returning (nil, nil) on
+// older awg-manager builds without AWGM Route (fircd).
+func (c *Client) FircGroups(ctx context.Context) ([]FircGroup, error) {
+	var env Envelope[[]FircGroup]
+	if err := c.get(ctx, "/api/firc/groups", &env); err != nil {
+		if IsEndpointMissing(err) || strings.Contains(err.Error(), "HTTP 405") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !env.Success {
+		return nil, fmt.Errorf("awgmgr /api/firc/groups: success=false")
+	}
+	return env.Data, nil
 }
 
 // HydraRouteControl posts {"action":"<action>"} to /api/system/hydraroute-control,

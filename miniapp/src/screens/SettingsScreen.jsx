@@ -7,7 +7,7 @@ import { useCommand } from '../useCommand.js'
 import { thresholdRows, auditRows, firmwareStatus, panelRow, agentRow } from '../settings.js'
 import { versionsRows, unknownLine, installedRows, checkedAtText } from '../versions.js'
 import { localSheet } from '../sheet.js'
-import { agentVersionKnown, AGENT_VERSION_UNKNOWN_NOTE } from '../agentConfig.js'
+import { agentAtLeast, agentVersionKnown, AGENT_VERSION_UNKNOWN_NOTE } from '../agentConfig.js'
 import {
   MAINT_TEXTS,
   mayMaintain,
@@ -491,17 +491,21 @@ export function SettingsSections({ routerID, routerName = '', asleep, openSheet,
                 </>
               )}
             </div>
-            <details class="card settings-card">
-              <summary>Выбрать пакеты Entware</summary>
-              <div class="field">
-                <label for="opkg-packages">Имена пакетов через пробел или запятую</label>
-                <input id="opkg-packages" type="text" value={opkgSelection} onInput={(event) => setOpkgSelection(event.currentTarget.value)} />
-              </div>
-              <button type="button" class="btn btn-ghost btn-wide" disabled={!selectedPackages.length}
-                onClick={() => openSheet(opkgUpgradeSheet({ routerID, asleep, onResult: setOpkgResult, packages: selectedPackages }))}>
-                Обновить выбранные
-              </button>
-            </details>
+            {agentAtLeast(settings?.agent_version, 'v0.68.0') ? (
+              <details class="card settings-card">
+                <summary>Выбрать пакеты Entware</summary>
+                <div class="field">
+                  <label for="opkg-packages">Имена пакетов через пробел или запятую</label>
+                  <input id="opkg-packages" type="text" value={opkgSelection} onInput={(event) => setOpkgSelection(event.currentTarget.value)} />
+                </div>
+                <button type="button" class="btn btn-ghost btn-wide" disabled={!selectedPackages.length}
+                  onClick={() => openSheet(opkgUpgradeSheet({ routerID, asleep, onResult: setOpkgResult, packages: selectedPackages }))}>
+                  Обновить выбранные
+                </button>
+              </details>
+            ) : (
+              <p class="hint">Выборочное обновление пакетов Entware появится после обновления агента до v0.68.0.</p>
+            )}
             <button type="button" class="btn btn-ghost btn-wide" onClick={() => openSheet(opkgUpgradeSheet({ routerID, asleep, onResult: setOpkgResult }))}>
               Обновить пакеты Entware
             </button>
