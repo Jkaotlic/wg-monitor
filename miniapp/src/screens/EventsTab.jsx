@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks'
-import { fetchTimeline, fetchRouterOperations } from '../api.js'
+import { fetchTimeline, fetchRouterOperations, fetchRouterUnstick } from '../api.js'
 import { groupByDay } from '../events.js'
 import { incidentLine, groupIncidentsByDay, feedRows, dayTitle } from '../incidents.js'
 import { OperationsSection } from '../components/OperationsSection.jsx'
@@ -25,6 +25,7 @@ function time(ts) {
 export function EventsTab({ routerID, routerName }) {
   const [data, setData] = useState(null)
   const [operations, setOperations] = useState([])
+  const [unstick, setUnstick] = useState(null)
   const [error, setError] = useState(null)
   const [raw, setRaw] = useState(false)
   const [retrySeq, setRetrySeq] = useState(0)
@@ -50,13 +51,20 @@ export function EventsTab({ routerID, routerName }) {
   useEffect(() => {
     if (raw) {
       setOperations([])
+      setUnstick(null)
       return undefined
     }
     let current = true
     setOperations([])
+    setUnstick(null)
     fetchRouterOperations(routerID)
       .then((ops) => {
         if (current) setOperations(ops?.operations ?? [])
+      })
+      .catch(() => {})
+    fetchRouterUnstick(routerID, DAYS)
+      .then((u) => {
+        if (current) setUnstick(u ?? null)
       })
       .catch(() => {})
     return () => {
@@ -99,17 +107,34 @@ export function EventsTab({ routerID, routerName }) {
         </button>
       </div>
 
-      {raw ? <RawFeed data={data} /> : <IncidentFeed data={data} operations={operations} />}
+      {raw ? <RawFeed data={data} /> : <IncidentFeed data={data} operations={operations} unstick={unstick} />}
     </div>
   )
 }
 
-function IncidentFeed({ data, operations = [] }) {
+function IncidentFeed({ data, operations = [], unstick = null }) {
   const incidents = data.incidents ?? []
   const groups = groupIncidentsByDay(incidents, DAYS)
 
   return (
     <>
+      {unstick?.total > 0 && (
+        <section class="section">
+          <h2 class="section-title">Сторож зависаний · {DAYS} дней</h2>
+          <div class="card card-rows">
+            <p class="card-foot">
+              Срабатываний: {unstick.total} · перезапусков: {unstick.restarted} · не помогло: {unstick.gave_up}
+            </p>
+            {(unstick.top_tunnels ?? []).slice(0, 5).map((t) => (
+              <p key={t.tunnel_id} class="card-foot">
+                «{t.tunnel_name || t.tunnel_id}»: {t.total}
+                {t.gave_up > 0 ? ` (не помогло: ${t.gave_up})` : ''}
+                {t.last_error ? ` — ${t.last_error}` : ''}
+              </p>
+            ))}
+          </div>
+        </section>
+      )}
       <OperationsSection operations={operations} />
 
       {data.truncated && (

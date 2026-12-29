@@ -66,7 +66,7 @@ export function TrafficPath({
           <span>Устройства → Роутер</span>
         </span>
         {freshnessLabel ? (
-          <span class={`tp-head-fresh tunnel-freshness${freshnessWarn ? ' tunnel-freshness-warn' : ''}`}>
+          <span class={`tp-head-fresh tunnel-freshness${freshnessWarn ? ' tunnel-freshness-warn' : ''}${stale || s.tunnel === 'down' || s.tunnel === 'unknown' ? ' tp-head-fresh-muted' : ''}`}>
             {freshnessLabel}
           </span>
         ) : null}

@@ -101,3 +101,28 @@ func TestAdviseDNS_HygieneWarnings(t *testing.T) {
 		t.Fatalf("missing single_ru_hostname_upstream advice in:\n%s", gotRu)
 	}
 }
+
+func TestAdviseTunnel_DefaultEgressBroken(t *testing.T) {
+	got := FormatHard(HardArgs{
+		Nickname:  "de4ddy",
+		CheckName: "tunnel_awg10",
+		HardSince: time.Now(),
+		Check: wire.Check{
+			Name:   "tunnel_awg10",
+			Status: "fail",
+			Details: map[string]any{
+				"backend":               "kernel",
+				"default_egress":        true,
+				"default_egress_broken": true,
+			},
+		},
+	})
+	if !strings.Contains(got, "главным выходом роутера") {
+		t.Fatalf("missing default_egress_broken advice in:\n%s", got)
+	}
+	for _, bad := range []string{"default_egress", "routeTag", "nativewg", "kmod"} {
+		if strings.Contains(strings.ToLower(got), strings.ToLower(bad)) {
+			t.Fatalf("forbidden jargon %q leaked in:\n%s", bad, got)
+		}
+	}
+}

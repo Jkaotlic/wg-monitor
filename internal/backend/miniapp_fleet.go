@@ -190,6 +190,13 @@ type miniappFleetWatchdog struct {
 	LastOfflineMaybeDeliveredAt     string `json:"last_offline_maybe_delivered_at,omitempty"`
 }
 
+type miniappFleetUnstick struct {
+	Total      int                    `json:"total"`
+	Restarted  int                    `json:"restarted"`
+	GaveUp     int                    `json:"gave_up"`
+	TopTunnels []db.UnstickTunnelStat `json:"top_tunnels,omitempty"`
+}
+
 type miniappFleetResp struct {
 	GeneratedAt string                `json:"generated_at"`
 	Totals      miniappFleetTotals    `json:"totals"`
@@ -200,6 +207,8 @@ type miniappFleetResp struct {
 	// Backup -- состояние ночного бэкапа (только админу: весь экран админский).
 	// Причины словами, без путей и сырых ошибок; нет поля -- не подключено.
 	Backup *backupSummary `json:"backup,omitempty"`
+	// Unstick7d -- агрегированная сводка сторожа зависаний за 7 дней.
+	Unstick7d *miniappFleetUnstick `json:"unstick_7d,omitempty"`
 	// ReviveEnabled -- сервер умеет оживлять (есть ключ). false -- экран
 	// говорит «не настроено» и кнопку не показывает.
 	ReviveEnabled bool `json:"revive_enabled"`
@@ -408,6 +417,17 @@ func miniappFleetHandler(d Deps) http.HandlerFunc {
 				TelegramUserID: t.TelegramUserID,
 				UpdatedAt:      t.UpdatedAt,
 			})
+		}
+
+		if sum, uerr := d.DB.UnstickEvents().SummarySince(0, now.Add(-7*24*time.Hour), 0); uerr == nil && sum.Total > 0 {
+			resp.Unstick7d = &miniappFleetUnstick{
+				Total:      sum.Total,
+				Restarted:  sum.Restarted,
+				GaveUp:     sum.GaveUp,
+				TopTunnels: sum.TopTunnels,
+			}
+		} else if uerr != nil && d.Logger != nil {
+			d.Logger.Warn("сводка парка: unstick_7d не прочитан", "err", uerr)
 		}
 
 		if d.HeartbeatStats != nil {

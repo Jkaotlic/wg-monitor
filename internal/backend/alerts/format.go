@@ -1492,25 +1492,30 @@ func dnsRuAdvise(d map[string]any) string {
 
 func adviseTunnel(d map[string]any, ns []NeighborSummary) string {
 	age, hasAge := intOrZero(d, "handshake_age_sec")
+	defaultBroken, _ := boolOrFalse(d, "default_egress_broken")
+	defaultBrokenHint := ""
+	if defaultBroken {
+		defaultBrokenHint = " Этот VPN-туннель выбран главным выходом роутера, но сейчас выключен или не работает — переключите главный выход на рабочий VPN-туннель."
+	}
 	if unsupported, _ := boolOrFalse(d, "kernel_backend_unsupported"); unsupported {
-		return "После обновления прошивки этот тип VPN-туннеля больше не поддерживается роутером — пересоздайте или замените его в приложении, роутер сам выберет рабочий режим."
+		return "После обновления прошивки этот тип VPN-туннеля больше не поддерживается роутером — пересоздайте или замените его в приложении, роутер сам выберет рабочий режим." + defaultBrokenHint
 	}
 	if conflict, hasConflict := boolOrFalse(d, "address_conflict"); (hasConflict && conflict) || strOrEmpty(d, "failure_kind") == "address_conflict" {
-		return "У этого VPN-туннеля адрес совпал с адресом другого VPN-туннеля — сам он не поднимется. Нажмите «Починить» в приложении: оно перевыпустит настройки VPN-туннеля заново."
+		return "У этого VPN-туннеля адрес совпал с адресом другого VPN-туннеля — сам он не поднимется. Нажмите «Починить» в приложении: оно перевыпустит настройки VPN-туннеля заново." + defaultBrokenHint
 	}
 	if tunnelProbeOnly(d) {
-		return "Проверьте доступность контрольной цели awg-manager и повторите проверку. По этому результату перезапуск VPN-туннеля не требуется."
+		return "Проверьте доступность контрольной цели awg-manager и повторите проверку. По этому результату перезапуск VPN-туннеля не требуется." + defaultBrokenHint
 	}
 	if via := strOrEmpty(d, trafficViaKey); via != "" {
-		return "Спешки нет: трафик идёт через «" + via + "». Нажмите «Починить» в приложении, чтобы запасной VPN-туннель снова был готов подхватить трафик."
+		return "Спешки нет: трафик идёт через «" + via + "». Нажмите «Починить» в приложении, чтобы запасной VPN-туннель снова был готов подхватить трафик." + defaultBrokenHint
 	}
 	if !hasAge {
 		// Про увод трафика говорим только когда уводить есть куда: обещать
 		// обход, которого нет, -- то же враньё, что и молчать о нём.
 		if !noLiveSpare(d, ns) {
-			return "Проверьте, открываются ли сайты через этот VPN-туннель. Если связи нет, нажмите «Починить» в приложении; доступен запасной VPN-туннель."
+			return "Проверьте, открываются ли сайты через этот VPN-туннель. Если связи нет, нажмите «Починить» в приложении; доступен запасной VPN-туннель." + defaultBrokenHint
 		}
-		return "Проверьте, открываются ли сайты через этот VPN-туннель. Если связи нет, нажмите «Починить» в приложении."
+		return "Проверьте, открываются ли сайты через этот VPN-туннель. Если связи нет, нажмите «Починить» в приложении." + defaultBrokenHint
 	}
 	var base string
 	if age > 600 {
@@ -1527,7 +1532,7 @@ func adviseTunnel(d map[string]any, ns []NeighborSummary) string {
 	if pingCheckIsDisabled(d) {
 		base += " Заодно включите проверку связи для этого VPN-туннеля на экране «Настройки»: сейчас она выключена, и бот судит о VPN-туннеле по косвенным признакам."
 	}
-	return base
+	return base + defaultBrokenHint
 }
 
 // pingCheckIsDisabled reports whether the tunnel's awg-manager pingCheck watchdog

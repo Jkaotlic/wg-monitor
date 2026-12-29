@@ -112,6 +112,7 @@ var (
 	tunnelActions = map[string]bool{
 		"tunnel_enable": true, "tunnel_disable": true, "tunnel_restart": true,
 		"tunnel_delete": true, "tunnel_import": true, "tunnel_power": true,
+		"tunnel_migrate_backend": true,
 	}
 	routerActions = map[string]bool{
 		"restart_tunnel": true, // RestartAll -- все туннели разом

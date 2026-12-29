@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -132,11 +133,51 @@ func (p *Policy) runLoop(ctx context.Context, name string, every, initialDelay t
 // новая версия завела бы свою строку (ключ включает версию).
 const updateRemindersKeepDismissed = 90 * 24 * time.Hour
 
+// compactOKDetailsKeep -- как долго старые ok-строки events хранят полный
+// details_json. Свежее состояние всегда лежит в latest_events; из истории
+// подробности читаются только для resolver_guard, bypass_leak и сбоев.
+const compactOKDetailsKeep = 24 * time.Hour
+
+const compactOKLastIDKey = "retention.compact_ok_last_id"
+
+func (p *Policy) loadCompactOKCursor() int64 {
+	if p.DB == nil {
+		return 0
+	}
+	raw, err := p.DB.KV().Get(compactOKLastIDKey)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
+func (p *Policy) saveCompactOKCursor(id int64) {
+	if p.DB == nil || id <= 0 {
+		return
+	}
+	if err := p.DB.KV().Set(compactOKLastIDKey, strconv.FormatInt(id, 10)); err != nil && p.Logger != nil {
+		p.Logger.Warn("retention: сохранить курсор сжатия ok-строк не удалось", "err", err)
+	}
+}
+
 func (p *Policy) prune(ctx context.Context) error {
 	cutoff := p.now().Add(-time.Duration(p.Cfg.EventsDays) * 24 * time.Hour)
 	deleted, err := p.DB.Events().PruneBeforeContext(ctx, cutoff)
 	if err != nil {
 		return err
+	}
+	compactCursor := p.loadCompactOKCursor()
+	compactCutoff := p.now().Add(-compactOKDetailsKeep)
+	compactedOK, nextCompactCursor, cerr := p.DB.Events().CompactOKDetailsBeforeContext(ctx, compactCutoff, compactCursor)
+	if cerr != nil && p.Logger != nil {
+		p.Logger.Warn("retention: compact ok details_json failed", "err", cerr)
+	}
+	if nextCompactCursor > compactCursor {
+		p.saveCompactOKCursor(nextCompactCursor)
 	}
 	flapCutoff := cutoff.UTC().Format(time.DateOnly)
 	flapsDeleted := int64(0)
@@ -224,6 +265,7 @@ func (p *Policy) prune(ctx context.Context) error {
 	p.Logger.Info("retention: pruned",
 		"before", cutoff.UTC(),
 		"events_deleted", deleted,
+		"ok_details_compacted", compactedOK,
 		"daily_flaps_deleted", flapsDeleted,
 		"incident_orphans_deleted", orphanDeleted,
 		"latest_events_orphans_deleted", latestOrphansDeleted,

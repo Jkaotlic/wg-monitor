@@ -608,7 +608,7 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
 
           <div class="card card-rows park-backend">
             <DataRow title="Бэкенд" value={backend.value} valueSub={backend.sub} />
-            {backend.secretsWarning && <p class="state state-error">{backend.secretsWarning}</p>}
+            {backend.secretsWarning && <p class="park-callout-danger">{backend.secretsWarning}</p>}
             {watchdog && (
               <div class={`park-watchdog park-watchdog-${watchdog.tone}`}>
                 <p class="park-watchdog-line">{watchdog.title}: {watchdog.text}</p>
@@ -626,6 +626,13 @@ export function ParkSection({ routers = [], openSheet, onOpenRouter, currentID, 
                 {k.text}
               </p>
             ))}
+            {fleet.unstick_7d?.total > 0 && (
+              <div class="park-backup">
+                <p class="park-backup-line">
+                  Сторож зависаний (7 дней): {fleet.unstick_7d.total} · перезапусков: {fleet.unstick_7d.restarted} · не помогло: {fleet.unstick_7d.gave_up}
+                </p>
+              </div>
+            )}
             {deployOffer && openLayer && (
               <div class="park-backend-actions">
                 <button type="button" class="btn btn-ghost btn-row" onClick={askBackendDeploy}>

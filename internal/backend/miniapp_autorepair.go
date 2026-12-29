@@ -49,6 +49,9 @@ type miniappAutorepairResp struct {
 	// разрешено. Экран пишет «из «Свой сервер»», а не «только перезапуск»,
 	// и подтверждает включение с keep_source, не трогая источник.
 	SourceHidden bool `json:"source_hidden,omitempty"`
+	// NeedsSource -- автопочинка включена, но источник/вариант перевыпуска не
+	// выбран (доступен только перезапуск).
+	NeedsSource bool `json:"needs_source,omitempty"`
 	// HasBackup -- есть ли у VPN-туннеля запасной в общем наборе правил.
 	// Снимок наборов правил живёт на роутере и бэкендом не хранится, а
 	// спрашивать роутер из GET нельзя -- поэтому пока всегда nil: «не знаем».
@@ -381,6 +384,8 @@ func miniappAutorepairBuild(ctx context.Context, d Deps, tg int64, u *db.User, t
 		if miniappAutorepairRenamed(s.TunnelName, cur) {
 			resp.RenamePending = strings.TrimSpace(s.TunnelName)
 		}
+		resp.NeedsSource = !resp.SourceHidden && resp.SourceOff == "" &&
+			(strings.TrimSpace(resp.Provider) == "" || strings.TrimSpace(resp.Option) == "")
 	}
 	panels := miniappAutorepairAwg3(ctx, d, tg, u.ID)
 	resp.Sources = miniappAutorepairSources(ctx, d, tg, u.ID, panels)
@@ -544,6 +549,8 @@ func miniappAutorepairPutHandler(d Deps) http.HandlerFunc {
 				}
 			} else if !miniappAutorepairCheckSource(r.Context(), d, w, tg, routerID, req) {
 				return
+			} else if req.Provider == "" && next.Policy != nil && next.Policy.Reissue {
+				next.Policy.Reissue = false
 			}
 			repair := d.LinkRepair
 			resuming := !cur.Enabled && repair != nil && repair.Attempts.KV != nil

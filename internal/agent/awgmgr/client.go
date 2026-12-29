@@ -676,6 +676,33 @@ func (c *Client) DeleteTunnel(ctx context.Context, tunnelID string) error {
 	return c.post(ctx, "/api/tunnels/delete?id="+url.QueryEscape(tunnelID), nil, nil)
 }
 
+// ExportConf fetches the raw WireGuard/AmneziaWG config via
+// GET /api/tunnels/export?id=<tunnelID> (text/plain). Response bodies are
+// never included in error strings so private keys cannot leak into logs.
+func (c *Client) ExportConf(ctx context.Context, tunnelID string) (string, error) {
+	path := "/api/tunnels/export?id=" + url.QueryEscape(tunnelID)
+	resp, err := c.do(ctx, http.MethodGet, path, nil, "")
+	if err != nil {
+		return "", fmt.Errorf("awgmgr GET /api/tunnels/export: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil {
+		return "", fmt.Errorf("awgmgr read /api/tunnels/export: %w", err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return "", fmt.Errorf("%w: экспорт конфига не поддерживается этой сборкой awg-manager", ErrUnsupportedByRouter)
+	}
+	if resp.StatusCode/100 != 2 {
+		return "", fmt.Errorf("awgmgr /api/tunnels/export: HTTP %d", resp.StatusCode)
+	}
+	conf := strings.TrimSpace(string(body))
+	if conf == "" {
+		return "", fmt.Errorf("awgmgr /api/tunnels/export: empty config")
+	}
+	return conf, nil
+}
+
 // GetEnv is a public version of the lowercase get helper. Used by callers in
 // other packages (internal/agent/actions) that need to issue typed GETs
 // against awg-manager without duplicating the HTTP plumbing.

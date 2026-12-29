@@ -74,7 +74,10 @@ export function autorepairRow(resp) {
       hint = `VPN-туннель переименован (был ${quote(r.rename_pending)}): пока вы не подтвердите автопочинку, я только перезапускаю его, конфиг не выпускаю.`
     } else if (r.blocked) value = `стоит: ${r.blocked}`
     else if (sourceHidden(r)) value = `включена · из ${sourceLabel(r.sources, 'awg3', '')}`
-    else if (!r.provider || !r.option) value = 'только перезапуск'
+    else if (!r.provider || !r.option) {
+      value = 'только перезапуск'
+      if (r.needs_source) hint = NO_SOURCE_NOTE
+    }
     else value = `включена · из ${sourceLabel(r.sources, r.provider, r.option)}`
     // Смена локации легла на роутер, но проверку не прошла (v0.55, A4.3):
     // на роутере теперь она, и сказать это надо прямо.

@@ -207,8 +207,9 @@ var actionTimeoutOverrides = map[string]time.Duration{
 	// почти полной флешке (AG-01). 330 с -- раньше, чем мини-апп перестаёт
 	// ждать (6 минут, miniapp/src/space.js spaceDeadlineMs).
 	"entware_clean_run": 330 * time.Second,
-	"tunnel_import":     300 * time.Second,
-	"self_update":       600 * time.Second,
+	"tunnel_import":          300 * time.Second,
+	"tunnel_migrate_backend": 180 * time.Second,
+	"self_update":            600 * time.Second,
 	"firmware_install":  600 * time.Second,
 	"diag_now":          75 * time.Second,
 	// force_recheck: отчёт может ждать планового за замком отправки, потом
@@ -373,11 +374,12 @@ const reportNowTimeout = 30 * time.Second
 // reportsAfter -- действия, после которых reportNow шлёт внеплановый отчёт
 // синхронно, до ответа на команду: ответ приходит позже на срок отчёта.
 var reportsAfter = map[string]bool{
-	"tunnel_enable":  true,
-	"tunnel_disable": true,
-	"tunnel_restart": true,
-	"tunnel_delete":  true,
-	"tunnel_power":   true,
+	"tunnel_enable":          true,
+	"tunnel_disable":         true,
+	"tunnel_restart":         true,
+	"tunnel_delete":          true,
+	"tunnel_power":           true,
+	"tunnel_migrate_backend": true,
 }
 
 // AnswerBudget -- самое долгое время от начала действия до ответа на
@@ -485,7 +487,7 @@ func (r *Runner) Execute(ctx context.Context, cmd wire.Command) wire.CommandResu
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "tunnel_power", "tunnel_restart", "tunnel_import", "tunnel_delete",
+	case "tunnel_power", "tunnel_restart", "tunnel_import", "tunnel_delete", "tunnel_migrate_backend",
 		"route_rebind", "route_policy_promote", "route_add", "route_delete", "route_migrate",
 		"dns_reset", "service_restart", "entware_clean_run",
 		"opkg_upgrade", "opkg_upgrade_selected", "hrneo_update", "opkg_feed_disable",
@@ -816,6 +818,22 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 		}
 		r.reportNow(ctx)
 		return "ok", fmt.Sprintf("restarted %s\n-- down --\n%s\n-- up --\n%s", ndms, string(outDown), string(outUp)), payload
+	case "tunnel_migrate_backend":
+		if r.AwgClient == nil {
+			return "err", "awgmgr client not configured", payload
+		}
+		tunnelID, _ := cmd.Args["tunnel_id"].(string)
+		tunnelID = strings.TrimSpace(tunnelID)
+		if !safeTunnelID(tunnelID) {
+			return "err", "tunnel_migrate_backend: tunnel_id must match ^[A-Za-z0-9_-]{1,64}$", payload
+		}
+		r.routeMu.Lock()
+		status, out := MigrateTunnelToNativeWG(ctx, r.AwgClient, r.Exec, r.sleep, tunnelID)
+		r.routeMu.Unlock()
+		if status == "ok" || status == "partial" {
+			r.reportNow(ctx)
+		}
+		return status, out, payload
 	case "tunnel_delete":
 		if r.AwgClient == nil {
 			return "err", "awgmgr client not configured", payload

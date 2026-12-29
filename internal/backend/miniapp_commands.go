@@ -126,6 +126,10 @@ var miniappCommandAllowlist = map[string]bool{
 	// Обратимо своей же парой и работает там, где ndmc бессилен: у
 	// opkg-туннеля имени в NDMS нет вовсе.
 	"tunnel_power": true,
+	// Перевод туннеля с kernel на NativeWG (v0.74.0): экспорт, создание
+	// копии в nativewg, перенос маршрутов и удаление старого туннеля.
+	// Только владелец и админ (miniappOwnerOnlyActions).
+	"tunnel_migrate_backend": true,
 
 	// Прошивка (фаза D2). Чтение и установка -- всем, у кого есть доступ к
 	// роутеру: с цикла 1 ставят и операторы (решение оператора 14.09).
@@ -236,6 +240,8 @@ var miniappCommandAllowlist = map[string]bool{
 var miniappOwnerOnlyActions = map[string]bool{
 	// v0.47: журнал awg-manager -- хроника сети владельца.
 	"awgm_logs": true,
+	// v0.74: смена движка туннеля создаёт копию и удаляет старый туннель.
+	"tunnel_migrate_backend": true,
 }
 
 // miniappTunnelArgActions -- действия, чей туннель адресуется идентификатором,
@@ -243,13 +249,14 @@ var miniappOwnerOnlyActions = map[string]bool{
 // действие нельзя было завести мимо резолвера: попав в allowlist без записи
 // здесь, оно ушло бы к агенту с клиентскими аргументами.
 var miniappTunnelArgActions = map[string]bool{
-	"tunnel_restart":   true,
-	"tunnel_enable":    true,
-	"tunnel_disable":   true,
-	"pingcheck_toggle": true,
-	"tunnel_traffic":   true,
-	"tunnel_power":     true,
-	"exit_ip_probe":    true,
+	"tunnel_restart":         true,
+	"tunnel_enable":          true,
+	"tunnel_disable":         true,
+	"pingcheck_toggle":       true,
+	"tunnel_traffic":         true,
+	"tunnel_power":           true,
+	"tunnel_migrate_backend": true,
+	"exit_ip_probe":          true,
 }
 
 // miniappNDMSRequiredActions -- те из них, которые без имени NDMS-интерфейса
@@ -263,7 +270,7 @@ var miniappNDMSRequiredActions = map[string]bool{
 
 var miniappJournalActions = map[string]bool{
 	"tunnel_restart": true, "tunnel_enable": true, "tunnel_disable": true,
-	"tunnel_power":         true,
+	"tunnel_power": true, "tunnel_migrate_backend": true,
 	"route_policy_promote": true, "route_rebind": true, "route_migrate": true,
 	"route_add": true, "route_delete": true, "service_restart": true,
 	"firmware_install": true, "awgm_update": true, "hrneo_update": true,
@@ -359,8 +366,8 @@ func miniappCommandHandler(d Deps) http.HandlerFunc {
 				delete(resolved, "ndms_name")
 				resolved["on"] = on
 			}
-			// Замеру адреса имя NDMS-интерфейса не нужно: awg-manager мерит по id.
-			if req.Action == "exit_ip_probe" {
+			// Замеру адреса и переводу на NativeWG имя NDMS-интерфейса не нужно.
+			if req.Action == "exit_ip_probe" || req.Action == "tunnel_migrate_backend" {
 				delete(resolved, "ndms_name")
 			}
 			commandArgs = resolved

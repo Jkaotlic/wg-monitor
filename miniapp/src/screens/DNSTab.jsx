@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { fetchRouter, fetchRouterChecks } from '../api.js'
-import { dnsSplitView } from '../dnsSplit.js'
+import { dnsSplitView, dnsWarningsView } from '../dnsSplit.js'
 import { isStale } from '../staleness.js'
 import { agoText } from '../when.js'
 import { recentRouteSnapshot } from '../routes.js'
@@ -29,7 +29,7 @@ const GUARD_LABEL = {
   unknown: 'не проверено',
 }
 
-function dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split }) {
+function dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split, warnings = [] }) {
   if (silent) return { tone: 'warn', label: 'Роутер молчит — данные устарели' }
   const guardState = guardCheck ? guardVerdict(guardCheck) : null
   const rknSuspect = (dnsCheck?.facts?.rkn_suspect ?? 0) > 0
@@ -49,6 +49,7 @@ function dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split }) {
     split.route?.tone === 'warn'
   const hasFactFail = (dnsCheck?.facts?.resolvers_failed ?? 0) > 0
   if (
+    warnings.length > 0 ||
     hasSplitWarn ||
     hasFactFail ||
     guardState === 'fallback' ||
@@ -58,7 +59,7 @@ function dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split }) {
     dnsCheck?.details?.unverified ||
     ruCheck?.details?.unverified
   ) {
-    return { tone: 'warn', label: 'Раздельный DNS требует внимания' }
+    return { tone: 'warn', label: warnings.length > 0 ? 'Настройки DNS требуют внимания' : 'Раздельный DNS требует внимания' }
   }
   const allRowsMuted = (split.rows?.length ?? 0) > 0 && split.rows.every((r) => r.tone === 'muted')
   const allDistMuted = !split.distribution?.length || split.distribution.every((r) => r.tone === 'muted')
@@ -193,14 +194,21 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
   const age = data.router?.last_seen_age_sec
   const dnsCheck = checks.find((c) => c.check_name === 'dns')
   const ruCheck = checks.find((c) => c.check_name === 'dns_ru')
+  const splitCheck = checks.find((c) => c.check_name === 'dns_split')
   const guardCheck = checks.find((c) => c.check_name === 'resolver_guard')
   const split = dnsSplitView(checks, { silent, agentVersion: data.router?.agent_version })
-  const overall = dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split })
+  const dnsWarnings = dnsWarningsView(dnsCheck, ruCheck, splitCheck)
+  const overall = dnsOverallState({ silent, dnsCheck, ruCheck, guardCheck, split, warnings: dnsWarnings })
   const guardState = guardCheck ? guardVerdict(guardCheck) : null
   const endpoints = Array.isArray(dnsCheck?.details?.endpoints_detail) ? dnsCheck.details.endpoints_detail : []
   const factRows = endpoints.length === 0 ? summaryFactRows(dnsCheck?.facts) : []
   const snapshot = recentRouteSnapshot(routerID)
   const overrideEngine = split.engine?.key === 'hrdns' || split.engine?.key === 'override_other'
+  const resetRef = useRef(null)
+
+  function scrollToReset() {
+    resetRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }
 
   return (
     <div class="screen dns-tab">
@@ -228,6 +236,21 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
           </p>
         )}
       </div>
+
+      {dnsWarnings.length > 0 && (
+        <Section title="Замечания к настройкам DNS">
+          <div class="card card-rows">
+            {dnsWarnings.map((w) => (
+              <p key={w.code} class="card-foot card-foot-bad">{w.text}</p>
+            ))}
+          </div>
+          {isAdmin && !overrideEngine && (
+            <button type="button" class="btn btn-ghost btn-wide" style="margin-top:8px" onClick={scrollToReset}>
+              Перейти к эталонному DNS
+            </button>
+          )}
+        </Section>
+      )}
 
       {!split.missing && split.distribution?.length > 0 && (
         <Section title="Что куда идёт">
@@ -298,7 +321,8 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
       <NativeDNSSection routerID={routerID} tunnels={snapshot?.tunnels ?? data.tunnels ?? []} />
 
       {isAdmin && (
-        <Section title="Эталонный и резервный DNS">
+        <div ref={resetRef}>
+          <Section title="Эталонный и резервный DNS">
           {overrideEngine ? (
             <div class="card">
               <p class="hint" style="margin:0">
@@ -310,7 +334,8 @@ export function DNSTab({ routerID, routerName = '', asleep = false, isAdmin = fa
           ) : (
             <DNSResetBody routerID={routerID} routerName={routerName} asleep={asleep} openSheet={openSheet} showTitle={false} onApplied={load} />
           )}
-        </Section>
+          </Section>
+        </div>
       )}
     </div>
   )

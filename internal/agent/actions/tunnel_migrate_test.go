@@ -1,0 +1,218 @@
+package actions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Jkaotlic/wg-monitor/internal/agent/awgmgr"
+)
+
+const testMigrateConf = `[Interface]
+PrivateKey = TEST_FAKE_PRIVATE_KEY_DO_NOT_LEAK_0123456789=
+Address = 10.8.0.2/32
+
+[Peer]
+PublicKey = TEST_FAKE_PUBLIC_KEY_0123456789=
+Endpoint = 203.0.113.10:51820
+AllowedIPs = 0.0.0.0/0
+`
+
+func TestMigrateTunnelToNativeWG_SuccessOrderAndNoKeyLeak(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	var importedBackend string
+	record := func(s string) {
+		mu.Lock()
+		calls = append(calls, s)
+		mu.Unlock()
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+				{"id":"awg10","name":"nl-main","type":"amnezia_wg","backend":"kernel","status":"disabled","enabled":true,"defaultRoute":true,"interfaceName":"opkgtun0"},
+				{"id":"awg50","name":"nl-main","type":"amnezia_wg","backend":"nativewg","status":"running","enabled":true,"interfaceName":"nwg1"}
+			]}}`))
+		case "/api/tunnels/export":
+			record("export:" + r.URL.Query().Get("id"))
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(testMigrateConf))
+		case "/api/settings/get":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"download":{"routeTag":"awg10"}}}`))
+		case "/api/import/conf":
+			var body struct {
+				Name    string `json:"name"`
+				Backend string `json:"backend"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &body)
+			importedBackend = body.Backend
+			record("import:" + body.Backend)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg50","name":"nl-main","backend":"nativewg","status":"stopped","enabled":false,"interfaceName":"nwg1"}}`))
+		case "/api/control/start":
+			record("start:" + r.URL.Query().Get("id"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/system/hydraroute-status":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/control/toggle-default-route":
+			record("default:" + r.URL.Query().Get("id"))
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/tunnels/get":
+			id := r.URL.Query().Get("id")
+			if id == "awg10" {
+				_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg10","name":"nl-main","interfaceName":"opkgtun0","defaultRoute":true}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg50","name":"nl-main","interfaceName":"nwg1"}}`))
+		case "/api/routing/dns-routes", "/api/dns-routes/list", "/api/routing/static-routes", "/api/static-routes/list":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		case "/api/routing/refresh":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/tunnels/delete":
+			record("delete:" + r.URL.Query().Get("id"))
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := awgmgr.New(srv.URL)
+	noSleep := func(context.Context, time.Duration) error { return nil }
+	status, out := MigrateTunnelToNativeWG(context.Background(), client, nil, noSleep, "awg10")
+	if status != "ok" {
+		t.Fatalf("status=%q out=%s", status, out)
+	}
+	if importedBackend != "nativewg" {
+		t.Fatalf("importedBackend=%q, want nativewg", importedBackend)
+	}
+	if strings.Contains(out, "TEST_FAKE_PRIVATE_KEY") {
+		t.Fatalf("private key leaked in output: %s", out)
+	}
+	wantOrder := []string{"export:awg10", "import:nativewg", "start:awg50", "default:awg50", "delete:awg10"}
+	if strings.Join(calls, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("calls = %v, want %v", calls, wantOrder)
+	}
+}
+
+func TestMigrateTunnelToNativeWG_ImportFailureKeepsOldTunnel(t *testing.T) {
+	deleted := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+				{"id":"awg10","name":"nl-main","type":"amnezia_wg","backend":"kernel","status":"disabled","enabled":true}
+			]}}`))
+		case "/api/tunnels/export":
+			_, _ = w.Write([]byte(testMigrateConf))
+		case "/api/settings/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+		case "/api/import/conf":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"success":false,"message":"boom"}`))
+		case "/api/tunnels/delete":
+			deleted = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	status, out := MigrateTunnelToNativeWG(context.Background(), awgmgr.New(srv.URL), nil, nil, "awg10")
+	if status != "err" {
+		t.Fatalf("status=%q out=%s, want err", status, out)
+	}
+	if deleted {
+		t.Fatalf("old tunnel must NOT be deleted when import fails")
+	}
+	if strings.Contains(out, "TEST_FAKE_PRIVATE_KEY") {
+		t.Fatalf("private key leaked in error output: %s", out)
+	}
+}
+
+func TestMigrateTunnelToNativeWG_AlreadyNativeWGIsNoop(t *testing.T) {
+	exported := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+				{"id":"awg50","name":"nl-main","type":"amnezia_wg","backend":"nativewg","status":"running","enabled":true}
+			]}}`))
+		case "/api/tunnels/export":
+			exported = true
+			_, _ = w.Write([]byte(testMigrateConf))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	status, out := MigrateTunnelToNativeWG(context.Background(), awgmgr.New(srv.URL), nil, nil, "awg50")
+	if status != "ok" || exported {
+		t.Fatalf("status=%q exported=%v out=%s", status, exported, out)
+	}
+}
+
+func TestMigrateTunnelToNativeWG_HRRestartFailureKeepsOldTunnel(t *testing.T) {
+	deleted := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+				{"id":"awg10","name":"nl-main","type":"amnezia_wg","backend":"kernel","status":"disabled","enabled":true,"interfaceName":"opkgtun0"},
+				{"id":"awg50","name":"nl-main","type":"amnezia_wg","backend":"nativewg","status":"running","enabled":true,"interfaceName":"nwg1"}
+			]}}`))
+		case "/api/tunnels/export":
+			_, _ = w.Write([]byte(testMigrateConf))
+		case "/api/settings/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+		case "/api/import/conf":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg50","name":"nl-main","backend":"nativewg","status":"running","enabled":true,"interfaceName":"nwg1"}}`))
+		case "/api/control/start":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/system/hydraroute-status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"running":true,"localOnly":true}}`))
+		case "/api/access-policies":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		case "/api/tunnels/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg10","name":"nl-main","interfaceName":"opkgtun0"}}`))
+		case "/api/routing/dns-routes", "/api/dns-routes/list", "/api/routing/static-routes", "/api/static-routes/list":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		case "/api/routing/refresh":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/tunnels/delete":
+			deleted = true
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	execFail := func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("boom"), errors.New("restart failed")
+	}
+	noSleep := func(context.Context, time.Duration) error { return nil }
+	status, out := MigrateTunnelToNativeWG(context.Background(), awgmgr.New(srv.URL), execFail, noSleep, "awg10")
+	if status != "partial" {
+		t.Fatalf("status=%q out=%s, want partial", status, out)
+	}
+	if deleted {
+		t.Fatalf("old tunnel must NOT be deleted when S99hrneo restart fails")
+	}
+}

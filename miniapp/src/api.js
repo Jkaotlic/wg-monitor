@@ -271,6 +271,10 @@ export function fetchTimeline(routerID, days = 7, { raw = false } = {}) {
   return request(`/routers/${routerID}/timeline?days=${days}${suffix}`)
 }
 
+export function fetchRouterUnstick(routerID, days = 7) {
+  return request(`/routers/${routerID}/unstick?days=${days}`)
+}
+
 // Факты роутера v0.47 (miniapp_facts.go): адрес выхода по VPN-туннелям,
 // линии провайдера, хук, списки сайтов прошивки. Белый список сервера --
 // топология только админу.

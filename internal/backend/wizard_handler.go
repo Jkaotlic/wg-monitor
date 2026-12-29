@@ -613,6 +613,7 @@ var wizardCommandAllowlist = map[string]bool{
 	"tunnel_disable":         true,
 	"tunnel_power":           true,
 	"tunnel_restart":         true,
+	"tunnel_migrate_backend": true,
 	"tunnel_delete":          true,
 	"update_backend_url":     true,
 	"agent_config_get":       true,
@@ -671,6 +672,7 @@ var dashboardCommandAllowlist = map[string]bool{
 	"porthop_remove":  true,
 	"porthop_logs":    true,
 	"space_report":    true,
+	"tunnel_migrate_backend": true,
 	// NB: update_backend_url is intentionally NOT here. Re-pointing the fleet's
 	// backend domain from a browser session is fleet-takeover blast radius, so it
 	// stays gated to the wizard token / deploy CLI (see
@@ -1215,7 +1217,7 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 		}
 		on, _ := args["on"].(bool)
 		return map[string]any{"tunnel_id": tunnelID, "on": on}, true
-	case "exit_ip_probe":
+	case "exit_ip_probe", "tunnel_migrate_backend":
 		tunnelID := strings.TrimSpace(argString(args, "tunnel_id"))
 		if !wizardRouteTargetIDLooksSafe(tunnelID) {
 			writeJSONError(w, http.StatusBadRequest, "invalid_tunnel_id", "tunnel_id must be a safe tunnel id")
@@ -1643,7 +1645,7 @@ func enqueueAgentCommandForUserResp(w http.ResponseWriter, d Deps, u *db.User, a
 	switch action {
 	case "opkg_busybox_hold", "opkg_busybox_unhold", "opkg_inventory_install", "opkg_upgrade_selected",
 		"porthop_status", "porthop_install", "porthop_remove", "porthop_logs",
-		"space_report", "dns_reset":
+		"space_report", "dns_reset", "tunnel_migrate_backend":
 		if minVer, ok := miniappActionMinAgentVersion[action]; ok && !agentAtLeast(version, minVer) {
 			msg := action + " requires agent " + minVer + " or newer"
 			if action == "opkg_busybox_hold" {

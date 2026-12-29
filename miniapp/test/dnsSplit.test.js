@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dnsSplitView } from '../src/dnsSplit.js'
+import { dnsSplitView, dnsWarningsView } from '../src/dnsSplit.js'
 
 // Раздельный DNS: кому роутер отдал русские зоны, каким способом и как идут
 // запросы к Яндексу. Проверка dns_split читает НАСТРОЙКИ роутера, а не меряет
@@ -184,5 +184,24 @@ describe('dnsSplitView', () => {
     const foreign = v.distribution.find((r) => r.key === 'foreign')
     expect(foreign.tone).toBe('warn')
     expect(foreign.value).toContain('нероссийский DNS')
+  })
+})
+
+describe('dnsWarningsView', () => {
+  it('собирает и дедуплицирует предупреждения dns, dns_ru и hrdns_warnings', () => {
+    const out = dnsWarningsView(
+      { details: { dns_warnings: ['dot_hostname_loop', 'plain_udp_only'] } },
+      { details: { dns_warnings: ['single_ru_hostname_upstream', 'plain_udp_only'] } },
+      { details: { hrdns_warnings: ['Отключите force-qtype-SOA 65'] } },
+    )
+    expect(out.map((w) => w.code)).toEqual([
+      'dot_hostname_loop',
+      'plain_udp_only',
+      'single_ru_hostname_upstream',
+      'Отключите force-qtype-SOA 65',
+    ])
+    expect(out[0].text).toContain('сам через себя')
+    expect(out[1].text).toContain('без шифрования')
+    expect(out[2].text).toContain('IP-адресу')
   })
 })

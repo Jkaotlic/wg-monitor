@@ -255,6 +255,11 @@ func annotateKernelUnsupported(ctx context.Context, checks []wire.Check, tunnels
 			}
 			checks[i].Details["kernel_backend_unsupported"] = true
 			checks[i].Details["recommended_backend"] = "nativewg"
+			if def, _ := checks[i].Details["default_egress"].(bool); def {
+				checks[i].Details["default_egress_broken"] = true
+			} else if isDef, _ := checks[i].Details["is_active_default"].(bool); isDef {
+				checks[i].Details["default_egress_broken"] = true
+			}
 		}
 	}
 }
@@ -583,6 +588,12 @@ func evalTunnel(tu awgmgr.Tunnel, pc awgmgr.PingCheckTunnel, rc routeCounts, sta
 		"address_conflict":     tu.HasAddressConflict,
 		"rx_bytes":             tu.RxBytes,
 		"tx_bytes":             tu.TxBytes,
+	}
+	if activeDefaultID != "" && tu.ID == activeDefaultID {
+		details["default_egress"] = true
+		if !tu.Enabled || tu.Status == "disabled" || tu.Status == "broken" {
+			details["default_egress_broken"] = true
+		}
 	}
 	if tu.Type != "" {
 		details["tunnel_type"] = tu.Type

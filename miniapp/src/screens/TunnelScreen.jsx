@@ -24,6 +24,7 @@ import { DataRow } from '../ui/DataRow.jsx'
 import { Quoted } from '../ui/Q.jsx'
 import { ExitRow } from './SignalSections.jsx'
 import { awgmBadge, awgmToneClass } from '../awgmBadge.js'
+import { agentAtLeast } from '../agentConfig.js'
 
 // Экран одного VPN-туннеля: что это, сколько через него идёт и можно ли его
 // удалить. Локальный слой вкладки (как мастер замены): в адрес не пишется.
@@ -31,7 +32,7 @@ import { awgmBadge, awgmToneClass } from '../awgmBadge.js'
 // Удаление необратимо, поэтому подтверждается набором имени, а сервер сам
 // проверяет правила и главный выход по свежему снимку. Экран не предлагает
 // кнопку, которая заведомо получит отказ, и говорит причину теми же словами.
-export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, eventTunnels, freshnessOptions = { enforceFreshness: true, requireTimestamp: true }, tunnelID, role, openSheet, onClose, onChanged, onOpenRebind, onRestart, canReplace = false, onReplace }) {
+export function TunnelScreen({ routerID, agentVersion = '', asleep, snapshot, verdictSnapshot, eventTunnels, freshnessOptions = { enforceFreshness: true, requireTimestamp: true }, tunnelID, role, openSheet, onClose, onChanged, onOpenRebind, onRestart, canReplace = false, onReplace }) {
   // Слова о состоянии -- по снимку с вердиктом проверок, как в списке (A1.1):
   // иначе роутерное «running» спорит с проверкой «не отвечает».
   const fresh = tunnelCard(verdictSnapshot ?? snapshot, tunnelID)
@@ -292,8 +293,37 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
           {fresh && awgm && <DataRow title="awg-manager" value={awgm.label} valueSub={awgm.note || undefined} valueTone={awgmToneClass(awgm.tone)} />}
           {fresh && engineLabel && <DataRow title="Движок" value={engineLabel} />}
           {fresh && evTun?.kernel_backend_unsupported && (
-            <p class="hint" role="note">
-              После обновления прошивки этот тип VPN-туннеля больше не поддерживается роутером — пересоздайте или замените его в приложении, роутер сам выберет рабочий режим.
+            <>
+              <p class="hint" role="note">
+                После обновления прошивки этот тип VPN-туннеля больше не поддерживается роутером — пересоздайте или замените его в приложении, роутер сам выберет рабочий режим.
+              </p>
+              {manage && agentAtLeast(agentVersion, 'v0.74.0') && (
+                <button
+                  type="button"
+                  class="btn btn-primary btn-wide"
+                  onClick={() =>
+                    openSheet(
+                      confirmSheet({
+                        routerID,
+                        title: `Перевести «${card.name}» на NativeWG?`,
+                        body: 'Роутер выгрузит конфиг, создаст копию в режиме NativeWG, перенесёт маршруты и только после успеха удалит старый VPN-туннель.',
+                        action: 'tunnel_migrate_backend',
+                        args: { tunnel_id: card.id },
+                        buttonLabel: 'Перевести на NativeWG',
+                        asleep,
+                        onDone: onChanged,
+                      }),
+                    )
+                  }
+                >
+                  Перевести на NativeWG
+                </button>
+              )}
+            </>
+          )}
+          {fresh && card.isDefault && (!tunnelRunning || evTun?.kernel_backend_unsupported) && (
+            <p class="card-foot card-foot-bad" role="note">
+              Этот VPN-туннель выбран главным выходом роутера, но сейчас выключен или не работает — переключите главный выход на рабочий VPN-туннель.
             </p>
           )}
           {/* Пропавший из снимка VPN-туннель: прежние интерфейс и правила
@@ -304,6 +334,13 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
           {fresh && card.egressKnown && <DataRow title="Главный выход роутера" value={card.isDefault ? 'этот VPN-туннель' : 'другой'} />}
         </div>
 
+        {(restartBtn || replaceBtn) && (
+          <div class="tunnel-quick-actions">
+            {restartBtn}
+            {replaceBtn}
+          </div>
+        )}
+
         {fresh && arLoadFailed && !ar && typeof openSheet === 'function' && (
           <div class="tunnel-autorepair-error">
             <ErrorLine text="Не удалось узнать, включена ли автопочинка." onRetry={() => setArReload((n) => n + 1)} />
@@ -312,13 +349,21 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
 
         {fresh && ar?.can_edit && typeof openSheet === 'function' && (() => {
           const row = autorepairRow(ar)
+          const policyRows = autorepairPolicyRows(ar)
           return (
             <>
               <div class="card card-rows">
                 <DataRow title={row.title} value={row.value} />
-                {autorepairPolicyRows(ar).map((item) => <DataRow key={item.label} title={item.label} value={item.value} />)}
               </div>
               <p class="hint">{row.hint}</p>
+              {policyRows.length > 0 && (
+                <details class="card tunnel-policy-fold">
+                  <summary class="tunnel-policy-summary">Правила автопочинки</summary>
+                  <div class="card-rows">
+                    {policyRows.map((item) => <DataRow key={item.label} title={item.label} value={item.value} />)}
+                  </div>
+                </details>
+              )}
               {ar.policy && (
                 <button type="button" class="btn btn-ghost btn-wide" disabled={arBusy} onClick={editAutorepairPolicy}>
                   Настроить действия автопочинки
@@ -338,6 +383,11 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
                   Подтвердить автопочинку
                 </button>
               )}
+              {ar.enabled && !ar.source_off && !ar.rename_pending && ar.needs_source && (
+                <button type="button" class="btn btn-primary btn-wide tunnel-autorepair-source" disabled={arBusy} onClick={askAutorepair}>
+                  Выбрать источник для перевыпуска
+                </button>
+              )}
               <button type="button" class="btn btn-ghost btn-wide tunnel-autorepair" disabled={arBusy} onClick={ar.enabled ? disableAutorepair : askAutorepair}>
                 {ar.enabled ? 'Выключить автопочинку' : 'Включить автопочинку'}
               </button>
@@ -346,10 +396,8 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
           )
         })()}
 
-        {replaceBtn}
-        {restartBtn}
-
-        <Section title="Удалить VPN-туннель">
+        <div class="tunnel-danger-section">
+          <Section title="Удалить VPN-туннель">
           {/* Роль ещё не пришла -- молчать: слова о правах были бы догадкой. */}
           {!manage && role && <p class="hint">{TUNNEL_TEXTS.manageOnly}</p>}
           {manage && block && !outcome && (
@@ -382,7 +430,8 @@ export function TunnelScreen({ routerID, asleep, snapshot, verdictSnapshot, even
               К списку VPN-туннелей
             </button>
           )}
-        </Section>
+          </Section>
+        </div>
       </div>
     </Overlay>
   )

@@ -56,6 +56,9 @@ func TestMiniappCommandAllowlistContents(t *testing.T) {
 		// Включение/выключение по идентификатору: работает и там, где ndmc
 		// бессилен (opkg-туннель без имени в NDMS).
 		"tunnel_power",
+		// Перевод туннеля с kernel на NativeWG (v0.74.0): только владелец и
+		// админ, пол агента v0.74.0, tunnel_id резолвится по событиям роутера.
+		"tunnel_migrate_backend",
 		// «Куда пойдёт сайт»: читающее, до агента доезжает только имя сайта
 		// (явная ветка sanitizeWizardCommandArgs).
 		"route_lookup",
@@ -698,6 +701,9 @@ func TestMiniappAllowsRouteManagement(t *testing.T) {
 		// Включение/выключение по идентификатору: работает и там, где ndmc
 		// бессилен (opkg-туннель без имени в NDMS).
 		"tunnel_power",
+		// Перевод туннеля с kernel на NativeWG (v0.74.0): только владелец и
+		// админ, пол агента v0.74.0, tunnel_id резолвится по событиям роутера.
+		"tunnel_migrate_backend",
 	} {
 		if !miniappCommandAllowlist[action] {
 			t.Errorf("%s должен быть разрешён мини-аппу", action)

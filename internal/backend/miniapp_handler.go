@@ -76,6 +76,7 @@ func registerMiniappRoutes(mux *http.ServeMux, d Deps, entrance *remoteRateLimit
 	mux.Handle("GET /v1/miniapp/routers/{id}", reqID(auth(miniappRouterDetailHandler(d))))
 	mux.Handle("GET /v1/miniapp/routers/{id}/events", reqID(auth(miniappRouterEventsHandler(d))))
 	mux.Handle("GET /v1/miniapp/routers/{id}/timeline", reqID(auth(miniappRouterTimelineHandler(d))))
+	mux.Handle("GET /v1/miniapp/routers/{id}/unstick", reqID(auth(miniappRouterUnstickHandler(d))))
 	// Факты роутера (v0.47): адрес выхода, WAN, DNS прошивки, хук -- белым
 	// списком, топология только админу. Видят все с доступом к роутеру.
 	mux.Handle("GET /v1/miniapp/routers/{id}/facts", reqID(auth(miniappRouterFactsHandler(d))))

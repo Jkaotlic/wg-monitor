@@ -83,6 +83,8 @@ func operationSummary(action string, _ map[string]any) string {
 		return "Удаление VPN-туннеля"
 	case "tunnel_power", "tunnel_enable", "tunnel_disable":
 		return "Изменение состояния VPN-туннеля"
+	case "tunnel_migrate_backend":
+		return "Перевод VPN-туннеля на NativeWG"
 	case "agent_deploy", "agent_update":
 		return "Обновление агента"
 	default:

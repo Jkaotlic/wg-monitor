@@ -442,6 +442,7 @@ const COMMAND_NAMES = {
   opkg_busybox_unhold: 'снятие блока и обновление BusyBox',
   tunnel_restart: 'перезапуск VPN-туннеля',
   tunnel_power: 'включение или выключение VPN-туннеля',
+  tunnel_migrate_backend: 'перевод на NativeWG',
   pingcheck_toggle: 'слежение роутера за VPN-туннелем',
   dns_reset: 'сброс DNS',
   route_add: 'добавление правила',
@@ -506,6 +507,7 @@ export function asleepNote(sent) {
 // hrneo_update и пакеты качают из сети; спящему роутеру -- ещё пять минут.
 const LONG_MS = {
   dns_reset: 150_000,
+  tunnel_migrate_backend: 240_000,
   awgm_update: 7 * 60_000,
   hrneo_update: 6 * 60_000,
   opkg_upgrade: 6 * 60_000,

@@ -301,3 +301,40 @@ export function dnsSplitView(checks, { silent = false, agentVersion = '' } = {})
     foot,
   }
 }
+
+const DNS_WARNING_TEXT = {
+  dot_hostname_loop: {
+    tone: 'warn',
+    text: 'Адрес сервера имён указан доменным именем и может пытаться разрешиться сам через себя — добавьте серверы по IP-адресу.',
+  },
+  plain_udp_only: {
+    tone: 'warn',
+    text: 'Все серверы имён настроены без шифрования — переведите их на защищённый режим (эталонный DNS).',
+  },
+  single_ru_hostname_upstream: {
+    tone: 'warn',
+    text: 'Для русских сайтов указан только один сервер имён по доменному имени — добавьте второй запасной сервер по IP-адресу.',
+  },
+}
+
+// dnsWarningsView collects user-facing warnings from dns, dns_ru, and dns_split checks.
+export function dnsWarningsView(dnsCheck, ruCheck, splitCheck) {
+  const out = []
+  const seen = new Set()
+  const add = (code, rawText = '', tone = 'warn') => {
+    const key = String(code || rawText || '').trim()
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    const mapped = DNS_WARNING_TEXT[key]
+    if (mapped) {
+      out.push({ code: key, tone: mapped.tone, text: mapped.text })
+      return
+    }
+    const text = String(rawText || key).trim()
+    if (text) out.push({ code: key, tone, text })
+  }
+  for (const w of dnsCheck?.details?.dns_warnings ?? []) add(w)
+  for (const w of ruCheck?.details?.dns_warnings ?? []) add(w)
+  for (const w of splitCheck?.details?.hrdns_warnings ?? []) add(w, w)
+  return out
+}

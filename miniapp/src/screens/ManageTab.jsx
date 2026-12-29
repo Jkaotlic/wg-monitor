@@ -21,7 +21,7 @@ export function ManageTab({ routerID, routerName = '', isAdmin = false, focusGro
   ) : null
   return (
     <div class="screen manage-tab">
-      {!wide && <h1 class="screen-title">Настройки</h1>}
+      <h1 class="screen-title">Настройки</h1>
       <p class="router-lastseen">{routerName ? `${routerName} · диагностика, доступ и обслуживание` : 'Диагностика, доступ и обслуживание роутера.'}</p>
       <SettingsSections
         routerID={routerID}

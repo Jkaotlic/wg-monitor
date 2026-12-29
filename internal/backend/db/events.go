@@ -279,6 +279,114 @@ func (e *EventsRepo) PruneBeforeContext(ctx context.Context, cutoff time.Time) (
 	}
 }
 
+// CompactOKDetailsBeforeContext replaces verbose details_json with '{}' for
+// old "ok" rows strictly before cutoff, walking events by primary key id from
+// afterID. Rows for checks whose historical details_json is still queried
+// (resolver_guard, bypass_leak) and all non-"ok" rows are left untouched.
+// latest_events is unaffected because it is maintained only by an AFTER INSERT
+// trigger. Scanning stops at the first row with ts >= cutoff and returns the
+// last scanned id strictly before it as nextAfterID.
+func (e *EventsRepo) CompactOKDetailsBeforeContext(ctx context.Context, cutoff time.Time, afterID int64) (compacted int64, nextAfterID int64, err error) {
+	const batchSize = 512
+	cursor := afterID
+	cutoffUTC := cutoff.UTC()
+
+	type rowMeta struct {
+		id        int64
+		tsStr     string
+		status    string
+		checkName string
+		details   string
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return compacted, cursor, ctx.Err()
+		}
+		rows, qerr := e.d.Reader().QueryContext(ctx,
+			`SELECT id, ts, status, check_name, COALESCE(details_json, '')
+			   FROM events
+			  WHERE id > ?
+			  ORDER BY id
+			  LIMIT ?`,
+			cursor, batchSize,
+		)
+		if qerr != nil {
+			return compacted, cursor, qerr
+		}
+		batch := make([]rowMeta, 0, batchSize)
+		for rows.Next() {
+			var r rowMeta
+			if serr := rows.Scan(&r.id, &r.tsStr, &r.status, &r.checkName, &r.details); serr != nil {
+				_ = rows.Close()
+				return compacted, cursor, serr
+			}
+			batch = append(batch, r)
+		}
+		if rerr := rows.Err(); rerr != nil {
+			_ = rows.Close()
+			return compacted, cursor, rerr
+		}
+		_ = rows.Close()
+		if len(batch) == 0 {
+			return compacted, cursor, nil
+		}
+
+		var ids []any
+		hitFresh := false
+		for _, r := range batch {
+			ts, perr := parseEventTS(r.tsStr)
+			if perr != nil {
+				// Leave unparseable rows untouched and advance past them so
+				// a bad timestamp does not stall compaction forever.
+				cursor = r.id
+				continue
+			}
+			if !ts.Before(cutoffUTC) {
+				hitFresh = true
+				break
+			}
+			cursor = r.id
+			if r.status != "ok" {
+				continue
+			}
+			if r.checkName == "resolver_guard" || r.checkName == "bypass_leak" {
+				continue
+			}
+			if r.details == "" || r.details == "{}" {
+				continue
+			}
+			ids = append(ids, r.id)
+		}
+
+		if len(ids) > 0 {
+			placeholders := strings.Repeat("?,", len(ids))
+			placeholders = placeholders[:len(placeholders)-1]
+			// #nosec G202 -- placeholders are generated "?" tokens only
+			res, uerr := e.d.db.ExecContext(ctx,
+				`UPDATE events SET details_json = '{}' WHERE id IN (`+placeholders+`)`,
+				ids...,
+			)
+			if uerr != nil {
+				return compacted, afterID, uerr
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				compacted += n
+			}
+			afterID = cursor
+		}
+
+		if hitFresh || len(batch) < batchSize {
+			return compacted, cursor, nil
+		}
+		select {
+		case <-ctx.Done():
+			return compacted, cursor, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // EventRow holds a single event from the events table.
 type EventRow struct {
 	ID          int64

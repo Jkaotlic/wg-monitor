@@ -387,7 +387,7 @@ export const ACTION_LABELS = {
 // Когда после команды обновлять список: успех, а у tunnel_power ещё и
 // partial -- состояние туннеля могло смениться, экран не должен врать.
 export function commandRefreshesList(action, status) {
-  return status === 'ok' || (action === 'tunnel_power' && status === 'partial')
+  return status === 'ok' || ((action === 'tunnel_power' || action === 'tunnel_migrate_backend') && status === 'partial')
 }
 
 export function commandOutcomeLabel(action, result) {
@@ -407,6 +407,11 @@ export function commandOutcomeLabel(action, result) {
     }
     default:
       if (action === 'tunnel_restart') return 'VPN-туннель перезапущен'
+      if (action === 'tunnel_migrate_backend') {
+        const real = String(result.output ?? '').trim()
+        if (result.status === 'partial') return real ? `Перевод завершён частично: ${real}` : 'Перевод завершён частично — проверьте список туннелей'
+        return 'VPN-туннель переведён на NativeWG'
+      }
       // Частичный сброс DNS -- не «готово»: часть команд роутер не принял,
       // и что именно осталось, показывает экран сброса.
       // tunnel_power: роутер принял команду, но туннель за 15 с не дошёл до

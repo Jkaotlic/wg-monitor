@@ -939,6 +939,7 @@ export function TunnelsTab({
         <TunnelScreen
           key={detailID}
           routerID={routerID}
+          agentVersion={checks?.router?.agent_version ?? ''}
           asleep={asleep}
           snapshot={snapshot}
           verdictSnapshot={shown}

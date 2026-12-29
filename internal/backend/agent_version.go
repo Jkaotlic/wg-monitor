@@ -90,6 +90,7 @@ var miniappActionMinAgentVersion = map[string]string{
 	"route_migrate":          "v0.63.0",
 	"opkg_inventory_install": "v0.68.0",
 	"opkg_upgrade_selected":  "v0.68.0",
+	"tunnel_migrate_backend": "v0.74.0",
 }
 
 // miniappAdminOnlyActions -- действия, чей радиус router-global: их видит и
