@@ -27,7 +27,7 @@ func TestRenderRejectsMissingOrDuplicateKey(t *testing.T) {
 }
 
 func TestEntwareCleanupHasSubstitutableKeys(t *testing.T) {
-	for _, k := range []string{"LOG", "MIN_FREE_KB", "MIN_MEM_AVAILABLE_KB", "MAX_LOG_KB"} {
+	for _, k := range []string{"OPT_ROOT", "LOG", "MIN_FREE_KB", "MIN_MEM_AVAILABLE_KB", "MAX_LOG_KB", "LOCK"} {
 		if _, err := Render(EntwareCleanup, [][2]string{{k, "1"}}); err != nil {
 			t.Fatalf("%s: %v", k, err)
 		}

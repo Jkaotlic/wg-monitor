@@ -68,6 +68,8 @@ mv /opt/etc/wg-monitor/legacy/S99awg-porthop /opt/etc/init.d/S99awg-porthop
 ## entware-cleanup.sh — очистка места
 
 Удаляет файлы старше суток из `/opt/tmp`, `/opt/var/tmp`, кеша opkg и списков пакетов; при нехватке
-памяти сбрасывает кеш страниц. Пакеты, конфиги и `/opt/etc` не трогает. Журнал —
-`/opt/var/log/wg-monitor/entware-cleanup.log`. Агент ставит его по расписанию (cron) или запускает разово
-(«Почистить сейчас»). Руками: `sh entware-cleanup.sh`.
+памяти сбрасывает кеш страниц. Также удаляет старые агентские бэкапы `*.bak-wgm` (>7 дней), усекает
+крупные `*.log` в `/opt/var/log` (>512 КБ → последние 128 КБ через copytruncate) и пишет в журнал
+топ-5 каталогов `/opt` (`status=diag top_opt=...`). Пакеты и рабочие конфиги `/opt/etc` не трогает.
+Журнал — `/opt/var/log/wg-monitor/entware-cleanup.log`. Агент ставит его по расписанию (cron) или
+запускает разово («Почистить сейчас»). Руками: `sh entware-cleanup.sh`.

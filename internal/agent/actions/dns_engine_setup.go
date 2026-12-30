@@ -21,6 +21,8 @@ const (
 	defaultHRDNSBaseDir    = "/opt/etc/HydraRoute/dns"
 	defaultHRDNSInitScript = "/opt/etc/init.d/S09hrdns"
 	minHRDNSInstallFreeKB  = 4096
+	hrdnsInitGuardBegin    = "# wg-monitor: hrdns-tuning-guard-begin"
+	hrdnsInitGuardEnd      = "# wg-monitor: hrdns-tuning-guard-end"
 )
 
 var (
@@ -291,14 +293,6 @@ func setupHRDNSEngine(ctx context.Context, req DNSEngineSetupRequest, opts DNSEn
 				res.Changes = append(res.Changes, jChanges...)
 			}
 		}
-		if rawInit, ierr := os.ReadFile(initPath); ierr == nil {
-			initExisted = true
-			if patched, changed := stripForceQtypeSOAFromInit(string(rawInit)); changed {
-				nextInit = patched
-				initChanged = true
-				res.Changes = append(res.Changes, "strip_force_qtype_soa_init")
-			}
-		}
 	} else {
 		res.Mode = "fresh_enable"
 		if opts.AwgClient == nil {
@@ -317,7 +311,18 @@ func setupHRDNSEngine(ctx context.Context, req DNSEngineSetupRequest, opts DNSEn
 		res.Changes = append(res.Changes, "generate_hrdns_conf", "generate_dns_json")
 	}
 
-	if !initExisted && !fileRegularOrExec(initPath) {
+	if rawInit, ierr := os.ReadFile(initPath); ierr == nil {
+		initExisted = true
+		patched, strippedSOA, changed := ensureHRDNSInitGuard(string(rawInit), confPath)
+		if changed {
+			nextInit = patched
+			initChanged = true
+			if strippedSOA {
+				res.Changes = append(res.Changes, "strip_force_qtype_soa_init")
+			}
+			res.Changes = append(res.Changes, "ensure_hrdns_init_guard")
+		}
+	} else if !fileRegularOrExec(initPath) {
 		nextInit = buildFreshHRDNSInit(confPath)
 		initChanged = true
 		res.Changes = append(res.Changes, "generate_hrdns_init")
@@ -748,18 +753,114 @@ func isForeignPlainBootstrap(low string) bool {
 	return false
 }
 
-func stripForceQtypeSOAFromInit(raw string) (string, bool) {
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	changed := false
-	var out []string
-	for _, line := range lines {
-		if strings.Contains(strings.ToLower(line), "force-qtype-soa") {
-			changed = true
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func hrdnsTuningGuardBlock(confPath string) string {
+	return strings.Join([]string{
+		hrdnsInitGuardBegin,
+		"HRDNS_CONF=" + shellSingleQuote(confPath),
+		"ensure_hrdns_tuning() {",
+		`  [ -f "$HRDNS_CONF" ] || return 0`,
+		`  sed -i -e "s/^serve-expired no$/serve-expired yes/" -e "s/^rr-ttl-min 0$/rr-ttl-min 60/" -e "/^rr-ttl-max 60$/d" -e "/^force-qtype-SOA 65$/d" "$HRDNS_CONF"`,
+		`  [ -s "$HRDNS_CONF" ] && [ -n "$(tail -c 1 "$HRDNS_CONF" 2>/dev/null)" ] && echo >> "$HRDNS_CONF"`,
+		`  grep -q "^serve-expired yes$" "$HRDNS_CONF" || echo "serve-expired yes" >> "$HRDNS_CONF"`,
+		`  grep -q "^prefetch-domain yes$" "$HRDNS_CONF" || echo "prefetch-domain yes" >> "$HRDNS_CONF"`,
+		`  grep -q "^rr-ttl-min 60$" "$HRDNS_CONF" || echo "rr-ttl-min 60" >> "$HRDNS_CONF"`,
+		`  grep -q "^force-AAAA-SOA yes$" "$HRDNS_CONF" || echo "force-AAAA-SOA yes" >> "$HRDNS_CONF"`,
+		"}",
+		`case "$1" in`,
+		`  start|restart|reconfigure) ensure_hrdns_tuning ;;`,
+		"esac",
+		hrdnsInitGuardEnd,
+	}, "\n")
+}
+
+func ensureHRDNSInitGuard(raw, confPath string) (next string, strippedLegacyForceSOA bool, changed bool) {
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+
+	// Strip an existing managed guard block only when both begin and end markers
+	// are present in order, so a truncated marker never drops user script lines.
+	beginIdx, endIdx := -1, -1
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if beginIdx < 0 && t == hrdnsInitGuardBegin {
+			beginIdx = i
+		} else if beginIdx >= 0 && t == hrdnsInitGuardEnd {
+			endIdx = i
+			break
+		}
+	}
+	var withoutManaged []string
+	if beginIdx >= 0 && endIdx > beginIdx {
+		withoutManaged = append(withoutManaged, lines[:beginIdx]...)
+		withoutManaged = append(withoutManaged, lines[endIdx+1:]...)
+	} else {
+		withoutManaged = lines
+	}
+
+	// Remove legacy lines that add force-qtype-SOA, while preserving sed deletions.
+	var cleaned []string
+	hasManualHook := false
+	for _, line := range withoutManaged {
+		t := strings.TrimSpace(line)
+		low := strings.ToLower(t)
+		if strings.HasPrefix(t, "ensure_hrdns_tuning()") || strings.HasPrefix(t, "ensure_hrdns_tuning ()") {
+			hasManualHook = true
+		}
+		if strings.Contains(low, "force-qtype-soa") && !isForceQtypeSOADeleteLine(low) {
+			strippedLegacyForceSOA = true
 			continue
 		}
-		out = append(out, line)
+		cleaned = append(cleaned, line)
 	}
-	return strings.Join(out, "\n"), changed
+
+	if hasManualHook {
+		next = strings.Join(cleaned, "\n")
+		return next, strippedLegacyForceSOA, next != norm
+	}
+
+	blockLines := strings.Split(hrdnsTuningGuardBlock(confPath), "\n")
+	rcIdx := -1
+	for i, line := range cleaned {
+		if strings.Contains(line, "/opt/etc/init.d/rc.func") {
+			rcIdx = i
+			break
+		}
+	}
+
+	var out []string
+	if rcIdx >= 0 {
+		prefix := cleaned[:rcIdx]
+		for len(prefix) > 0 && strings.TrimSpace(prefix[len(prefix)-1]) == "" {
+			prefix = prefix[:len(prefix)-1]
+		}
+		suffix := cleaned[rcIdx:]
+		out = append(out, prefix...)
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, blockLines...)
+		out = append(out, "")
+		out = append(out, suffix...)
+	} else {
+		trimmed := strings.TrimRight(strings.Join(cleaned, "\n"), "\n")
+		if trimmed != "" {
+			out = append(out, strings.Split(trimmed, "\n")...)
+			out = append(out, "")
+		}
+		out = append(out, blockLines...)
+		out = append(out, "")
+	}
+
+	next = strings.Join(out, "\n")
+	return next, strippedLegacyForceSOA, next != norm
+}
+
+func isForceQtypeSOADeleteLine(low string) bool {
+	return strings.Contains(low, "sed -i") && strings.Contains(low, "/^force-qtype-soa 65$/d")
 }
 
 func repairHRDNSJSON(raw []byte) ([]byte, []string, bool) {
@@ -869,8 +970,10 @@ PREARGS=""
 DESC=$PROCS
 PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+%s
+
 . /opt/etc/init.d/rc.func
-`, confPath)
+`, confPath, hrdnsTuningGuardBlock(confPath))
 }
 
 func buildFreshHRDNSConf(lanIP string, vpnIfaces []string) string {

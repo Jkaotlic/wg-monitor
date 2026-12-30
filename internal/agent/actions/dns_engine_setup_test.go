@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -70,8 +72,26 @@ func TestDNSEngineSetup_HRDNSRepair(t *testing.T) {
 		}
 	}
 	rawInit, _ := os.ReadFile(initPath)
-	if strings.Contains(string(rawInit), "force-qtype-SOA") {
-		t.Fatalf("S09hrdns still contains force-qtype-SOA:\n%s", string(rawInit))
+	initStr := string(rawInit)
+	if strings.Contains(initStr, "echo 'force-qtype-SOA 65'") {
+		t.Fatalf("S09hrdns still contains legacy force-qtype-SOA echo:\n%s", initStr)
+	}
+	for _, want := range []string{
+		hrdnsInitGuardBegin,
+		"ensure_hrdns_tuning()",
+		"/^force-qtype-SOA 65$/d",
+		"serve-expired yes",
+		"prefetch-domain yes",
+		"rr-ttl-min 60",
+		"force-AAAA-SOA yes",
+		"start|restart|reconfigure) ensure_hrdns_tuning ;;",
+	} {
+		if !strings.Contains(initStr, want) {
+			t.Fatalf("S09hrdns missing %q:\n%s", want, initStr)
+		}
+	}
+	if _, _, changed := ensureHRDNSInitGuard(initStr, confPath); changed {
+		t.Fatalf("expected ensureHRDNSInitGuard to be idempotent:\n%s", initStr)
 	}
 	rawJSON, _ := os.ReadFile(jsonPath)
 	if !strings.Contains(string(rawJSON), `"cacheTtl": null`) || !strings.Contains(string(rawJSON), `"77.88.8.8"`) {
@@ -143,6 +163,13 @@ func TestDNSEngineSetup_HRDNSFreshEnableAndRollback(t *testing.T) {
 		joined := strings.Join(cmds, "\n")
 		if !strings.Contains(joined, "opkg dns-override") || !strings.Contains(joined, "system configuration save") {
 			t.Fatalf("expected override + save in cmds:\n%s", joined)
+		}
+		initContent, err := os.ReadFile(filepath.Join(filepath.Dir(baseDir), "S09hrdns"))
+		if err != nil {
+			t.Fatalf("S09hrdns missing: %v", err)
+		}
+		if !strings.Contains(string(initContent), "ensure_hrdns_tuning()") {
+			t.Fatalf("expected ensure_hrdns_tuning() injected on fresh_enable:\n%s", string(initContent))
 		}
 	})
 
@@ -285,8 +312,14 @@ func TestDNSEngineSetup_GeneratesMissingInitScriptAndRemovesOnRollback(t *testin
 	if err != nil {
 		t.Fatalf("expected generated S09hrdns: %v", err)
 	}
-	if !strings.Contains(string(raw), "PROCS=hrdns") || !strings.Contains(string(raw), "hrdns.conf") {
-		t.Fatalf("unexpected generated init script:\n%s", string(raw))
+	rawStr := string(raw)
+	if !strings.Contains(rawStr, "PROCS=hrdns") || !strings.Contains(rawStr, "hrdns.conf") {
+		t.Fatalf("unexpected generated init script:\n%s", rawStr)
+	}
+	hookIdx := strings.Index(rawStr, "ensure_hrdns_tuning()")
+	rcIdx := strings.Index(rawStr, ". /opt/etc/init.d/rc.func")
+	if hookIdx < 0 || rcIdx < 0 || hookIdx >= rcIdx {
+		t.Fatalf("expected ensure_hrdns_tuning() strictly before rc.func (hook=%d rc=%d):\n%s", hookIdx, rcIdx, rawStr)
 	}
 
 	st, out, initPath = run(t, errors.New("dns fail"))
@@ -366,6 +399,132 @@ func TestDNSEngineSetup_AutoSafeFallsBackToKeeneticDNSProxy(t *testing.T) {
 		st, out := DNSEngineSetupJSON(context.Background(), DNSEngineSetupRequest{Engine: "auto_safe", DryRun: true}, opts)
 		if st != "err" || !strings.Contains(out, `"system_dns_status":"err"`) {
 			t.Fatalf("expected err when opkg dns-override is active, got status=%q out=%s", st, out)
+		}
+	})
+}
+
+func TestEnsureHRDNSInitGuard_ExecutionAndIdempotency(t *testing.T) {
+	t.Run("inserts_before_rc_func_and_is_idempotent", func(t *testing.T) {
+		stock := strings.Join([]string{
+			"#!/bin/sh",
+			"ENABLED=yes",
+			"PROCS=hrdns",
+			". /opt/etc/init.d/rc.func",
+			"",
+		}, "\n")
+		confPath := "/opt/etc/HydraRoute/dns/hrdns.conf"
+		patched, stripped, changed := ensureHRDNSInitGuard(stock, confPath)
+		if !changed || stripped {
+			t.Fatalf("unexpected flags: changed=%v stripped=%v", changed, stripped)
+		}
+		hookIdx := strings.Index(patched, hrdnsInitGuardBegin)
+		rcIdx := strings.Index(patched, ". /opt/etc/init.d/rc.func")
+		if hookIdx < 0 || rcIdx < 0 || hookIdx >= rcIdx {
+			t.Fatalf("guard block must be placed before rc.func (hook=%d rc=%d):\n%s", hookIdx, rcIdx, patched)
+		}
+		patched2, stripped2, changed2 := ensureHRDNSInitGuard(patched, confPath)
+		if changed2 || stripped2 || patched2 != patched {
+			t.Fatalf("expected idempotent result, changed=%v stripped=%v", changed2, stripped2)
+		}
+		if out, err := exec.Command("sh", "-n", "-c", patched).CombinedOutput(); err != nil {
+			t.Fatalf("sh -n failed: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("preserves_manual_hook_without_duplicating", func(t *testing.T) {
+		manual := strings.Join([]string{
+			"#!/bin/sh",
+			"HRDNS_CONF=/opt/etc/HydraRoute/dns/hrdns.conf",
+			"ensure_hrdns_tuning() {",
+			`  [ -f "$HRDNS_CONF" ] || return 0`,
+			`  sed -i "s/^serve-expired no$/serve-expired yes/; /^force-qtype-SOA 65$/d" "$HRDNS_CONF"`,
+			"}",
+			`case "$1" in`,
+			"  start|restart|reconfigure) ensure_hrdns_tuning ;;",
+			"esac",
+			". /opt/etc/init.d/rc.func",
+			"",
+		}, "\n")
+		patched, stripped, changed := ensureHRDNSInitGuard(manual, "/opt/etc/HydraRoute/dns/hrdns.conf")
+		if changed || stripped || patched != manual {
+			t.Fatalf("manual hook should not be modified/duplicated: changed=%v stripped=%v\n%s", changed, stripped, patched)
+		}
+		if strings.Count(patched, "ensure_hrdns_tuning()") != 1 {
+			t.Fatalf("expected single ensure_hrdns_tuning():\n%s", patched)
+		}
+	})
+
+	t.Run("executes_hook_and_is_idempotent_on_hrdns_conf", func(t *testing.T) {
+		dir := t.TempDir()
+		confPath := filepath.Join(dir, "hrdns.conf")
+		initial := strings.Join([]string{
+			"bind [::]:53",
+			"serve-expired no",
+			"rr-ttl-min 0",
+			"rr-ttl-max 60",
+			"force-qtype-SOA 65",
+			"",
+		}, "\n")
+		if err := os.WriteFile(confPath, []byte(initial), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Replace rc.func call with no-op so we execute only the real guard block.
+		script := strings.Replace(buildFreshHRDNSInit(confPath), ". /opt/etc/init.d/rc.func", ":", 1)
+		if runtime.GOOS == "darwin" {
+			// BSD sed on macOS requires an explicit backup suffix for -i, whereas
+			// BusyBox/GNU sed on Keenetic routers takes -i without one.
+			binDir := filepath.Join(dir, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			sedWrap := filepath.Join(binDir, "sed")
+			wrapBody := "#!/bin/sh\nif [ \"${1:-}\" = \"-i\" ]; then\n  shift\n  exec /usr/bin/sed -i '' \"$@\"\nfi\nexec /usr/bin/sed \"$@\"\n"
+			if err := os.WriteFile(sedWrap, []byte(wrapBody), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			script = strings.Replace(script, "PATH=", "PATH="+binDir+":", 1)
+		}
+		scriptPath := filepath.Join(dir, "S09hrdns")
+		if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("sh", "-n", scriptPath).CombinedOutput(); err != nil {
+			t.Fatalf("sh -n failed: %v\n%s", err, out)
+		}
+
+		runHook := func() {
+			t.Helper()
+			cmd := exec.Command("sh", scriptPath, "restart")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("hook restart failed: %v\n%s", err, out)
+			}
+		}
+
+		runHook()
+		after1Bytes, err := os.ReadFile(confPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after1 := string(after1Bytes)
+		for _, forbidden := range []string{"serve-expired no", "rr-ttl-min 0", "rr-ttl-max 60", "force-qtype-SOA 65"} {
+			if strings.Contains(after1, forbidden) {
+				t.Fatalf("hrdns.conf still contains %q:\n%s", forbidden, after1)
+			}
+		}
+		for _, want := range []string{"serve-expired yes", "prefetch-domain yes", "rr-ttl-min 60", "force-AAAA-SOA yes"} {
+			if !strings.Contains(after1, want) {
+				t.Fatalf("hrdns.conf missing %q:\n%s", want, after1)
+			}
+		}
+
+		runHook()
+		after2Bytes, err := os.ReadFile(confPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(after2Bytes) != after1 {
+			t.Fatalf("second hook run modified hrdns.conf:\n--- first ---\n%s\n--- second ---\n%s", after1, string(after2Bytes))
 		}
 	})
 }

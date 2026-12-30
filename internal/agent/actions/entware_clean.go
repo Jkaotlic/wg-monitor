@@ -33,6 +33,7 @@ const (
 type EntwareCleanManager struct {
 	Exec              ExecFunc
 	Now               func() time.Time
+	OptRoot           string
 	ScriptPath        string
 	LogPath           string
 	MinFreeKB         int64
@@ -435,6 +436,7 @@ func (m *EntwareCleanManager) writeScript() error {
 // тест; на роутер в этом случае не уходит ничего.
 func (m *EntwareCleanManager) scriptText() (string, error) {
 	text, err := routerscripts.Render(routerscripts.EntwareCleanup, [][2]string{
+		{"OPT_ROOT", strconv.Quote(m.optRoot())},
 		{"LOG", strconv.Quote(m.logPath())},
 		{"MIN_FREE_KB", strconv.FormatInt(m.minFreeKB(), 10)},
 		{"MIN_MEM_AVAILABLE_KB", strconv.FormatInt(m.minMemAvailableKB(), 10)},
@@ -452,6 +454,13 @@ func (m *EntwareCleanManager) exec(ctx context.Context, name string, args ...str
 		return m.Exec(ctx, name, args...)
 	}
 	return DefaultExec(ctx, name, args...)
+}
+
+func (m *EntwareCleanManager) optRoot() string {
+	if m.OptRoot != "" {
+		return m.OptRoot
+	}
+	return "/opt"
 }
 
 func (m *EntwareCleanManager) scriptPath() string {

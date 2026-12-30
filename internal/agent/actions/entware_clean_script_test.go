@@ -1,98 +1,205 @@
 package actions
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
-// v0.57: скрипт очистки переехал из fmt.Sprintf в файл routerscripts. Поведение
-// чистки не меняется: подстановка значений даёт прежний текст v0.56 слово в
-// слово, кроме места на /opt «до» в итоговой строке журнала и замка с pid (v0.61).
-func TestEntwareCleanScriptMatchesV056ExceptFreeBefore(t *testing.T) {
-	golden, err := os.ReadFile("testdata/entware-cleanup.v056.golden")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const oldOK = `log "status=ok mem_before_kb=$before mem_after_kb=$after freed_kb=$freed opt_free_kb=$free_after"`
-	const newOK = `log "status=ok mem_before_kb=$before mem_after_kb=$after freed_kb=$freed opt_free_before_kb=$free opt_free_kb=$free_after"`
-	if strings.Count(string(golden), oldOK) != 1 {
-		t.Fatalf("golden lost its ok line")
-	}
-	want := strings.Replace(string(golden), oldOK, newOK, 1)
-	// v0.61 (AG-01): замок пишет pid владельца и снимает брошенный (kill -0);
-	// путь замка подставляется, как LOG, в кавычках.
-	const oldLockLine = "LOCK=/tmp/wg-monitor-entware-cleanup.lock\n"
-	const newLockLine = "LOCK=\"/tmp/wg-monitor-entware-cleanup.lock\"\n"
-	const oldLock = `if ! mkdir "$LOCK" 2>/dev/null; then
-  log "status=locked another run is active"
-  trim_log
-  exit 0
-fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT INT TERM
-`
-	const newLock = `if ! mkdir "$LOCK" 2>/dev/null; then
-  # владелец замка мёртв (убит по сроку, OOM) -- замок брошен, снимаем
-  owner="$(cat "$LOCK/pid" 2>/dev/null || true)"
-  case "$owner" in
-    ''|*[!0-9]*) owner="" ;;
-  esac
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    log "status=stale_lock_removed pid=$owner"
-    rm -f "$LOCK/pid"
-    rmdir "$LOCK" 2>/dev/null || true
-  elif [ -n "$owner" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +120 2>/dev/null)" ]; then
-    # очистка столько не идёт: pid занят чужим процессом (переиспользован).
-    # find без -mmin ничего не напечатает -- замок останется, снимет агент.
-    log "status=stale_lock_removed pid=$owner age_min=120+"
-    rm -f "$LOCK/pid"
-    rmdir "$LOCK" 2>/dev/null || true
-  fi
-  if ! mkdir "$LOCK" 2>/dev/null; then
-    log "status=locked another run is active"
-    # и в вывод: агент по нему отвечает «уже идёт другая очистка»
-    echo "status=locked another run is active"
-    trim_log
-    exit 0
-  fi
-fi
-echo $$ > "$LOCK/pid"
-trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true' EXIT INT TERM
-`
-	const oldDf = "df -k /opt | awk 'NR==2 {print $4}'"
-	const newDf = "df -k /opt | awk 'NR>1 && NF>=4 {print $(NF-2); exit}'"
-	const oldFindDir = "find \"$dir\" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true"
-	const newFindDir = "find \"$dir\" -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} \\; 2>/dev/null || true"
-	const oldFindFiles = "find \"$dir\" -type f -mtime +1 -delete 2>/dev/null || true"
-	const newFindFiles = "find \"$dir\" -type f -mtime +1 -exec rm -f -- {} \\; 2>/dev/null || true"
-	for _, r := range [][2]string{{oldLockLine, newLockLine}, {oldLock, newLock}, {oldDf, newDf}, {oldFindDir, newFindDir}, {oldFindFiles, newFindFiles}} {
-		if strings.Count(want, r[0]) != 1 {
-			t.Fatalf("golden lost %q", r[0])
-		}
-		want = strings.Replace(want, r[0], r[1], 1)
-	}
-
+func TestEntwareCleanScriptContractAndSyntax(t *testing.T) {
 	got, err := (&EntwareCleanManager{}).scriptText()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if got != want {
-		t.Fatalf("rendered cleanup script differs from v0.56 + opt_free_before_kb:\n--- got\n%s\n--- want\n%s", got, want)
+	for _, want := range []string{
+		`OPT_ROOT="/opt"`,
+		"BAK_MAX_AGE_DAYS=7",
+		"VAR_LOG_MAX_KB=512",
+		"VAR_LOG_KEEP_KB=128",
+		"clean_old_bak_wgm",
+		"rotate_var_logs",
+		"top_opt_dirs",
+		`log "status=diag top_opt=$top_dirs"`,
+		`log "status=ok mem_before_kb=$before mem_after_kb=$after freed_kb=$freed opt_free_before_kb=$free opt_free_kb=$free_after bak_removed=$bak_removed logs_rotated=$logs_rotated"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("script missing %q:\n%s", want, got)
+		}
+	}
+	diagIdx := strings.Index(got, `log "status=diag top_opt=$top_dirs"`)
+	okIdx := strings.Index(got, `log "status=ok `)
+	if diagIdx < 0 || okIdx < 0 || diagIdx >= okIdx {
+		t.Fatalf("status=diag must be logged before status=ok (diag=%d ok=%d)", diagIdx, okIdx)
+	}
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("sh", "-n")
+		cmd.Stdin = strings.NewReader(got)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("sh -n failed: %v\n%s", err, out)
+		}
 	}
 }
 
-// Значения подставляются агентом в строки-заглушки сверху; путь журнала --
-// в кавычках, как раньше (%q).
+func TestEntwareCleanScript_BakLogRotateAndTopOpt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	d := t.TempDir()
+	optRoot := filepath.Join(d, "opt")
+	dnsDir := filepath.Join(optRoot, "etc", "HydraRoute", "dns")
+	logDir := filepath.Join(optRoot, "var", "log")
+	bigDir := filepath.Join(optRoot, "bigdir")
+	medDir := filepath.Join(optRoot, "meddir")
+	for _, p := range []string{dnsDir, logDir, bigDir, medDir} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	oldBak := filepath.Join(dnsDir, "hrdns.conf.bak-wgm")
+	freshBak := filepath.Join(dnsDir, "dns.json.bak-wgm")
+	oldConf := filepath.Join(dnsDir, "hrdns.conf")
+	for _, p := range []string{oldBak, freshBak, oldConf} {
+		if err := os.WriteFile(p, []byte("cfg\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tenDaysAgo := time.Now().Add(-10 * 24 * time.Hour)
+	thirtyDaysAgo := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(oldBak, tenDaysAgo, tenDaysAgo); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(oldConf, thirtyDaysAgo, thirtyDaysAgo); err != nil {
+		t.Fatal(err)
+	}
+
+	hugeLog := filepath.Join(logDir, "huge.log")
+	tailMarker := "TAIL_MARKER_END\n"
+	hugeData := append(bytes.Repeat([]byte("A"), 700*1024-len(tailMarker)), []byte(tailMarker)...)
+	if err := os.WriteFile(hugeLog, hugeData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	smallLog := filepath.Join(logDir, "small.log")
+	smallData := bytes.Repeat([]byte("S"), 2*1024)
+	if err := os.WriteFile(smallLog, smallData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(bigDir, "blob"), bytes.Repeat([]byte("B"), 300*1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(medDir, "blob"), bytes.Repeat([]byte("M"), 100*1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	shims := filepath.Join(d, "shims")
+	if err := os.MkdirAll(shims, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	df := "#!/bin/sh\necho 'Filesystem 1K-blocks Used Available Use% Mounted'\necho '/dev/sda1 1000000 1000 900000 1% /opt'\n"
+	if err := os.WriteFile(filepath.Join(shims, "df"), []byte(df), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	logPath := filepath.Join(logDir, "wg-monitor", "entware-cleanup.log")
+	lockDir := filepath.Join(d, "clean.lock")
+	s, err := (&EntwareCleanManager{
+		OptRoot: optRoot,
+		LogPath: logPath,
+		LockDir: lockDir,
+	}).scriptText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const oldPath = "PATH=/opt/bin:/opt/sbin:/usr/bin:/usr/sbin:/bin:/sbin\n"
+	s = strings.Replace(s, oldPath, "PATH="+shims+":/usr/bin:/bin:/usr/sbin:/sbin\n", 1)
+	scriptPath := filepath.Join(d, "clean.sh")
+	if err := os.WriteFile(scriptPath, []byte(s), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, err := exec.Command("sh", scriptPath).CombinedOutput(); err != nil {
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+
+	if _, err := os.Stat(oldBak); !os.IsNotExist(err) {
+		t.Fatalf("expected old *.bak-wgm to be removed, err=%v", err)
+	}
+	if _, err := os.Stat(freshBak); err != nil {
+		t.Fatalf("expected fresh *.bak-wgm to stay, err=%v", err)
+	}
+	if _, err := os.Stat(oldConf); err != nil {
+		t.Fatalf("expected old non-bak config to stay, err=%v", err)
+	}
+
+	gotHuge, err := os.ReadFile(hugeLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotHuge) != 128*1024 {
+		t.Fatalf("huge.log size = %d, want %d", len(gotHuge), 128*1024)
+	}
+	if !bytes.HasSuffix(gotHuge, []byte(tailMarker)) {
+		t.Fatalf("huge.log lost tail marker")
+	}
+
+	gotSmall, err := os.ReadFile(smallLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotSmall, smallData) {
+		t.Fatalf("small.log was modified")
+	}
+
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logStr := string(rawLog)
+	lines := strings.Split(strings.TrimSpace(logStr), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("expected diag + ok lines in log:\n%s", logStr)
+	}
+	if !strings.Contains(logStr, "status=diag top_opt=") || !strings.Contains(logStr, "bigdir") {
+		t.Fatalf("missing top_opt diag line or bigdir:\n%s", logStr)
+	}
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, "status=ok ") || !strings.Contains(last, "bak_removed=1") || !strings.Contains(last, "logs_rotated=1") {
+		t.Fatalf("unexpected final log line: %q\nfull:\n%s", last, logStr)
+	}
+	if _, lastStatus, _ := parseEntwareCleanLogTail(logStr); lastStatus != "ok" {
+		t.Fatalf("parseEntwareCleanLogTail lastStatus = %q, want ok\nlog:\n%s", lastStatus, logStr)
+	}
+}
+
+// Значения подставляются агентом в строки-заглушки сверху; путь журнала и
+// OPT_ROOT -- в кавычках, как раньше (%q).
 func TestEntwareCleanScriptSubstitutesValues(t *testing.T) {
-	m := &EntwareCleanManager{LogPath: "/tmp/x y/clean.log", MinFreeKB: 111, MinMemAvailableKB: 222, MaxLogKB: 33}
+	m := &EntwareCleanManager{
+		OptRoot:           "/tmp/my opt",
+		LogPath:           "/tmp/x y/clean.log",
+		MinFreeKB:         111,
+		MinMemAvailableKB: 222,
+		MaxLogKB:          33,
+	}
 
 	got, err := m.scriptText()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"\nLOG=\"/tmp/x y/clean.log\"\n", "\nMIN_FREE_KB=111\n", "\nMIN_MEM_AVAILABLE_KB=222\n", "\nMAX_LOG_KB=33\n"} {
+	for _, want := range []string{
+		"\nOPT_ROOT=\"/tmp/my opt\"\n",
+		"\nLOG=\"/tmp/x y/clean.log\"\n",
+		"\nMIN_FREE_KB=111\n",
+		"\nMIN_MEM_AVAILABLE_KB=222\n",
+		"\nMAX_LOG_KB=33\n",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("script missing %q:\n%s", want, got)
 		}

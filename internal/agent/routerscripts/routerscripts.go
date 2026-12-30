@@ -16,8 +16,8 @@ import (
 )
 
 // EntwareCleanup -- очистка временных файлов Entware (v0.57: вынесена из
-// fmt.Sprintf агента). Подставляются LOG, MIN_FREE_KB, MIN_MEM_AVAILABLE_KB,
-// MAX_LOG_KB.
+// fmt.Sprintf агента). Подставляются OPT_ROOT, LOG, MIN_FREE_KB,
+// MIN_MEM_AVAILABLE_KB, MAX_LOG_KB, LOCK.
 //
 //go:embed entware-cleanup.sh
 var EntwareCleanup string

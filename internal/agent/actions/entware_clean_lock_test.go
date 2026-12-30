@@ -42,7 +42,11 @@ func runEntwareCleanScript(t *testing.T, lock string) (log, out string) {
 		t.Fatal(err)
 	}
 	logPath := filepath.Join(d, "clean.log")
-	s, err := (&EntwareCleanManager{LogPath: logPath, LockDir: lock}).scriptText()
+	optRoot := filepath.Join(d, "opt")
+	if err := os.MkdirAll(optRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := (&EntwareCleanManager{OptRoot: optRoot, LogPath: logPath, LockDir: lock}).scriptText()
 	if err != nil {
 		t.Fatal(err)
 	}

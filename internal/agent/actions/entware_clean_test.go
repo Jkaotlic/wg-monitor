@@ -54,7 +54,7 @@ func TestEntwareCleanInstallWritesSafeScriptAndManagedCrontab(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(script)
-	for _, want := range []string{"MemAvailable", "drop_caches", "/opt/tmp", "/opt/var/tmp", "MIN_MEM_AVAILABLE_KB=65536", "trim_log"} {
+	for _, want := range []string{"MemAvailable", "drop_caches", `OPT_ROOT="/opt"`, `"$OPT_ROOT/tmp"`, `"$OPT_ROOT/var/tmp"`, "MIN_MEM_AVAILABLE_KB=65536", "trim_log"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("script missing %q:\n%s", want, s)
 		}
