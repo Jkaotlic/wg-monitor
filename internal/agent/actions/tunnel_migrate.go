@@ -54,9 +54,16 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 		return "err", fmt.Sprintf("Выгруженный конфиг «%s» не прошёл проверку: %v", target.Name, err)
 	}
 
+	wasRunning := tunnelLooksStarted(*target)
 	wasDefault := target.DefaultRoute
+	wasActiveDefault := false
+	activeRouteKind := "awg"
 	if s, serr := client.Settings(ctx); serr == nil && s != nil && strings.EqualFold(s.ActiveDefaultTunnelID(), target.ID) {
+		wasActiveDefault = true
 		wasDefault = true
+		if k := strings.TrimSpace(s.Download.RouteKind); k != "" {
+			activeRouteKind = k
+		}
 	}
 
 	// Create the new nativewg tunnel first; keep the old tunnel untouched on failure.
@@ -68,13 +75,82 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 
 	var b strings.Builder
 	partial := false
+	stoppedOld := false
 	fmt.Fprintf(&b, "✅ Создан новый VPN-туннель «%s» в режиме NativeWG (id=%s, старый id=%s).", target.Name, newTun.ID, target.ID)
 
-	if err := client.StartTunnel(ctx, newTun.ID); err != nil {
-		slog.Warn("tunnel migrate: start failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
-		fmt.Fprintf(&b, "\n⚠️ Запустить новый туннель не удалось: %v", err)
-		partial = true
+	if wasRunning {
+		if err := client.StopTunnel(ctx, target.ID); err != nil {
+			_ = client.DeleteTunnel(ctx, newTun.ID)
+			slog.Warn("tunnel migrate: stop old failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
+			return "err", fmt.Sprintf("Не удалось остановить старый туннель %s перед запуском NativeWG-копии (копия %s удалена): %v", target.ID, newTun.ID, err)
+		}
+		stoppedOld = true
+		if sleep != nil {
+			if err := sleep(ctx, time.Second); err != nil {
+				rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+				delErr := client.DeleteTunnel(rbCtx, newTun.ID)
+				restoreErr := client.StartTunnel(rbCtx, target.ID)
+				var rb strings.Builder
+				fmt.Fprintf(&rb, "Миграция прервана после остановки %s: %v.", target.ID, err)
+				if delErr != nil {
+					fmt.Fprintf(&rb, " Удалить копию %s не удалось: %v.", newTun.ID, delErr)
+				} else {
+					fmt.Fprintf(&rb, " Копия %s удалена.", newTun.ID)
+				}
+				if restoreErr != nil {
+					fmt.Fprintf(&rb, " ⚠️ Запустить старый туннель %s обратно не удалось: %v.", target.ID, restoreErr)
+				} else {
+					fmt.Fprintf(&rb, " Старый туннель %s запущен обратно.", target.ID)
+				}
+				return "err", rb.String()
+			}
+		}
 	}
+
+	startErr := client.StartTunnel(ctx, newTun.ID)
+	if startErr != nil {
+		slog.Warn("tunnel migrate: start failed", "old_id", target.ID, "new_id", newTun.ID, "err", startErr)
+	}
+	imported, ferr := waitImportedStarted(ctx, client, sleep, newTun.ID)
+	if startErr != nil || ferr != nil || imported == nil || !tunnelLooksStarted(*imported) {
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		_ = client.StopTunnel(rbCtx, newTun.ID)
+		delErr := client.DeleteTunnel(rbCtx, newTun.ID)
+		var rb strings.Builder
+		fmt.Fprintf(&rb, "Не удалось запустить копию «%s» (%s) в режиме NativeWG", target.Name, newTun.ID)
+		switch {
+		case startErr != nil:
+			fmt.Fprintf(&rb, ": %v.", startErr)
+		case ferr != nil:
+			fmt.Fprintf(&rb, ": не удалось перечитать состояние: %v.", ferr)
+		case imported != nil:
+			reason := fmt.Sprintf("status=%s, enabled=%t", imported.Status, imported.Enabled)
+			if imported.HasAddressConflict {
+				reason += ", address_conflict=true"
+			}
+			fmt.Fprintf(&rb, " (%s).", reason)
+		default:
+			rb.WriteString(".")
+		}
+		if delErr != nil {
+			fmt.Fprintf(&rb, " Удалить копию %s не удалось: %v.", newTun.ID, delErr)
+		} else {
+			fmt.Fprintf(&rb, " Копия %s удалена.", newTun.ID)
+		}
+		if stoppedOld {
+			if restoreErr := client.StartTunnel(rbCtx, target.ID); restoreErr != nil {
+				fmt.Fprintf(&rb, " ⚠️ Запустить старый туннель %s обратно не удалось: %v.", target.ID, restoreErr)
+			} else {
+				fmt.Fprintf(&rb, " Старый туннель %s запущен обратно.", target.ID)
+			}
+		} else {
+			fmt.Fprintf(&rb, " Старый туннель %s сохранён без изменений.", target.ID)
+		}
+		return "err", rb.String()
+	}
+
 	if line := verifyImportedTunnel(ctx, client, sleep, newTun.ID); line != "" {
 		fmt.Fprintf(&b, "\n%s", line)
 		if strings.Contains(line, "⚠️") {
@@ -84,23 +160,12 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 
 	// Register in HydraRoute policies when HR Neo is installed.
 	if hs, hsErr := client.HydraRouteStatus(ctx); hsErr == nil && hs.Installed {
-		imported, ferr := waitImportedStarted(ctx, client, sleep, newTun.ID)
-		switch {
-		case ferr != nil:
-			slog.Warn("tunnel migrate: tunnel not re-read for hydraroute", "new_id", newTun.ID, "err", ferr)
-			fmt.Fprintf(&b, "\n⚠️ Перечитать новый туннель для политики HydraRoute не вышло — проверьте политику вручную.")
+		if changed, perr := addTunnelToHydraRoutePolicies(ctx, client, *imported); perr != nil {
+			slog.Warn("tunnel migrate: hydraroute policy update failed", "new_id", newTun.ID, "err", perr)
+			fmt.Fprintf(&b, "\n⚠️ Добавить новый туннель в политику HydraRoute не удалось: %v", perr)
 			partial = true
-		case !tunnelLooksStarted(*imported):
-			fmt.Fprintf(&b, "\n⚠️ Новый туннель не успел подняться для автоматического добавления в политику HydraRoute.")
-			partial = true
-		default:
-			if changed, perr := addTunnelToHydraRoutePolicies(ctx, client, *imported); perr != nil {
-				slog.Warn("tunnel migrate: hydraroute policy update failed", "new_id", newTun.ID, "err", perr)
-				fmt.Fprintf(&b, "\n⚠️ Добавить новый туннель в политику HydraRoute не удалось: %v", perr)
-				partial = true
-			} else if changed > 0 {
-				fmt.Fprintf(&b, "\n🔁 Политика HydraRoute обновлена (целей: %d).", changed)
-			}
+		} else if changed > 0 {
+			fmt.Fprintf(&b, "\n🔁 Политика HydraRoute обновлена (целей: %d).", changed)
 		}
 		if exec != nil {
 			if _, execErr := exec(ctx, "/opt/etc/init.d/S99hrneo", "restart"); execErr != nil {
@@ -113,10 +178,17 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 		}
 	}
 
-	if wasDefault {
+	if wasDefault && !imported.DefaultRoute {
 		if err := client.ToggleDefaultRoute(ctx, newTun.ID); err != nil {
 			slog.Warn("tunnel migrate: toggle default route failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
-			fmt.Fprintf(&b, "\n⚠️ Не удалось переключить главный выход на %s (старый туннель %s НЕ удалён): %v", newTun.ID, target.ID, err)
+			fmt.Fprintf(&b, "\n⚠️ Не удалось включить defaultRoute на %s (старый туннель %s НЕ удалён): %v", newTun.ID, target.ID, err)
+			return "partial", b.String()
+		}
+	}
+	if wasActiveDefault {
+		if err := client.UpdateDownloadRoute(ctx, activeRouteKind, newTun.ID); err != nil {
+			slog.Warn("tunnel migrate: update download route failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
+			fmt.Fprintf(&b, "\n⚠️ Не удалось переключить главный выход (download.routeTag) на %s (старый туннель %s НЕ удалён): %v", newTun.ID, target.ID, err)
 			return "partial", b.String()
 		}
 		fmt.Fprintf(&b, "\n🔁 Главный выход переключён на %s.", newTun.ID)
@@ -148,7 +220,11 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 
 	if err := client.DeleteTunnel(ctx, target.ID); err != nil {
 		slog.Warn("tunnel migrate: delete old failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
-		fmt.Fprintf(&b, "\n⚠️ Новый туннель работает, но удалить старый %s не удалось: %v", target.ID, err)
+		if strings.Contains(err.Error(), "tunnel_referenced") {
+			fmt.Fprintf(&b, "\n⚠️ Новый туннель работает, но старый %s держит внешняя ссылка в awg-manager (например, 15-awg.json) — уберите ссылку и удалите %s вручную: %v", target.ID, target.ID, err)
+		} else {
+			fmt.Fprintf(&b, "\n⚠️ Новый туннель работает, но удалить старый %s не удалось: %v", target.ID, err)
+		}
 		return "partial", b.String()
 	}
 	fmt.Fprintf(&b, "\n🗑 Старый туннель %s (%s) удалён.", target.ID, oldBackend)

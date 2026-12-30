@@ -671,8 +671,9 @@ var dashboardCommandAllowlist = map[string]bool{
 	"porthop_install": true,
 	"porthop_remove":  true,
 	"porthop_logs":    true,
-	"space_report":    true,
+	"space_report":           true,
 	"tunnel_migrate_backend": true,
+	"awgm_update":            true,
 	// NB: update_backend_url is intentionally NOT here. Re-pointing the fleet's
 	// backend domain from a browser session is fleet-takeover blast radius, so it
 	// stays gated to the wizard token / deploy CLI (see

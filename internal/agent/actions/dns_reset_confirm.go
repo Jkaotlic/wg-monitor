@@ -129,7 +129,8 @@ func pruneDNSSnapshots(dir string, keep int) {
 	}
 }
 
-// dnsLineKey normalizes the default DoT port and the optional implicit SNI.
+// dnsLineKey normalizes the default DoT port, the optional implicit SNI, and
+// KeeneticOS's echoed `dnsm` flag on DoH upstreams.
 // The actual SNI, domain and other qualifiers are checked before saving.
 func dnsLineKey(line string) string {
 	f := strings.Fields(line)
@@ -147,6 +148,20 @@ func dnsLineKey(line string) string {
 				break
 			}
 		}
+	}
+	if f[0] == "https" {
+		// KeeneticOS 5.x echoes the default `dnsm` flag on DoH upstreams
+		// (`https upstream <url> dnsm domain <zone>`) even when added without it.
+		out := make([]string, 0, len(f))
+		out = append(out, f[:3]...)
+		for i := 3; i < len(f); i++ {
+			prev := f[i-1]
+			if f[i] == "dnsm" && prev != "domain" && prev != "sni" {
+				continue
+			}
+			out = append(out, f[i])
+		}
+		f = out
 	}
 	return strings.Join(f, " ")
 }

@@ -670,6 +670,38 @@ func TestDashboardCommandDispatchEnqueuesSafeAgentCommand(t *testing.T) {
 	}
 }
 
+func TestDashboardCommandDispatchEnqueuesAwgmUpdate(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	userID, err := d.Users().Insert("client-b", "tok", "1.2.3.4", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &dashboardActionSink{}
+	h := NewMux(Deps{DB: d, CommandSink: sink, DashboardToken: "secret"})
+	req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/agents/client-b/commands",
+		strings.NewReader(`{"action":"awgm_update","args":{"force":true}}`))
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(sink.enqueued) != 1 || sink.enqueuedUsers[0] != userID {
+		t.Fatalf("unexpected enqueue: users=%v cmds=%+v", sink.enqueuedUsers, sink.enqueued)
+	}
+	cmd := sink.enqueued[0]
+	if cmd.Action != "awgm_update" || len(cmd.Args) != 0 {
+		t.Fatalf("bad command: %+v", cmd)
+	}
+}
+
 func TestDashboardCommandDispatchRejectsHiddenDestructiveTunnelDelete(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {

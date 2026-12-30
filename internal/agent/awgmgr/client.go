@@ -645,6 +645,45 @@ func (c *Client) ToggleDefaultRoute(ctx context.Context, tunnelID string) error 
 	return c.post(ctx, "/api/control/toggle-default-route?id="+url.QueryEscape(tunnelID), nil, nil)
 }
 
+// UpdateDownloadRoute switches awg-manager's active default egress
+// (`download.routeKind` / `download.routeTag`) via POST /api/settings/update.
+func (c *Client) UpdateDownloadRoute(ctx context.Context, routeKind, tunnelID string) error {
+	kind := strings.TrimSpace(routeKind)
+	if kind == "" {
+		kind = "awg"
+	}
+	id := strings.TrimSpace(tunnelID)
+	if id == "" {
+		return fmt.Errorf("awgmgr update download route: empty tunnel id")
+	}
+	const path = "/api/settings/update"
+	body, err := json.Marshal(map[string]any{
+		"download": map[string]string{
+			"routeKind": kind,
+			"routeTag":  kind + "-" + id,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	resp, err := c.do(ctx, http.MethodPost, path, bytes.NewReader(body), "application/json")
+	if err != nil {
+		slog.Warn("awgmgr request failed", "method", "POST", "path", path, "err", err, "duration_ms", time.Since(start).Milliseconds())
+		return fmt.Errorf("awgmgr POST %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	slog.Debug("awgmgr", "method", "POST", "path", path, "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+	rbody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("awgmgr read %s: %w", path, err)
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("awgmgr %s: HTTP %d: %s", path, resp.StatusCode, snippet(rbody))
+	}
+	return rejectFailureEnvelope(path, rbody)
+}
+
 // RestartTunnel calls POST /api/control/restart?id=<tunnelID>.
 //
 // Works for every backend awg-manager manages, including opkg tunnels that

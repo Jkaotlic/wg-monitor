@@ -166,4 +166,52 @@ func TestDNSResetPlanKeepsProtectedUpstreamWithDifferentSNI(t *testing.T) {
 	}
 }
 
+func TestDNSResetReplaceReferenceAcceptsKeeneticDNSMEcho(t *testing.T) {
+	live := []string{"tls upstream default.example.com"}
+	var saved bool
+	exec := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch cmd := args[1]; cmd {
+		case "show running-config":
+			return []byte("dns-proxy\n    " + strings.Join(live, "\n    ") + "\n!\n"), nil
+		case "system configuration save":
+			saved = true
+		default:
+			fields := strings.Fields(cmd)
+			if fields[1] == "no" {
+				id := fields[4]
+				live = slices.DeleteFunc(live, func(line string) bool { return strings.Fields(line)[2] == id })
+			} else {
+				line := strings.TrimPrefix(cmd, "dns-proxy ")
+				if strings.HasPrefix(line, "https upstream ") {
+					f := strings.Fields(line)
+					if len(f) >= 4 && f[3] == "domain" {
+						line = strings.Join(append(append(slices.Clone(f[:3]), "dnsm"), f[3:]...), " ")
+					}
+				}
+				if !slices.Contains(live, line) {
+					live = append(live, line)
+				}
+			}
+		}
+		return nil, nil
+	}
+	clock := time.Date(2026, 12, 30, 8, 0, 0, 0, time.UTC)
+	runner := &Runner{
+		Exec: exec, ConfigPath: filepath.Join(t.TempDir(), "agent.yaml"),
+		Now: func() time.Time { return clock }, DNSProbe: healthyDNSProbe,
+		DNSPostcheck: func(context.Context, string) error { return nil },
+	}
+	preview := runner.Execute(t.Context(), wire.Command{ID: "preview", Action: "dns_reset", Args: map[string]any{"mode": "replace_reference_plan", "dry_run": true}})
+	var payload wire.DNSResetResult
+	if err := json.Unmarshal(preview.Payload, &payload); err != nil || preview.Status != "ok" || payload.Plan == nil {
+		t.Fatalf("invalid preview: %+v, %v", preview, err)
+	}
+	applied := runner.Execute(t.Context(), wire.Command{ID: "apply", Action: "dns_reset", Args: map[string]any{"mode": "replace_reference_plan", "plan_id": payload.Plan.ID}})
+	var res wire.DNSResetResult
+	_ = json.Unmarshal(applied.Payload, &res)
+	if applied.Status != "ok" || res.Rollback != "" || !saved {
+		t.Fatalf("status=%q rollback=%q saved=%v out=%s", applied.Status, res.Rollback, saved, applied.Output)
+	}
+}
+
 func healthyDNSProbe(context.Context, string, string) error { return nil }
