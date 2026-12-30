@@ -58,7 +58,7 @@ func dnsAddSecondary(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (str
 	if keenetic.HasOpkgDNSOverride(string(rc)) {
 		return "err", dnsOverrideBlockedOutput(opts.hrdnsPresent()), res
 	}
-	if opts.FircActive != nil && opts.FircActive(ctx) {
+	if !opts.AllowWithFirc && opts.FircActive != nil && opts.FircActive(ctx) {
 		return "err", fircDNSBlockedOutput(), res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))

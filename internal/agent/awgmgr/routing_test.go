@@ -597,3 +597,66 @@ func TestAWGMRouteStatus_EndpointsAndFallback(t *testing.T) {
 		t.Fatalf("unexpected firc result: (%+v, %v)", got, err)
 	}
 }
+
+func TestSingboxAWGOutboundsAndFircGroupAPIs(t *testing.T) {
+	var deletedTag, fircAction string
+	var putBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/singbox/awg-outbounds/tags":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"tag":"awg-awg10","iface":"opkgtun10","kind":"managed"}]}`))
+		case "/api/singbox/awg-outbounds/delete":
+			var body struct {
+				Tag string `json:"tag"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			deletedTag = body.Tag
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/firc/control":
+			var body struct {
+				Action string `json:"action"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			fircAction = body.Action
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/firc/groups":
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(`{"success":true,"data":[{"id":"g1","name":"VPN","interface":"nwg0","enable":true,"extra":"keep"}]}`))
+				return
+			}
+			if r.Method == http.MethodPut {
+				b, _ := io.ReadAll(r.Body)
+				putBody = string(b)
+				_, _ = w.Write([]byte(`{"success":true}`))
+				return
+			}
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL)
+	tags, err := c.SingboxAWGOutboundTags(context.Background())
+	if err != nil || len(tags) != 1 || tags[0].Tag != "awg-awg10" || tags[0].Iface != "opkgtun10" {
+		t.Fatalf("tags=(%+v, %v)", tags, err)
+	}
+	if err := c.DeleteSingboxAWGOutbound(context.Background(), "awg-awg10"); err != nil || deletedTag != "awg-awg10" {
+		t.Fatalf("delete=(%q, %v)", deletedTag, err)
+	}
+	if err := c.FircControl(context.Background(), "start"); err != nil || fircAction != "start" {
+		t.Fatalf("firc control=(%q, %v)", fircAction, err)
+	}
+	groups, err := c.FircGroupsRaw(context.Background())
+	if err != nil || len(groups) != 1 || groups[0]["extra"] != "keep" {
+		t.Fatalf("firc groups=(%+v, %v)", groups, err)
+	}
+	groups[0]["resolve"] = map[string]any{"server": []string{"https://1.1.1.1/dns-query"}}
+	if err := c.FircUpdateGroupsRaw(context.Background(), groups); err != nil {
+		t.Fatalf("firc update groups: %v", err)
+	}
+	if !strings.Contains(putBody, `"extra":"keep"`) || !strings.Contains(putBody, `https://1.1.1.1/dns-query`) {
+		t.Fatalf("unexpected PUT body: %s", putBody)
+	}
+}

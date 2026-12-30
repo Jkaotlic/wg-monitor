@@ -405,3 +405,65 @@ func TestMigrateTunnelToNativeWG_DeleteReferencedExplainsConflict(t *testing.T) 
 		t.Fatalf("expected clear tunnel_referenced explanation in out: %s", out)
 	}
 }
+
+func TestMigrateTunnelToNativeWG_AutoDetachesOrphanSingboxOutbound(t *testing.T) {
+	outboundDeleted := false
+	deleteCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[
+				{"id":"awg10","name":"nl-main","type":"amnezia_wg","backend":"kernel","status":"disabled","enabled":true,"interfaceName":"opkgtun0"},
+				{"id":"awg50","name":"nl-main","type":"amnezia_wg","backend":"nativewg","status":"running","enabled":true,"interfaceName":"nwg1"}
+			]}}`))
+		case "/api/tunnels/export":
+			_, _ = w.Write([]byte(testMigrateConf))
+		case "/api/settings/get":
+			_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+		case "/api/import/conf":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg50","name":"nl-main","backend":"nativewg","status":"running","enabled":true,"interfaceName":"nwg1"}}`))
+		case "/api/control/start":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/system/hydraroute-status":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/tunnels/get":
+			id := r.URL.Query().Get("id")
+			iface := "opkgtun0"
+			if id == "awg50" {
+				iface = "nwg1"
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"` + id + `","name":"nl-main","interfaceName":"` + iface + `"}}`))
+		case "/api/routing/dns-routes", "/api/dns-routes/list", "/api/routing/static-routes", "/api/static-routes/list":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		case "/api/routing/refresh":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/singbox/router/status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"enabled":false,"active":false}}`))
+		case "/api/singbox/awg-outbounds/tags":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"tag":"awg-awg10","iface":"opkgtun0","kind":"managed"}]}`))
+		case "/api/singbox/awg-outbounds/delete":
+			outboundDeleted = true
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/api/tunnels/delete":
+			deleteCalls++
+			if !outboundDeleted {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"tunnel_referenced","details":{"tunnelId":"awg10","routerOther":["15-awg.json: outbounds[\"awg-awg10\"]"]}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	noSleep := func(context.Context, time.Duration) error { return nil }
+	status, out := MigrateTunnelToNativeWG(context.Background(), awgmgr.New(srv.URL), nil, noSleep, "awg10")
+	if status != "ok" || !outboundDeleted || deleteCalls != 2 {
+		t.Fatalf("status=%q outboundDeleted=%t deleteCalls=%d out=%s", status, outboundDeleted, deleteCalls, out)
+	}
+	if !strings.Contains(out, "awg-awg10") || !strings.Contains(out, "15-awg.json") {
+		t.Fatalf("expected cleanup note in output: %s", out)
+	}
+}

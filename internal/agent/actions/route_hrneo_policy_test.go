@@ -654,3 +654,73 @@ func TestAddTunnelToHydraRoutePolicies_DisabledRuleDoesNotNamePolicy(t *testing.
 		t.Fatalf("permits = %v, want %v", s.permits, want)
 	}
 }
+
+func TestAddTunnelToHydraRoutePolicies_PrunesDeadOpkgTunOnOrderError(t *testing.T) {
+	chain := []awgmgr.AccessPolicyInterface{
+		{Name: "OpkgTun12", Order: 0},
+		{Name: "OpkgTun13", Order: 1},
+		{Name: "Wireguard0", Order: 2},
+	}
+	var denied []string
+	mux := http.NewServeMux()
+	writePolicies := func(w http.ResponseWriter) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"success": true,
+			"data":    []awgmgr.AccessPolicy{{Name: "HydraRoute", Interfaces: chain}},
+		})
+	}
+	mux.HandleFunc("/api/routing/access-policies", func(w http.ResponseWriter, r *http.Request) {
+		writePolicies(w)
+	})
+	mux.HandleFunc("/api/access-policies", func(w http.ResponseWriter, r *http.Request) {
+		writePolicies(w)
+	})
+	mux.HandleFunc("/api/routing/policy-interfaces", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":[
+			{"name":"Wireguard0","up":true},
+			{"name":"Wireguard1","up":true}
+		]}`))
+	})
+	mux.HandleFunc("/api/access-policies/permit", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			iface := r.URL.Query().Get("interface")
+			denied = append(denied, iface)
+			next := chain[:0]
+			for _, it := range chain {
+				if !strings.EqualFold(it.Name, iface) {
+					next = append(next, it)
+				}
+			}
+			chain = next
+			_, _ = w.Write([]byte(`{"success":true}`))
+			return
+		}
+		var body struct {
+			Interface string `json:"interface"`
+			Order     int    `json:"order"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Order >= 3 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":true,"message":"invalid order: 3."}`))
+			return
+		}
+		chain = append(chain, awgmgr.AccessPolicyInterface{Name: body.Interface, Order: body.Order})
+		_, _ = w.Write([]byte(`{"success":true}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	changed, err := addTunnelToHydraRoutePolicies(context.Background(), awgmgr.New(srv.URL), awgmgr.Tunnel{
+		ID: "awg51", InterfaceName: "nwg1", NDMSName: "Wireguard1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if changed != 1 {
+		t.Fatalf("changed = %d, want 1", changed)
+	}
+	if got := strings.Join(denied, ","); got != "OpkgTun12,OpkgTun13" {
+		t.Fatalf("denied = %q, want OpkgTun12,OpkgTun13", got)
+	}
+}

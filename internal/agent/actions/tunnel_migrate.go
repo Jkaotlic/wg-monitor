@@ -219,6 +219,18 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 	}
 
 	if err := client.DeleteTunnel(ctx, target.ID); err != nil {
+		if strings.Contains(err.Error(), "tunnel_referenced") && strings.Contains(err.Error(), "15-awg.json") {
+			if removedTags, retryErr := cleanupOrphanSingboxOutboundsAndRetryDelete(ctx, client, *target); retryErr == nil {
+				if len(removedTags) > 0 {
+					fmt.Fprintf(&b, "\n🗑 Удалена сиротская ссылка в 15-awg.json (%s) и старый туннель %s удалён.", strings.Join(removedTags, ", "), target.ID)
+				} else {
+					fmt.Fprintf(&b, "\n🗑 Старый туннель %s (%s) удалён.", target.ID, oldBackend)
+				}
+				return "ok", b.String()
+			} else if retryErr != err {
+				err = retryErr
+			}
+		}
 		slog.Warn("tunnel migrate: delete old failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
 		if strings.Contains(err.Error(), "tunnel_referenced") {
 			fmt.Fprintf(&b, "\n⚠️ Новый туннель работает, но старый %s держит внешняя ссылка в awg-manager (например, 15-awg.json) — уберите ссылку и удалите %s вручную: %v", target.ID, target.ID, err)
@@ -229,4 +241,48 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 	}
 	fmt.Fprintf(&b, "\n🗑 Старый туннель %s (%s) удалён.", target.ID, oldBackend)
 	return "ok", b.String()
+}
+
+func matchingSingboxAWGOutboundTags(tags []awgmgr.AWGOutboundTag, tunnelID, iface string) []string {
+	wantTag := "awg-" + strings.TrimSpace(tunnelID)
+	wantIface := strings.TrimSpace(iface)
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range tags {
+		tag := strings.TrimSpace(t.Tag)
+		if tag == "" || seen[strings.ToLower(tag)] {
+			continue
+		}
+		if strings.EqualFold(tag, wantTag) || (wantIface != "" && strings.EqualFold(strings.TrimSpace(t.Iface), wantIface)) {
+			seen[strings.ToLower(tag)] = true
+			out = append(out, tag)
+		}
+	}
+	return out
+}
+
+func cleanupOrphanSingboxOutboundsAndRetryDelete(ctx context.Context, client *awgmgr.Client, target awgmgr.Tunnel) ([]string, error) {
+	sb, sbErr := client.EffectiveSingboxRouter(ctx)
+	if sbErr != nil || (sb != nil && sb.Active) {
+		return nil, fmt.Errorf("tunnel_referenced (sing-box router active or unreadable)")
+	}
+	tags, err := client.SingboxAWGOutboundTags(ctx)
+	if err != nil {
+		return nil, err
+	}
+	matched := matchingSingboxAWGOutboundTags(tags, target.ID, target.InterfaceName)
+	if len(matched) == 0 {
+		return nil, fmt.Errorf("tunnel_referenced (15-awg.json: matching outbound tag not found)")
+	}
+	var removed []string
+	for _, tag := range matched {
+		if err := client.DeleteSingboxAWGOutbound(ctx, tag); err != nil {
+			return removed, fmt.Errorf("delete 15-awg.json outbound %q: %w", tag, err)
+		}
+		removed = append(removed, tag)
+	}
+	if err := client.DeleteTunnel(ctx, target.ID); err != nil {
+		return removed, err
+	}
+	return removed, nil
 }

@@ -614,6 +614,9 @@ var wizardCommandAllowlist = map[string]bool{
 	"tunnel_power":           true,
 	"tunnel_restart":         true,
 	"tunnel_migrate_backend": true,
+	"tunnel_detach_refs":     true,
+	"route_policy_edit":      true,
+	"dns_engine_setup":       true,
 	"tunnel_delete":          true,
 	"update_backend_url":     true,
 	"agent_config_get":       true,
@@ -673,6 +676,9 @@ var dashboardCommandAllowlist = map[string]bool{
 	"porthop_logs":    true,
 	"space_report":           true,
 	"tunnel_migrate_backend": true,
+	"tunnel_detach_refs":     true,
+	"route_policy_edit":      true,
+	"dns_engine_setup":       true,
 	"awgm_update":            true,
 	// NB: update_backend_url is intentionally NOT here. Re-pointing the fleet's
 	// backend domain from a browser session is fleet-takeover blast radius, so it
@@ -977,6 +983,16 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 			}
 			out["dry_run"] = dryRun
 		}
+		if raw, present := args["allow_firc_system_dns"]; present {
+			allowFirc, ok := raw.(bool)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_allow_firc_system_dns", "allow_firc_system_dns must be a boolean")
+				return nil, false
+			}
+			if allowFirc {
+				out["allow_firc_system_dns"] = true
+			}
+		}
 		if bound && out["dry_run"] == false {
 			planID, ok := args["plan_id"].(string)
 			if !ok || !dnsPlanIDRe.MatchString(planID) {
@@ -987,6 +1003,33 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 		} else if _, present := args["plan_id"]; present {
 			writeJSONError(w, http.StatusBadRequest, "invalid_dns_plan", "plan_id requires a plan-based DNS apply")
 			return nil, false
+		}
+		return out, true
+
+	case "dns_engine_setup":
+		out := map[string]any{"dry_run": false}
+		if raw, present := args["engine"]; present {
+			eng, ok := raw.(string)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_engine", "engine must be auto, hrdns, or firc")
+				return nil, false
+			}
+			eng = strings.ToLower(strings.TrimSpace(eng))
+			if eng != "" && eng != "auto" && eng != "hrdns" && eng != "firc" {
+				writeJSONError(w, http.StatusBadRequest, "invalid_engine", "engine must be auto, hrdns, or firc")
+				return nil, false
+			}
+			if eng != "" {
+				out["engine"] = eng
+			}
+		}
+		if raw, present := args["dry_run"]; present {
+			dryRun, ok := raw.(bool)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_dry_run", "dry_run must be a boolean")
+				return nil, false
+			}
+			out["dry_run"] = dryRun
 		}
 		return out, true
 
@@ -1225,6 +1268,75 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 			return nil, false
 		}
 		return map[string]any{"tunnel_id": tunnelID}, true
+	case "route_policy_edit":
+		policy := strings.TrimSpace(argString(args, "policy_name"))
+		if policy == "" || len([]rune(policy)) > 64 {
+			writeJSONError(w, http.StatusBadRequest, "invalid_policy_name", "policy_name is required and must be at most 64 characters")
+			return nil, false
+		}
+		out := map[string]any{"policy_name": policy}
+		var removeIfaces, addTunnelIDs []string
+		if raw, has := args["remove_ifaces"]; has && raw != nil {
+			items, ok := sanitizeStringSlice(raw, 16, wizardNDMSNameLooksSafe)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_remove_ifaces", "remove_ifaces must be an array of at most 16 safe NDMS interface names")
+				return nil, false
+			}
+			removeIfaces = items
+		}
+		if raw, has := args["add_tunnel_ids"]; has && raw != nil {
+			items, ok := sanitizeStringSlice(raw, 16, wizardRouteTargetIDLooksSafe)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_add_tunnel_ids", "add_tunnel_ids must be an array of at most 16 safe tunnel ids")
+				return nil, false
+			}
+			addTunnelIDs = items
+		}
+		if len(removeIfaces) == 0 && len(addTunnelIDs) == 0 {
+			writeJSONError(w, http.StatusBadRequest, "empty_policy_edit", "provide remove_ifaces and/or add_tunnel_ids")
+			return nil, false
+		}
+		if len(removeIfaces) > 0 {
+			out["remove_ifaces"] = removeIfaces
+		}
+		if len(addTunnelIDs) > 0 {
+			out["add_tunnel_ids"] = addTunnelIDs
+		}
+		return out, true
+	case "tunnel_detach_refs":
+		tunnelID := strings.TrimSpace(argString(args, "tunnel_id"))
+		if !wizardRouteTargetIDLooksSafe(tunnelID) {
+			writeJSONError(w, http.StatusBadRequest, "invalid_tunnel_id", "tunnel_id must be a safe tunnel id")
+			return nil, false
+		}
+		newDefault := strings.TrimSpace(argString(args, "new_default_tunnel_id"))
+		if newDefault != "" {
+			if !wizardRouteTargetIDLooksSafe(newDefault) || strings.EqualFold(newDefault, tunnelID) {
+				writeJSONError(w, http.StatusBadRequest, "invalid_new_default_tunnel_id", "new_default_tunnel_id must be a different safe tunnel id")
+				return nil, false
+			}
+		}
+		removeSB := false
+		if raw, present := args["remove_singbox_outbounds"]; present {
+			v, ok := raw.(bool)
+			if !ok {
+				writeJSONError(w, http.StatusBadRequest, "invalid_remove_singbox_outbounds", "remove_singbox_outbounds must be a boolean")
+				return nil, false
+			}
+			removeSB = v
+		}
+		if newDefault == "" && !removeSB {
+			writeJSONError(w, http.StatusBadRequest, "empty_detach_refs", "provide new_default_tunnel_id and/or remove_singbox_outbounds")
+			return nil, false
+		}
+		out := map[string]any{"tunnel_id": tunnelID}
+		if newDefault != "" {
+			out["new_default_tunnel_id"] = newDefault
+		}
+		if removeSB {
+			out["remove_singbox_outbounds"] = true
+		}
+		return out, true
 	case "awgm_logs":
 		// Собираем заново: sanitize, bucket и всё прочее клиентское не доезжает.
 		out := map[string]any{}
@@ -1818,6 +1930,41 @@ func sanitizeExpectedChain(raw any) ([]string, bool) {
 		return nil, false
 	}
 	return items, true
+}
+
+func sanitizeStringSlice(raw any, maxLen int, valid func(string) bool) ([]string, bool) {
+	var out []string
+	switch v := raw.(type) {
+	case []string:
+		if len(v) > maxLen {
+			return nil, false
+		}
+		for _, s := range v {
+			s = strings.TrimSpace(s)
+			if s == "" || !valid(s) {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+	case []any:
+		if len(v) > maxLen {
+			return nil, false
+		}
+		for _, elem := range v {
+			s, ok := elem.(string)
+			if !ok {
+				return nil, false
+			}
+			s = strings.TrimSpace(s)
+			if s == "" || !valid(s) {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+	default:
+		return nil, false
+	}
+	return out, true
 }
 
 // newCmdID returns a hex-encoded 16-byte random ID suitable for wire.Command.ID.

@@ -181,6 +181,78 @@ func TestRouteRebind_HappyPath_WANCanaryUntouched(t *testing.T) {
 	}
 }
 
+func TestRouteRebind_StaticNativeWGAvoidsKernelIface(t *testing.T) {
+	run := func(t *testing.T, rejectTunnelIDs map[string]bool, wantAccepted string) {
+		t.Helper()
+		var attempted []string
+		staticRule := awgmgr.StaticRoute{
+			ID: "s1", Name: "Rutracker", TunnelID: "opkgtun12", Subnets: []string{"198.51.100.0/24"}, Enabled: true,
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/tunnels/get", func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Query().Get("id") {
+			case "awg12":
+				_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg12","name":"MyVPN","interfaceName":"opkgtun12","ndmsName":"OpkgTun12","enabled":true}}`))
+			case "awg51":
+				_, _ = w.Write([]byte(`{"success":true,"data":{"id":"awg51","name":"MyVPN","interfaceName":"nwg1","ndmsName":"Wireguard1","enabled":true}}`))
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		mux.HandleFunc("/api/routing/tunnels", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"success":true,"data":[
+				{"id":"awg12","name":"MyVPN","iface":"opkgtun12","type":"managed","status":"disabled","available":true},
+				{"id":"awg51","name":"MyVPN","iface":"nwg1","type":"managed","status":"running","available":true}
+			]}`))
+		})
+		mux.HandleFunc("/api/dns-routes/list", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		})
+		mux.HandleFunc("/api/static-routes/list", func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": []awgmgr.StaticRoute{staticRule}})
+		})
+		mux.HandleFunc("/api/static-routes/update", func(w http.ResponseWriter, r *http.Request) {
+			var rule awgmgr.StaticRoute
+			_ = json.NewDecoder(r.Body).Decode(&rule)
+			attempted = append(attempted, rule.TunnelID)
+			if rejectTunnelIDs[rule.TunnelID] {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":true,"message":"update route list: интерфейса OpkgTun1 нет в NDMS","code":"STATIC_ROUTE_UPDATE_ERROR"}`))
+				return
+			}
+			staticRule = rule
+			_, _ = w.Write([]byte(`{"success":true,"data":{}}`))
+		})
+		mux.HandleFunc("/api/routing/refresh", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"success":true}`))
+		})
+		srv := httptest.NewServer(mux)
+		defer srv.Close()
+
+		out, err := RouteRebind(context.Background(), awgmgr.New(srv.URL), "awg12", "awg51")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var res wire.RouteRebindResult
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatalf("bad JSON: %v\n%s", err, out)
+		}
+		if res.Static.OK != 1 || res.Static.Failed != 0 {
+			t.Fatalf("Static = %+v, attempted=%v", res.Static, attempted)
+		}
+		if staticRule.TunnelID != wantAccepted {
+			t.Fatalf("final TunnelID = %q, want %q (attempted=%v)", staticRule.TunnelID, wantAccepted, attempted)
+		}
+	}
+
+	t.Run("prefers_tunnel_id_over_kernel_iface", func(t *testing.T) {
+		run(t, map[string]bool{"nwg1": true}, "awg51")
+	})
+	t.Run("falls_back_to_ndms_name_on_http_400", func(t *testing.T) {
+		run(t, map[string]bool{"nwg1": true, "awg51": true}, "Wireguard1")
+	})
+}
+
 func TestRouteRebind_SrcEqDst(t *testing.T) {
 	c := awgmgr.New("http://unused.invalid")
 	out, err := RouteRebind(context.Background(), c, "t1", "t1")
@@ -227,8 +299,8 @@ func TestRouteRebind_CanMoveWANToManagedTunnel(t *testing.T) {
 	for _, r := range mock.staticRules {
 		switch r.ID {
 		case "s2":
-			if r.TunnelID != "nwg0" {
-				t.Fatalf("WAN static rule was not moved to nwg0: %+v", r)
+			if r.TunnelID != "t2" {
+				t.Fatalf("WAN static rule was not moved to t2: %+v", r)
 			}
 		case "s1":
 			if r.TunnelID != "nwg1" {
@@ -322,8 +394,8 @@ func TestRouteRebind_CanMoveNDMSNameBoundRules(t *testing.T) {
 	for _, r := range mock.staticRules {
 		switch r.ID {
 		case "s-legacy":
-			if r.TunnelID != "nwg0" {
-				t.Fatalf("NDMS-name static rule was not moved to nwg0: %+v", r)
+			if r.TunnelID != "t2" {
+				t.Fatalf("NDMS-name static rule was not moved to t2: %+v", r)
 			}
 		case "s-other":
 			if r.TunnelID != "Wireguard0" {
@@ -378,8 +450,8 @@ func TestRouteRebind_UsesRoutingIfaceWhenRoutingIDDiffersFromTunnelID(t *testing
 	if res.DNS.OK != 1 || res.Static.OK != 1 || res.HRNeo.OK != 1 {
 		t.Fatalf("counts = dns=%+v static=%+v hr=%+v, want nwg5-bound rules moved", res.DNS, res.Static, res.HRNeo)
 	}
-	if mock.dnsRules[0].Routes[0].Interface != "nwg0" || mock.dnsRules[0].Routes[0].TunnelID != "t2" || mock.staticRules[0].TunnelID != "nwg0" {
-		t.Fatalf("rules were not rebound with fresh iface and stable DNS tunnelId: dns=%+v static=%+v", mock.dnsRules[0], mock.staticRules[0])
+	if mock.dnsRules[0].Routes[0].Interface != "nwg0" || mock.dnsRules[0].Routes[0].TunnelID != "t2" || mock.staticRules[0].TunnelID != "t2" {
+		t.Fatalf("rules were not rebound with fresh iface and stable tunnelId: dns=%+v static=%+v", mock.dnsRules[0], mock.staticRules[0])
 	}
 }
 
@@ -554,8 +626,8 @@ func TestRouteRebind_CanMoveOtherExplicitWANSystemRoutes(t *testing.T) {
 	for _, r := range mock.staticRules {
 		switch r.ID {
 		case "s-other":
-			if r.TunnelID != "nwg0" {
-				t.Fatalf("explicit Other static route was not moved to nwg0: %+v", r)
+			if r.TunnelID != "t2" {
+				t.Fatalf("explicit Other static route was not moved to t2: %+v", r)
 			}
 		case "s-managed":
 			if r.TunnelID != "nwg1" {

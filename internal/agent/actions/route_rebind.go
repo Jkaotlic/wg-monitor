@@ -42,6 +42,7 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 	}
 	dstIface := dst.Iface
 	dstDNSBindID := routeDNSBindID(dst)
+	dstStaticID := routeStaticBindID(dst)
 	srcAliases := routeAliasSet(src.Aliases)
 	settings, _ := c.Settings(ctx)
 	activeDefID := activeDefaultTunnelID(settings)
@@ -83,7 +84,7 @@ func RouteRebind(ctx context.Context, c *awgmgr.Client, srcID, dstID string) (st
 
 	hrTouched := false
 	res.DNS, res.HRNeo, hrTouched = rebindDNS(ctx, c, dns, srcAliases, dstIface, dstDNSBindID, srcIsDefaultRoute, srcIsOther, defaultIface, knownIfaces, policyOwnsBinding, policiesErr)
-	res.Static = rebindStatic(ctx, c, statics, srcAliases, dstIface, srcIsOther, knownIfaces)
+	res.Static = rebindStatic(ctx, c, statics, srcAliases, dstStaticID, dst.NDMSName, srcIsOther, knownIfaces)
 
 	if err := c.RoutingRefresh(ctx); err != nil {
 		appendErr(&res.Static, "routing/refresh: "+err.Error())
@@ -393,8 +394,9 @@ func routeBindIsOther(bind string, knownIfaces map[string]bool) bool {
 	return k == "" || !knownIfaces[k]
 }
 
-func rebindStatic(ctx context.Context, c *awgmgr.Client, all []awgmgr.StaticRoute, srcAliases map[string]bool, dstIface string, srcIsOther bool, knownIfaces map[string]bool) wire.CategoryResult {
+func rebindStatic(ctx context.Context, c *awgmgr.Client, all []awgmgr.StaticRoute, srcAliases map[string]bool, dstStaticID, dstNDMSName string, srcIsOther bool, knownIfaces map[string]bool) wire.CategoryResult {
 	var res wire.CategoryResult
+	dstNDMSName = strings.TrimSpace(dstNDMSName)
 	for _, r := range all {
 		if srcIsOther {
 			if !routeBindIsOther(r.TunnelID, knownIfaces) {
@@ -404,8 +406,13 @@ func rebindStatic(ctx context.Context, c *awgmgr.Client, all []awgmgr.StaticRout
 			continue
 		}
 		updated := r
-		updated.TunnelID = dstIface
-		if err := c.UpdateStaticRoute(ctx, updated); err != nil {
+		updated.TunnelID = dstStaticID
+		err := c.UpdateStaticRoute(ctx, updated)
+		if err != nil && strings.Contains(err.Error(), "HTTP 400") && dstNDMSName != "" && !strings.EqualFold(dstNDMSName, dstStaticID) {
+			updated.TunnelID = dstNDMSName
+			err = c.UpdateStaticRoute(ctx, updated)
+		}
+		if err != nil {
 			res.Failed++
 			res.Errors = append(res.Errors, fmt.Sprintf("static/update id=%s: %v", r.ID, err))
 			continue

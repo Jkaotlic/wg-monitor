@@ -117,13 +117,32 @@ func addTunnelToHydraRoutePolicies(ctx context.Context, c *awgmgr.Client, t awgm
 	// жило лишь в старой ветке по правилам и потерялось при переходе на
 	// модель политик.
 	targets := hydraRoutePolicyTargets(ctx, c, policies)
+	knownIfaces := make(map[string]bool, len(polIfaces))
+	for _, pi := range polIfaces {
+		if k := strings.ToLower(strings.TrimSpace(pi.Name)); k != "" {
+			knownIfaces[k] = true
+		}
+	}
 	changed := 0
 	for _, p := range policies {
 		if !targets[strings.ToLower(strings.TrimSpace(p.Name))] || policyChainHasInterface(p, permitName) {
 			continue
 		}
 		if err := c.PermitPolicyInterface(ctx, p.Name, permitName, len(p.Interfaces)); err != nil {
-			return changed, fmt.Errorf("access-policies/permit %s/%s: %w", p.Name, permitName, err)
+			if !strings.Contains(strings.ToLower(err.Error()), "invalid order") {
+				return changed, fmt.Errorf("access-policies/permit %s/%s: %w", p.Name, permitName, err)
+			}
+			pruned := pruneDeadOpkgTunPolicySlots(ctx, c, p, knownIfaces)
+			if pruned == 0 {
+				return changed, fmt.Errorf("access-policies/permit %s/%s: %w", p.Name, permitName, err)
+			}
+			order := len(p.Interfaces) - pruned
+			if order < 0 {
+				order = 0
+			}
+			if retryErr := c.PermitPolicyInterface(ctx, p.Name, permitName, order); retryErr != nil {
+				return changed, fmt.Errorf("access-policies/permit %s/%s (after pruning %d dead OpkgTun slot(s)): %w", p.Name, permitName, pruned, retryErr)
+			}
 		}
 		changed++
 	}
@@ -242,6 +261,28 @@ func policyChainHasInterface(p awgmgr.AccessPolicy, iface string) bool {
 		}
 	}
 	return false
+}
+
+// pruneDeadOpkgTunPolicySlots removes stale OpkgTun* slots from a policy when
+// KeeneticOS rejects adding a new interface because dead slots filled the order
+// range (e.g. "invalid order: 3."). Existing interfaces (even temporarily
+// down) and WAN interfaces are never touched.
+func pruneDeadOpkgTunPolicySlots(ctx context.Context, c *awgmgr.Client, p awgmgr.AccessPolicy, knownIfaces map[string]bool) int {
+	pruned := 0
+	for _, link := range p.Interfaces {
+		name := strings.TrimSpace(link.Name)
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, "opkgtun") {
+			continue
+		}
+		if knownIfaces[lower] {
+			continue
+		}
+		if err := c.DenyPolicyInterface(ctx, p.Name, name); err == nil {
+			pruned++
+		}
+	}
+	return pruned
 }
 
 // addIfaceToHydraRouteRules is the legacy per-rule model: it edits every

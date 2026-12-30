@@ -12,6 +12,7 @@ type routeEndpoint struct {
 	ID           string
 	Name         string
 	Iface        string
+	NDMSName     string
 	BindID       string
 	Aliases      []string
 	Type         string
@@ -25,6 +26,7 @@ func managedRouteEndpoint(t awgmgr.Tunnel) routeEndpoint {
 		ID:           t.ID,
 		Name:         firstNonEmptyRoute(t.Name, t.InterfaceName, t.ID),
 		Iface:        t.InterfaceName,
+		NDMSName:     strings.TrimSpace(t.NDMSName),
 		BindID:       firstNonEmptyRoute(t.NDMSName, t.ID, t.InterfaceName),
 		Aliases:      routeAliases(t.InterfaceName, t.NDMSName, t.ID),
 		Type:         "managed",
@@ -121,6 +123,7 @@ func mergeRouteEndpoints(routing, managed routeEndpoint) routeEndpoint {
 	out := routing
 	out.ID = managed.ID
 	out.Name = firstNonEmptyRoute(managed.Name, routing.Name)
+	out.NDMSName = firstNonEmptyRoute(managed.NDMSName, routing.NDMSName)
 	out.BindID = firstNonEmptyRoute(routing.BindID, managed.BindID, routing.Iface, managed.Iface)
 	out.Aliases = routeAliases(append(routing.Aliases, managed.Aliases...)...)
 	out.Type = firstNonEmptyRoute(managed.Type, routing.Type)
@@ -133,6 +136,17 @@ func mergeRouteEndpoints(routing, managed routeEndpoint) routeEndpoint {
 func routeDNSBindID(ep routeEndpoint) string {
 	if strings.EqualFold(ep.Type, "managed") {
 		return firstNonEmptyRoute(ep.BindID, ep.Iface)
+	}
+	return ep.Iface
+}
+
+// routeStaticBindID returns the tunnelID to send to /api/static-routes/create
+// or /api/static-routes/update. Managed tunnels use their stable tunnel ID
+// (e.g. "awg51") rather than kernel iface ("nwg1"), because awg-manager builds
+// may mis-parse "nwg1" into a nonexistent "OpkgTun1" NDMS name.
+func routeStaticBindID(ep routeEndpoint) string {
+	if strings.EqualFold(ep.Type, "managed") {
+		return firstNonEmptyRoute(ep.ID, ep.NDMSName, ep.Iface)
 	}
 	return ep.Iface
 }

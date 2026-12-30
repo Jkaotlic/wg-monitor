@@ -702,6 +702,66 @@ func TestDashboardCommandDispatchEnqueuesAwgmUpdate(t *testing.T) {
 	}
 }
 
+func TestDashboardCommandDispatch_PolicyEditDetachRefsAndDNSAllowFirc(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	uid, err := d.Users().Insert("client-c", "tok", "1.2.3.4", "awg0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SQL().Exec(`UPDATE users SET last_deployed_version='v0.74.2' WHERE id=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	sink := &dashboardActionSink{}
+	h := NewMux(Deps{DB: d, CommandSink: sink, DashboardToken: "secret"})
+
+	send := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/agents/client-c/commands", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer secret")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := send(`{"action":"route_policy_edit","args":{"policy_name":"HydraRoute","remove_ifaces":["OpkgTun12"],"add_tunnel_ids":["awg51"]}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("route_policy_edit status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := send(`{"action":"route_policy_edit","args":{"policy_name":"HydraRoute"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty route_policy_edit status=%d, want 400", rec.Code)
+	}
+	if rec := send(`{"action":"tunnel_detach_refs","args":{"tunnel_id":"awg10","new_default_tunnel_id":"awg50","remove_singbox_outbounds":true}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("tunnel_detach_refs status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := send(`{"action":"tunnel_detach_refs","args":{"tunnel_id":"awg10","new_default_tunnel_id":"awg10"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("same default tunnel_detach_refs status=%d, want 400", rec.Code)
+	}
+	if rec := send(`{"action":"dns_reset","args":{"dry_run":true,"allow_firc_system_dns":true}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("dns_reset allow_firc status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := sink.enqueued[len(sink.enqueued)-1].Args["allow_firc_system_dns"]; got != true {
+		t.Fatalf("allow_firc_system_dns not forwarded: %+v", sink.enqueued[len(sink.enqueued)-1].Args)
+	}
+	if rec := send(`{"action":"dns_reset","args":{"dry_run":true,"allow_firc_system_dns":"yes"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad allow_firc_system_dns status=%d, want 400", rec.Code)
+	}
+	if rec := send(`{"action":"dns_engine_setup","args":{"engine":"auto","dry_run":true}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("dns_engine_setup auto status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := send(`{"action":"dns_engine_setup","args":{"engine":"firc"}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("dns_engine_setup firc status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := send(`{"action":"dns_engine_setup","args":{"engine":"hrdns"}}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("dns_engine_setup hrdns status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := send(`{"action":"dns_engine_setup","args":{"engine":"coredns"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad dns_engine_setup engine status=%d, want 400", rec.Code)
+	}
+}
+
 func TestDashboardCommandDispatchRejectsHiddenDestructiveTunnelDelete(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {

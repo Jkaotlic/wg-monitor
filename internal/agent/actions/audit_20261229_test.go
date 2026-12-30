@@ -22,6 +22,32 @@ func TestDNSReset_BlockedWhenFircActive(t *testing.T) {
 	}
 }
 
+func TestDNSReset_AllowWithFircProceedsAndStillBlocksOpkgOverride(t *testing.T) {
+	execPlain := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		return []byte("interface ISP\n!\ndns-proxy\n  https upstream https://dns.yandex.net/dns-query domain ru\n!\n"), nil
+	}
+	status, out, _ := DNSResetProbed(context.Background(), execPlain, DNSResetOpts{
+		DryRun:        true,
+		AllowWithFirc: true,
+		FircActive:    func(context.Context) bool { return true },
+	})
+	if status != "ok" {
+		t.Fatalf("expected dry-run ok with AllowWithFirc, got status=%q out=%q", status, out)
+	}
+
+	execOverride := func(_ context.Context, name string, args ...string) ([]byte, error) {
+		return []byte("opkg dns-override\n!\ndns-proxy\n!\n"), nil
+	}
+	status, out, _ = DNSResetProbed(context.Background(), execOverride, DNSResetOpts{
+		DryRun:        true,
+		AllowWithFirc: true,
+		FircActive:    func(context.Context) bool { return true },
+	})
+	if status != "err" || !strings.Contains(out, DNSOverrideActiveCode) || strings.Contains(out, "AWGM Route") {
+		t.Fatalf("opkg dns-override must remain blocked even with AllowWithFirc, got status=%q out=%q", status, out)
+	}
+}
+
 func TestPreferredBackend_FallsBackToNativeWGOnOS5WithoutKmod(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/system/info" {

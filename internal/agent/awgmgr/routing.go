@@ -285,6 +285,38 @@ func (c *Client) EffectiveSingboxRouter(ctx context.Context) (*SingboxRouterStat
 	}, nil
 }
 
+// SingboxAWGOutboundTags returns GET /api/singbox/awg-outbounds/tags .data[]
+// (the AWG outbounds defined in 15-awg.json). Returns (nil, nil) on older
+// awg-manager builds without the endpoint.
+func (c *Client) SingboxAWGOutboundTags(ctx context.Context) ([]AWGOutboundTag, error) {
+	var env Envelope[[]AWGOutboundTag]
+	if err := c.get(ctx, "/api/singbox/awg-outbounds/tags", &env); err != nil {
+		if IsEndpointMissing(err) || strings.Contains(err.Error(), "HTTP 405") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !env.Success {
+		return nil, fmt.Errorf("awgmgr singbox/awg-outbounds/tags: success=false")
+	}
+	return env.Data, nil
+}
+
+// DeleteSingboxAWGOutbound removes an AWG outbound and its dns-<tag> server via
+// POST /api/singbox/awg-outbounds/delete. awg-manager returns HTTP 409 while
+// the outbound is still referenced by active routing rules.
+func (c *Client) DeleteSingboxAWGOutbound(ctx context.Context, tag string) error {
+	tag = strings.TrimSpace(tag)
+	if tag == "" {
+		return fmt.Errorf("awgmgr singbox/awg-outbounds/delete: empty tag")
+	}
+	body, err := json.Marshal(map[string]string{"tag": tag})
+	if err != nil {
+		return err
+	}
+	return c.postJSON(ctx, "/api/singbox/awg-outbounds/delete", body, nil)
+}
+
 // ListClientRoutes returns /api/client-routes .data, returning (nil, nil) on
 // older awg-manager builds that do not implement the endpoint.
 func (c *Client) ListClientRoutes(ctx context.Context) ([]ClientRoute, error) {
@@ -352,6 +384,60 @@ func (c *Client) FircGroups(ctx context.Context) ([]FircGroup, error) {
 		return nil, fmt.Errorf("awgmgr /api/firc/groups: success=false")
 	}
 	return env.Data, nil
+}
+
+// FircControl posts {"action":"<action>"} to /api/firc/control
+// ("start", "stop", "restart").
+func (c *Client) FircControl(ctx context.Context, action string) error {
+	action = strings.TrimSpace(action)
+	if action == "" {
+		return fmt.Errorf("awgmgr firc/control: empty action")
+	}
+	body, err := json.Marshal(map[string]string{"action": action})
+	if err != nil {
+		return err
+	}
+	return c.postJSON(ctx, "/api/firc/control", body, nil)
+}
+
+// FircGroupsRaw fetches GET /api/firc/groups preserving all unknown fields so
+// callers can update resolver settings without dropping group attributes.
+func (c *Client) FircGroupsRaw(ctx context.Context) ([]map[string]any, error) {
+	var env Envelope[[]map[string]any]
+	if err := c.get(ctx, "/api/firc/groups", &env); err != nil {
+		if IsEndpointMissing(err) || strings.Contains(err.Error(), "HTTP 405") {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !env.Success {
+		return nil, fmt.Errorf("awgmgr /api/firc/groups: success=false")
+	}
+	return env.Data, nil
+}
+
+// FircUpdateGroupsRaw replaces AWGM Route (fircd) groups via PUT /api/firc/groups.
+func (c *Client) FircUpdateGroupsRaw(ctx context.Context, groups []map[string]any) error {
+	body, err := json.Marshal(groups)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	resp, err := c.do(ctx, http.MethodPut, "/api/firc/groups", bytes.NewReader(body), "application/json")
+	if err != nil {
+		slog.Warn("awgmgr request failed", "method", "PUT", "path", "/api/firc/groups", "err", err, "duration_ms", time.Since(start).Milliseconds())
+		return fmt.Errorf("awgmgr PUT /api/firc/groups: %w", err)
+	}
+	defer resp.Body.Close()
+	slog.Debug("awgmgr", "method", "PUT", "path", "/api/firc/groups", "status", resp.StatusCode, "duration_ms", time.Since(start).Milliseconds())
+	rb, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return fmt.Errorf("awgmgr read /api/firc/groups: %w", err)
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("awgmgr /api/firc/groups: HTTP %d: %s", resp.StatusCode, snippet(rb))
+	}
+	return rejectFailureEnvelope("/api/firc/groups", rb)
 }
 
 // HydraRouteControl posts {"action":"<action>"} to /api/system/hydraroute-control,

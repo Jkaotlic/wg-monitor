@@ -300,3 +300,12 @@ func splitInterfaceChain(s string) []string {
 	}
 	return out
 }
+
+// AWGOutboundTag mirrors one entry of GET /api/singbox/awg-outbounds/tags.
+type AWGOutboundTag struct {
+	Tag             string `json:"tag"`
+	Iface           string `json:"iface"`
+	Kind            string `json:"kind"`
+	Label           string `json:"label"`
+	DNSViaInterface bool   `json:"dnsViaInterface"`
+}

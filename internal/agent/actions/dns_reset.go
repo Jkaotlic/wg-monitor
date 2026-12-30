@@ -74,6 +74,10 @@ type DNSResetOpts struct {
 	// FircActive checks whether AWGM Route (`fircd`) is active or selected and
 	// intercepting LAN DNS (:53 -> :3553 via FIRC_DNSOR).
 	FircActive func(context.Context) bool
+	// AllowWithFirc permits updating KeeneticOS dns-proxy even when AWGM Route
+	// (`fircd`) is active (for fixing system/fallback DNS used by fircd).
+	// opkg dns-override remains unconditionally blocked.
+	AllowWithFirc bool
 }
 
 func (opts DNSResetOpts) now() time.Time {
@@ -146,7 +150,7 @@ func dnsReset(ctx context.Context, exec ExecFunc, opts DNSResetOpts) (status, ou
 	if keenetic.HasOpkgDNSOverride(string(rc)) {
 		return "err", dnsOverrideBlockedOutput(opts.hrdnsPresent()), res
 	}
-	if opts.FircActive != nil && opts.FircActive(ctx) {
+	if !opts.AllowWithFirc && opts.FircActive != nil && opts.FircActive(ctx) {
 		return "err", fircDNSBlockedOutput(), res
 	}
 	existing := parseDNSProxyUpstreams(string(rc))

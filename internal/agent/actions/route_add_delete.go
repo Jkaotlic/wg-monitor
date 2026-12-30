@@ -78,8 +78,13 @@ func RouteAddJSON(ctx context.Context, c *awgmgr.Client, req wire.RouteAddReques
 			plan.Route = reconciled
 		}
 	case "static":
-		rule := awgmgr.StaticRoute{Name: req.Name, TunnelID: t.Iface, Subnets: req.Targets, Fallback: "auto", Enabled: true}
-		if err := c.CreateStaticRoute(ctx, rule); err != nil {
+		rule := awgmgr.StaticRoute{Name: req.Name, TunnelID: routeStaticBindID(t), Subnets: req.Targets, Fallback: "auto", Enabled: true}
+		err := c.CreateStaticRoute(ctx, rule)
+		if err != nil && strings.Contains(err.Error(), "HTTP 400") && t.NDMSName != "" && !strings.EqualFold(t.NDMSName, rule.TunnelID) {
+			rule.TunnelID = t.NDMSName
+			err = c.CreateStaticRoute(ctx, rule)
+		}
+		if err != nil {
 			reconciled, ok := reconcileAppliedRouteAdd(ctx, c, plan.Route)
 			if !ok {
 				return "", err

@@ -209,6 +209,7 @@ var actionTimeoutOverrides = map[string]time.Duration{
 	"entware_clean_run": 330 * time.Second,
 	"tunnel_import":          300 * time.Second,
 	"tunnel_migrate_backend": 180 * time.Second,
+	"dns_engine_setup":       300 * time.Second,
 	"self_update":            600 * time.Second,
 	"firmware_install":  600 * time.Second,
 	"diag_now":          75 * time.Second,
@@ -380,6 +381,9 @@ var reportsAfter = map[string]bool{
 	"tunnel_delete":          true,
 	"tunnel_power":           true,
 	"tunnel_migrate_backend": true,
+	"tunnel_detach_refs":     true,
+	"route_policy_edit":      true,
+	"dns_engine_setup":       true,
 }
 
 // AnswerBudget -- самое долгое время от начала действия до ответа на
@@ -487,9 +491,9 @@ func (r *Runner) Execute(ctx context.Context, cmd wire.Command) wire.CommandResu
 
 func isMutatingAction(action string) bool {
 	switch action {
-	case "tunnel_power", "tunnel_restart", "tunnel_import", "tunnel_delete", "tunnel_migrate_backend",
-		"route_rebind", "route_policy_promote", "route_add", "route_delete", "route_migrate",
-		"dns_reset", "service_restart", "entware_clean_run",
+	case "tunnel_power", "tunnel_restart", "tunnel_import", "tunnel_delete", "tunnel_migrate_backend", "tunnel_detach_refs",
+		"route_rebind", "route_policy_promote", "route_policy_edit", "route_add", "route_delete", "route_migrate",
+		"dns_reset", "dns_engine_setup", "service_restart", "entware_clean_run",
 		"opkg_upgrade", "opkg_upgrade_selected", "hrneo_update", "opkg_feed_disable",
 		"restart_tunnel":
 		return true
@@ -834,6 +838,40 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 			r.reportNow(ctx)
 		}
 		return status, out, payload
+	case "route_policy_edit":
+		if r.AwgClient == nil {
+			return "err", "awgmgr client not configured", payload
+		}
+		raw, _ := json.Marshal(cmd.Args)
+		var req RoutePolicyEditRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return "err", fmt.Sprintf("route_policy_edit: bad args: %v", err), payload
+		}
+		r.routeMu.Lock()
+		out, err := RoutePolicyEditJSON(ctx, r.AwgClient, req)
+		r.routeMu.Unlock()
+		if err != nil {
+			return "err", err.Error(), payload
+		}
+		r.reportNow(ctx)
+		return "ok", out, payload
+	case "tunnel_detach_refs":
+		if r.AwgClient == nil {
+			return "err", "awgmgr client not configured", payload
+		}
+		raw, _ := json.Marshal(cmd.Args)
+		var req TunnelDetachRefsRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return "err", fmt.Sprintf("tunnel_detach_refs: bad args: %v", err), payload
+		}
+		r.routeMu.Lock()
+		out, err := TunnelDetachRefsJSON(ctx, r.AwgClient, req)
+		r.routeMu.Unlock()
+		if err != nil {
+			return "err", err.Error(), payload
+		}
+		r.reportNow(ctx)
+		return "ok", out, payload
 	case "tunnel_delete":
 		if r.AwgClient == nil {
 			return "err", "awgmgr client not configured", payload
@@ -1082,12 +1120,55 @@ func (r *Runner) dispatchWithPayload(ctx context.Context, cmd wire.Command) (sta
 				ar, err := r.AwgClient.AWGMRouteStatus(fctx)
 				return err == nil && ar != nil && (ar.IsActive() || ar.IsEnabled())
 			},
+			AllowWithFirc: func() bool {
+				v, _ := cmd.Args["allow_firc_system_dns"].(bool)
+				return v
+			}(),
 		})
 		// «err» -- настройки не прочитались и ничего не менялось.
 		if !dryRun && s != "err" && r.DNSChanged != nil {
 			r.DNSChanged()
 		}
 		return s, o, probed
+
+	case "dns_engine_setup":
+		if r.Exec == nil {
+			return "err", "exec not configured", payload
+		}
+		dryRun, _ := cmd.Args["dry_run"].(bool)
+		engine, _ := cmd.Args["engine"].(string)
+		if r.DNSConfigLock != nil {
+			if !r.DNSConfigLock.TryLock() {
+				return "err", "Сторож DNS сейчас проверяет конфигурацию. Повторите запрос через несколько секунд.", payload
+			}
+			defer r.DNSConfigLock.Unlock()
+		}
+		if !dryRun {
+			if hold, err := dnswatchcfg.Hold(r.DNSWatchdogStatePath); err != nil {
+				return "err", fmt.Sprintf("dns_engine_setup: не удалось прочитать состояние сторожа DNS: %v", err), payload
+			} else if hold != "" {
+				return "err", "dns_engine_setup: сторож DNS сейчас держит роутер на запасных DNS-серверах. Повторите позже.", payload
+			}
+		}
+		s, o := DNSEngineSetupJSON(ctx, DNSEngineSetupRequest{
+			Engine: engine,
+			DryRun: dryRun,
+		}, DNSEngineSetupOpts{
+			Exec:        r.Exec,
+			AwgClient:   r.AwgClient,
+			Probe:       r.DNSProbe,
+			Postcheck:   r.DNSPostcheck,
+			Now:         r.now,
+			KeepHosts:   ownResolverHosts(r.OwnResolverEndpoint),
+			SnapshotDir: dnsSnapshotDir(r.ConfigPath),
+		})
+		if !dryRun && s != "err" && r.DNSChanged != nil {
+			r.DNSChanged()
+		}
+		if !dryRun && s != "err" {
+			r.reportNow(ctx)
+		}
+		return s, o, payload
 
 	case "dns_open":
 		// «Открывается ли сайт с этого роутера»: только чтение. Пустое имя
