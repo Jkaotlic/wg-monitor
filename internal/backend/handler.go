@@ -1547,23 +1547,28 @@ func reportHandler(d Deps) http.HandlerFunc {
 			update, err := d.DB.Users().UpdateLastSeenAgentVersionResult(uid, rep.AgentVersion)
 			if err != nil {
 				d.Logger.Warn("update last_deployed_version from heartbeat", "nickname", nick, "err", err)
-			} else if update.PendingCleared && d.DeployNotifier != nil {
-				version := update.Version
-				nickname := nick
-				spawnRelay(d, "deploy-deferred", func(bg context.Context) {
-					if err := d.DeployNotifier.SendDeferredUpdate(bg, uid, nickname, version, "ok", "heartbeat confirmed new agent version"); err != nil {
-						d.Logger.Warn("deploy notifier success", "nickname", nickname, "version", version, "err", err)
+			} else {
+				if update.PendingCleared && d.DeployNotifier != nil {
+					version := update.Version
+					nickname := nick
+					spawnRelay(d, "deploy-deferred", func(bg context.Context) {
+						if err := d.DeployNotifier.SendDeferredUpdate(bg, uid, nickname, version, "ok", "heartbeat confirmed new agent version"); err != nil {
+							d.Logger.Warn("deploy notifier success", "nickname", nickname, "version", version, "err", err)
+						}
+					})
+				} else if update.PendingTarget != "" {
+					// Роутер на связи, версия агента уже доказана отчётом, а
+					// назначенное обновление всё ещё не доехало. Здесь и только
+					// здесь решается сдача: опрос версии не видит и права
+					// объявлять «не ставится» не имеет (review Important #1) --
+					// иначе только что обновившийся роутер получал бы ложную
+					// тревогу, если первый опрос пришёл раньше первого отчёта.
+					if !giveUpIfExhausted(d, uid, nick) {
+						ensurePendingDeployQueued(d, uid, nick, time.Now().UTC())
 					}
-				})
-			} else if update.PendingTarget != "" {
-				// Роутер на связи, версия агента уже доказана отчётом, а
-				// назначенное обновление всё ещё не доехало. Здесь и только
-				// здесь решается сдача: опрос версии не видит и права
-				// объявлять «не ставится» не имеет (review Important #1) --
-				// иначе только что обновившийся роутер получал бы ложную
-				// тревогу, если первый опрос пришёл раньше первого отчёта.
-				if !giveUpIfExhausted(d, uid, nick) {
-					ensurePendingDeployQueued(d, uid, nick, time.Now().UTC())
+				}
+				if update.PendingTarget == "" {
+					ensurePendingDNSJobQueued(d, uid, nick, time.Now().UTC())
 				}
 			}
 		}
@@ -1687,7 +1692,9 @@ func cmdGetHandler(d Deps) http.HandlerFunc {
 		nick := NicknameFromContext(r.Context())
 		// Досылка ДО выдачи: включившийся агент приходит сюда раньше первого
 		// отчёта, и протухшая команда в голове очереди иначе ушла бы в пустоту.
-		ensurePendingDeployQueued(d, uid, nick, time.Now().UTC())
+		nowWake := time.Now().UTC()
+		ensurePendingDeployQueued(d, uid, nick, nowWake)
+		ensurePendingDNSJobQueued(d, uid, nick, nowWake)
 		c, ok := d.CommandSink.Dequeue(r.Context(), uid, wait)
 		if !ok {
 			w.WriteHeader(http.StatusNoContent)
@@ -1717,6 +1724,16 @@ func cmdGetHandler(d Deps) http.HandlerFunc {
 			}
 			if err != nil && d.Logger != nil {
 				d.Logger.Warn("cmd deployment gate", "nickname", nick, "cmd_id", c.ID, "err", err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if c.Action == "dns_engine_setup" && strings.HasPrefix(c.ID, pendingDNSJobCmdPrefix) && !authorizePendingDNSJob(d, uid, c.ID, time.Now().UTC()) {
+			if q, ok := d.CommandSink.(interface{ DiscardUndelivered(int64, string) }); ok {
+				q.DiscardUndelivered(uid, c.ID)
+			}
+			if d.DB != nil {
+				_ = FinishOperationByCommand(d.DB, uid, c.ID, "not_delivered", "dns_job_cancelled_or_expired", time.Now())
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -1806,12 +1823,18 @@ func cmdResultHandler(d Deps) http.HandlerFunc {
 			writeJSONError(w, http.StatusInternalServerError, errCodeInternal, "operation journal failed")
 			return false
 		}
+		recordDNSJobResultIfMatch := func() {
+			if cmd, ok := d.CommandSink.CommandByID(uid, res.ID); ok && cmd.Action == "dns_engine_setup" && strings.HasPrefix(cmd.ID, pendingDNSJobCmdPrefix) {
+				recordPendingDNSJobResult(d, uid, nick, cmd.ID, res.Status, res.Output, time.Now().UTC())
+			}
+		}
 		if err := d.CommandSink.RecordResult(uid, res); err != nil {
 			if errors.Is(err, cmdpkg.ErrDuplicateResult) {
 				d.Logger.Info("duplicate cmd result ignored",
 					"nickname", nick, "cmd_id", res.ID, "status", res.Status,
 					"req_id", RequestIDFromContext(r.Context()))
 				if finishJournal() {
+					recordDNSJobResultIfMatch()
 					w.WriteHeader(http.StatusOK)
 				}
 				return
@@ -1892,6 +1915,7 @@ func cmdResultHandler(d Deps) http.HandlerFunc {
 				d.Logger.Warn("rollout install receipt", "cmd_id", cmd.ID, "err", err)
 			}
 		}
+		recordDNSJobResultIfMatch()
 		if cmd, ok := d.CommandSink.CommandByID(uid, res.ID); ok && cmd.Action == "self_update" && res.Status != "ok" {
 			output := res.Output
 			if strings.TrimSpace(output) == "" {

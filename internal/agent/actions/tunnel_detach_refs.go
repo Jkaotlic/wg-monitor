@@ -84,17 +84,23 @@ func TunnelDetachRefsJSON(ctx context.Context, c *awgmgr.Client, req TunnelDetac
 			}
 		}
 		if err := c.UpdateDownloadRoute(ctx, "awg", dstTun.ID); err != nil {
-			return "", fmt.Errorf("tunnel_detach_refs: update download route to %s: %w", dstTun.ID, err)
+			if strings.Contains(err.Error(), "INVALID_DOWNLOAD_ROUTE") && strings.TrimSpace(dstTun.InterfaceName) != "" {
+				if fbErr := c.UpdateDownloadRoute(ctx, "iface", dstTun.InterfaceName); fbErr != nil {
+					return "", fmt.Errorf("tunnel_detach_refs: update download route to %s (fallback iface %s): %w", dstTun.ID, dstTun.InterfaceName, fbErr)
+				}
+			} else {
+				return "", fmt.Errorf("tunnel_detach_refs: update download route to %s: %w", dstTun.ID, err)
+			}
 		}
 		after, serr := c.Settings(ctx)
 		if serr != nil {
 			return "", fmt.Errorf("tunnel_detach_refs: verify settings after default switch: %w", serr)
 		}
-		if after == nil || !strings.EqualFold(after.ActiveDefaultTunnelID(), dstTun.ID) {
-			got := ""
-			if after != nil {
-				got = after.ActiveDefaultTunnelID()
-			}
+		got := ""
+		if after != nil {
+			got = after.ActiveDefaultTunnelID()
+		}
+		if !strings.EqualFold(got, dstTun.ID) && (dstTun.InterfaceName == "" || !strings.EqualFold(got, dstTun.InterfaceName)) {
 			return "", fmt.Errorf("tunnel_detach_refs: default_egress did not switch to %s (got %q)", dstTun.ID, got)
 		}
 		res.DefaultSwitchedTo = dstTun.ID

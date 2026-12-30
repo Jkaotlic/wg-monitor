@@ -234,3 +234,138 @@ func TestDNSEngineSetup_AutoRejectsWhenNoEngineInstalled(t *testing.T) {
 		t.Fatalf("expected fallback hint to dns_reset, got status=%q out=%s", st, out)
 	}
 }
+
+func TestDNSEngineSetup_GeneratesMissingInitScriptAndRemovesOnRollback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/firc/status", "/api/awgm-route/status":
+			w.WriteHeader(http.StatusNotFound)
+		case "/api/system/hydraroute-status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"installed":true,"running":true}}`))
+		case "/api/tunnels/all":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"tunnels":[{"id":"awg50","name":"vpn","interfaceName":"nwg0","ndmsName":"Wireguard0","status":"running","enabled":true}]}}`))
+		case "/api/routing/access-policies":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"HydraRoute","interfaces":[{"name":"Wireguard0","order":0}]}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	run := func(t *testing.T, postErr error) (string, string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		binPath := filepath.Join(dir, "hrdns")
+		initPath := filepath.Join(dir, "init.d", "S09hrdns")
+		baseDir := filepath.Join(dir, "dns")
+		_ = os.WriteFile(binPath, []byte("bin"), 0o755)
+		st, out := DNSEngineSetupJSON(context.Background(), DNSEngineSetupRequest{Engine: "hrdns"}, DNSEngineSetupOpts{
+			Exec: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				if name == "ndmc" && strings.Contains(strings.Join(args, " "), "show running-config") {
+					return []byte("interface Bridge0\n    ip address 192.168.1.1 255.255.255.0\n!\ndns-proxy\n!\n"), nil
+				}
+				return []byte("ok"), nil
+			},
+			AwgClient:        awgmgr.New(srv.URL),
+			HRDNSBaseDir:     baseDir,
+			HRDNSInitScript:  initPath,
+			HRDNSBinaryPaths: []string{binPath},
+			HRDNSRunning:     func() bool { return true },
+			StartupWait:      0,
+			Postcheck:        func(context.Context, string) error { return postErr },
+		})
+		return st, out, initPath
+	}
+
+	st, out, initPath := run(t, nil)
+	if st != "ok" {
+		t.Fatalf("status=%q out=%s", st, out)
+	}
+	raw, err := os.ReadFile(initPath)
+	if err != nil {
+		t.Fatalf("expected generated S09hrdns: %v", err)
+	}
+	if !strings.Contains(string(raw), "PROCS=hrdns") || !strings.Contains(string(raw), "hrdns.conf") {
+		t.Fatalf("unexpected generated init script:\n%s", string(raw))
+	}
+
+	st, out, initPath = run(t, errors.New("dns fail"))
+	if st != "err" || !strings.Contains(out, `"rolled_back":true`) {
+		t.Fatalf("expected rollback err, got status=%q out=%s", st, out)
+	}
+	if _, err := os.Stat(initPath); !os.IsNotExist(err) {
+		t.Fatalf("expected generated S09hrdns removed on rollback, err=%v", err)
+	}
+}
+
+func TestDNSEngineSetup_FircV222StateReadyWithoutInstalledBool(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/firc/status":
+			_, _ = w.Write([]byte(`{"success":true,"data":{"state":"ready","selected":true,"running":true}}`))
+		case "/api/firc/groups":
+			_, _ = w.Write([]byte(`{"success":true,"data":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	st, out := DNSEngineSetupJSON(context.Background(), DNSEngineSetupRequest{Engine: "auto", DryRun: true}, DNSEngineSetupOpts{
+		Exec: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			return []byte("interface ISP\n!\ndns-proxy\n!\n"), nil
+		},
+		AwgClient: awgmgr.New(srv.URL),
+		Probe:     func(context.Context, string, string) error { return nil },
+	})
+	if st != "ok" || !strings.Contains(out, `"engine":"firc"`) {
+		t.Fatalf("expected auto->firc ok on state=ready, got status=%q out=%s", st, out)
+	}
+}
+
+func TestDNSEngineSetup_AutoSafeFallsBackToKeeneticDNSProxy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	baseOpts := DNSEngineSetupOpts{
+		AwgClient:        awgmgr.New(srv.URL),
+		HRDNSBaseDir:     filepath.Join(dir, "none"),
+		HRDNSInitScript:  filepath.Join(dir, "no-init"),
+		HRDNSBinaryPaths: []string{filepath.Join(dir, "no-bin")},
+		Probe:            func(context.Context, string, string) error { return nil },
+		Postcheck:        func(context.Context, string) error { return nil },
+		SnapshotDir:      t.TempDir(),
+	}
+
+	t.Run("fallback_ok_on_standard_keenetic", func(t *testing.T) {
+		opts := baseOpts
+		opts.Exec = func(_ context.Context, name string, args ...string) ([]byte, error) {
+			return []byte("interface ISP\n!\ndns-proxy\n  https upstream https://dns.yandex.net/dns-query domain ru\n!\n"), nil
+		}
+		st, out := DNSEngineSetupJSON(context.Background(), DNSEngineSetupRequest{Engine: "auto_safe", DryRun: true}, opts)
+		if st != "ok" {
+			t.Fatalf("status=%q out=%s", st, out)
+		}
+		var res dnsEngineSetupResult
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatalf("decode out: %v (%s)", err, out)
+		}
+		if res.Engine != "keenetic" || res.Mode != "fallback_keenetic" || !res.DryRun || res.SystemDNSStatus == "" {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+	})
+
+	t.Run("refuses_opkg_dns_override", func(t *testing.T) {
+		opts := baseOpts
+		opts.Exec = func(_ context.Context, name string, args ...string) ([]byte, error) {
+			return []byte("opkg dns-override\n!\ndns-proxy\n!\n"), nil
+		}
+		st, out := DNSEngineSetupJSON(context.Background(), DNSEngineSetupRequest{Engine: "auto_safe", DryRun: true}, opts)
+		if st != "err" || !strings.Contains(out, `"system_dns_status":"err"`) {
+			t.Fatalf("expected err when opkg dns-override is active, got status=%q out=%s", st, out)
+		}
+	})
+}

@@ -186,12 +186,22 @@ func MigrateTunnelToNativeWG(ctx context.Context, client *awgmgr.Client, exec Ex
 		}
 	}
 	if wasActiveDefault {
+		downloadTarget := newTun.ID
 		if err := client.UpdateDownloadRoute(ctx, activeRouteKind, newTun.ID); err != nil {
-			slog.Warn("tunnel migrate: update download route failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
-			fmt.Fprintf(&b, "\n⚠️ Не удалось переключить главный выход (download.routeTag) на %s (старый туннель %s НЕ удалён): %v", newTun.ID, target.ID, err)
-			return "partial", b.String()
+			if strings.Contains(err.Error(), "INVALID_DOWNLOAD_ROUTE") && strings.TrimSpace(imported.InterfaceName) != "" {
+				if fbErr := client.UpdateDownloadRoute(ctx, "iface", imported.InterfaceName); fbErr != nil {
+					slog.Warn("tunnel migrate: update download route iface fallback failed", "old_id", target.ID, "new_id", newTun.ID, "iface", imported.InterfaceName, "err", fbErr)
+					fmt.Fprintf(&b, "\n⚠️ Не удалось переключить главный выход (download.routeTag) на %s/%s (старый туннель %s НЕ удалён): %v", newTun.ID, imported.InterfaceName, target.ID, fbErr)
+					return "partial", b.String()
+				}
+				downloadTarget = imported.InterfaceName + " (iface)"
+			} else {
+				slog.Warn("tunnel migrate: update download route failed", "old_id", target.ID, "new_id", newTun.ID, "err", err)
+				fmt.Fprintf(&b, "\n⚠️ Не удалось переключить главный выход (download.routeTag) на %s (старый туннель %s НЕ удалён): %v", newTun.ID, target.ID, err)
+				return "partial", b.String()
+			}
 		}
-		fmt.Fprintf(&b, "\n🔁 Главный выход переключён на %s.", newTun.ID)
+		fmt.Fprintf(&b, "\n🔁 Главный выход переключён на %s.", downloadTarget)
 	}
 
 	rebindJSON, rebindErr := RouteRebind(ctx, client, target.ID, newTun.ID)

@@ -495,3 +495,23 @@ CREATE TABLE IF NOT EXISTS latest_events (
     PRIMARY KEY (user_id, check_name)
 );
 CREATE INDEX IF NOT EXISTS idx_latest_events_user_ts ON latest_events(user_id, ts DESC);
+
+-- Persistent safe DNS setup jobs for sleeping/offline routers. Dispatched on
+-- wake-up only after the router reaches min_agent_version and no conflicting
+-- update/DNS action is active.
+CREATE TABLE IF NOT EXISTS pending_dns_jobs (
+    user_id            INTEGER   PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    engine             TEXT      NOT NULL,
+    dry_run            INTEGER   NOT NULL DEFAULT 0,
+    min_agent_version  TEXT      NOT NULL DEFAULT 'v0.74.3',
+    status             TEXT      NOT NULL DEFAULT 'pending',
+    attempts           INTEGER   NOT NULL DEFAULT 0,
+    max_attempts       INTEGER   NOT NULL DEFAULT 3,
+    created_at         TIMESTAMP NOT NULL,
+    expires_at         TIMESTAMP NOT NULL,
+    last_dispatched_at TIMESTAMP,
+    last_cmd_id        TEXT      NOT NULL DEFAULT '',
+    last_result_status TEXT      NOT NULL DEFAULT '',
+    last_result_output TEXT      NOT NULL DEFAULT '',
+    finished_at        TIMESTAMP
+);

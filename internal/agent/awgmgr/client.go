@@ -647,20 +647,27 @@ func (c *Client) ToggleDefaultRoute(ctx context.Context, tunnelID string) error 
 
 // UpdateDownloadRoute switches awg-manager's active default egress
 // (`download.routeKind` / `download.routeTag`) via POST /api/settings/update.
-func (c *Client) UpdateDownloadRoute(ctx context.Context, routeKind, tunnelID string) error {
-	kind := strings.TrimSpace(routeKind)
+func (c *Client) UpdateDownloadRoute(ctx context.Context, routeKind, target string) error {
+	kind := strings.ToLower(strings.TrimSpace(routeKind))
 	if kind == "" {
 		kind = "awg"
 	}
-	id := strings.TrimSpace(tunnelID)
-	if id == "" {
-		return fmt.Errorf("awgmgr update download route: empty tunnel id")
+	id := strings.TrimSpace(target)
+	if kind != "direct" && id == "" {
+		return fmt.Errorf("awgmgr update download route: empty target")
+	}
+	routeTag := kind + "-" + id
+	switch kind {
+	case "iface":
+		routeTag = id
+	case "direct":
+		routeTag = "direct"
 	}
 	const path = "/api/settings/update"
 	body, err := json.Marshal(map[string]any{
 		"download": map[string]string{
 			"routeKind": kind,
-			"routeTag":  kind + "-" + id,
+			"routeTag":  routeTag,
 		},
 	})
 	if err != nil {

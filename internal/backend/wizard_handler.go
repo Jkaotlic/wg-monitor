@@ -1011,12 +1011,12 @@ func sanitizeWizardCommandArgs(w http.ResponseWriter, action string, args map[st
 		if raw, present := args["engine"]; present {
 			eng, ok := raw.(string)
 			if !ok {
-				writeJSONError(w, http.StatusBadRequest, "invalid_engine", "engine must be auto, hrdns, or firc")
+				writeJSONError(w, http.StatusBadRequest, "invalid_engine", "engine must be auto, auto_safe, hrdns, or firc")
 				return nil, false
 			}
 			eng = strings.ToLower(strings.TrimSpace(eng))
-			if eng != "" && eng != "auto" && eng != "hrdns" && eng != "firc" {
-				writeJSONError(w, http.StatusBadRequest, "invalid_engine", "engine must be auto, hrdns, or firc")
+			if eng != "" && eng != "auto" && eng != "auto_safe" && eng != "hrdns" && eng != "firc" {
+				writeJSONError(w, http.StatusBadRequest, "invalid_engine", "engine must be auto, auto_safe, hrdns, or firc")
 				return nil, false
 			}
 			if eng != "" {

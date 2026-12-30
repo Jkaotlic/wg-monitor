@@ -94,6 +94,9 @@ func registerDashboardRoutes(mux *http.ServeMux, d Deps, entrance *remoteRateLim
 	mux.Handle("PUT /v1/dashboard/agents/{nickname}", requestIDMiddleware()(dashAuth(dashboardEditAgentHandler(d))))
 	mux.Handle("POST /v1/dashboard/agents/{nickname}/deploy", requestIDMiddleware()(dashAuth(wizardDeployHandler(d))))
 	mux.Handle("POST /v1/dashboard/agents/{nickname}/deploy/cancel", requestIDMiddleware()(dashAuth(dashboardCancelDeployHandler(d))))
+	mux.Handle("GET /v1/dashboard/agents/{nickname}/dns-job", requestIDMiddleware()(dashAuth(dashboardGetDNSJobHandler(d))))
+	mux.Handle("POST /v1/dashboard/agents/{nickname}/dns-job", requestIDMiddleware()(dashAuth(dashboardSetDNSJobHandler(d))))
+	mux.Handle("DELETE /v1/dashboard/agents/{nickname}/dns-job", requestIDMiddleware()(dashAuth(dashboardDeleteDNSJobHandler(d))))
 	mux.Handle("POST /v1/dashboard/backend/deploy", requestIDMiddleware()(dashAuth(wizardBackendDeployHandler(d))))
 	mux.Handle("POST /v1/dashboard/agents/{nickname}/commands", requestIDMiddleware()(dashAuth(dashboardCommandHandler(d))))
 	mux.Handle("POST /v1/dashboard/agents/{nickname}/maintenance", requestIDMiddleware()(dashAuth(wizardMaintenanceHandler(d))))
@@ -397,6 +400,7 @@ type dashboardSummaryAgent struct {
 	TelegramThreadID int64               `json:"telegram_thread_id"`
 	HasTopic         bool                `json:"has_topic"`
 	ActiveIncidents  []dashboardIncident `json:"active_incidents"`
+	PendingDNSJob    *db.PendingDNSJob   `json:"pending_dns_job,omitempty"`
 	// Updates -- кому в парке пора обновляться, из снимка версий. Пустой
 	// список означает «новостей нет»; про то, почему про какой-то компонент
 	// неизвестно, админ читает на экране самого роутера.
@@ -580,6 +584,15 @@ func buildDashboardSummary(database *db.DB, now time.Time, policy dashboardStatu
 	if err != nil {
 		return dashboardSummary{}, err
 	}
+	jobs, err := database.PendingDNSJobs().ListAll()
+	if err != nil {
+		return dashboardSummary{}, err
+	}
+	jobsByUser := make(map[int64]*db.PendingDNSJob, len(jobs))
+	for i := range jobs {
+		j := jobs[i]
+		jobsByUser[j.UserID] = &j
+	}
 	hardsByUser := make(map[int64][]dashboardIncident)
 	for _, hard := range hards {
 		incident := dashboardIncident{
@@ -599,6 +612,7 @@ func buildDashboardSummary(database *db.DB, now time.Time, policy dashboardStatu
 	}
 	for _, user := range users {
 		agent := dashboardAgentFromUser(user, hardsByUser[user.ID], now, policy)
+		agent.PendingDNSJob = jobsByUser[user.ID]
 		resp.Agents = append(resp.Agents, agent)
 		resp.Totals.Agents++
 		switch agent.Status {

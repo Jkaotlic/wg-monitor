@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -305,6 +306,35 @@ func (q *Queue) DropPending(userID int64, action string) []wire.Command {
 	}
 	if len(dropped) > 0 {
 		q.log().Debug("queue drop pending", "user_id", userID, "action", action, "dropped", len(dropped))
+	}
+	return dropped
+}
+
+// DropPendingByPrefix removes queued pending commands for userID matching both
+// action and ID prefix without disturbing unrelated manual commands.
+func (q *Queue) DropPendingByPrefix(userID int64, action, prefix string) []wire.Command {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	queue := q.pending[userID]
+	if len(queue) == 0 {
+		return nil
+	}
+	var dropped []wire.Command
+	filtered := queue[:0]
+	for _, existing := range queue {
+		if existing.Action == action && strings.HasPrefix(existing.ID, prefix) {
+			dropped = append(dropped, existing)
+			continue
+		}
+		filtered = append(filtered, existing)
+	}
+	if len(filtered) == 0 {
+		delete(q.pending, userID)
+	} else {
+		q.pending[userID] = filtered
+	}
+	if len(dropped) > 0 {
+		q.log().Debug("queue drop pending by prefix", "user_id", userID, "action", action, "prefix", prefix, "dropped", len(dropped))
 	}
 	return dropped
 }

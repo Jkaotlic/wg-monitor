@@ -206,6 +206,7 @@ type autolistStatusEnvelope struct {
 // AWGMRouteStatus mirrors /api/firc/status and /api/awgm-route/status .data
 // introduced in awg-manager v2.21.x+ (AWGM Route / firc).
 type AWGMRouteStatus struct {
+	State            string   `json:"state,omitempty"`
 	Installed        bool     `json:"installed"`
 	Enabled          bool     `json:"enabled"`
 	Selected         bool     `json:"selected"`
@@ -217,6 +218,12 @@ type AWGMRouteStatus struct {
 	GroupsCount      int      `json:"groupsCount,omitempty"`
 	DNSProxyEndpoint string   `json:"dnsProxyEndpoint,omitempty"`
 	Policies         []string `json:"policies,omitempty"`
+}
+
+// IsInstalled reports whether AWGM Route (firc) is installed, handling both
+// legacy `installed: true` and awg-manager 2.22+ `state: "ready"` payloads.
+func (s *AWGMRouteStatus) IsInstalled() bool {
+	return s != nil && (s.Installed || s.IsActive() || s.IsEnabled() || strings.EqualFold(strings.TrimSpace(s.State), "ready"))
 }
 
 // IsEnabled reports whether AWGM Route (firc) is enabled or selected as the

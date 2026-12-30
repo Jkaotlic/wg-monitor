@@ -32,9 +32,10 @@ var (
 )
 
 // DNSEngineSetupRequest controls enabling/repairing DNS on either HydraRoute
-// DNS (`hrdns`) or AWGM Route (`fircd`). Empty Engine selects "auto".
+// DNS (`hrdns`), AWGM Route (`fircd`), or safe fallback (`auto_safe`).
+// Empty Engine selects "auto".
 type DNSEngineSetupRequest struct {
-	Engine string `json:"engine,omitempty"` // "" | "auto" | "hrdns" | "firc"
+	Engine string `json:"engine,omitempty"` // "" | "auto" | "auto_safe" | "hrdns" | "firc"
 	DryRun bool   `json:"dry_run,omitempty"`
 }
 
@@ -51,6 +52,7 @@ type DNSEngineSetupOpts struct {
 	HRDNSInitScript  string
 	HRDNSBinaryPaths []string
 	HRDNSRunning     func() bool
+	StartupWait      time.Duration
 }
 
 type dnsEngineSetupResult struct {
@@ -91,15 +93,33 @@ func (o DNSEngineSetupOpts) binaryPaths() []string {
 }
 
 func (o DNSEngineSetupOpts) isHRDNSInstalled() bool {
-	if !fileRegularOrExec(o.initScript()) {
-		return false
-	}
 	for _, p := range o.binaryPaths() {
 		if fileRegularOrExec(p) {
 			return true
 		}
 	}
 	return false
+}
+
+func (o DNSEngineSetupOpts) startupWait() time.Duration {
+	if o.StartupWait > 0 {
+		return o.StartupWait
+	}
+	return 500 * time.Millisecond
+}
+
+func waitOrDone(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (o DNSEngineSetupOpts) isHRDNSRunning() bool {
@@ -134,8 +154,8 @@ func DNSEngineSetupJSON(ctx context.Context, req DNSEngineSetupRequest, opts DNS
 	if engine == "" {
 		engine = "auto"
 	}
-	if engine != "auto" && engine != "hrdns" && engine != "firc" {
-		return "err", fmt.Sprintf("dns_engine_setup: unsupported engine %q (want auto, hrdns, or firc)", engine)
+	if engine != "auto" && engine != "auto_safe" && engine != "hrdns" && engine != "firc" {
+		return "err", fmt.Sprintf("dns_engine_setup: unsupported engine %q (want auto, auto_safe, hrdns, or firc)", engine)
 	}
 
 	var fircStatus *awgmgr.AWGMRouteStatus
@@ -145,11 +165,13 @@ func DNSEngineSetupJSON(ctx context.Context, req DNSEngineSetupRequest, opts DNS
 		}
 	}
 
-	if engine == "auto" {
-		if fircStatus != nil && (fircStatus.IsActive() || fircStatus.IsEnabled() || fircStatus.Installed) {
+	if engine == "auto" || engine == "auto_safe" {
+		if fircStatus != nil && fircStatus.IsInstalled() {
 			engine = "firc"
 		} else if opts.hrNeoDetected(ctx) {
 			engine = "hrdns"
+		} else if engine == "auto_safe" {
+			return setupKeeneticFallbackDNS(ctx, req, opts)
 		} else {
 			return "err", "dns_engine_setup: на роутере не найдены ни AWGM Route (fircd), ни HydraRoute Neo — используйте обычный dns_reset"
 		}
@@ -159,6 +181,29 @@ func DNSEngineSetupJSON(ctx context.Context, req DNSEngineSetupRequest, opts DNS
 		return setupFircDNS(ctx, req, opts, fircStatus)
 	}
 	return setupHRDNSEngine(ctx, req, opts, fircStatus)
+}
+
+func setupKeeneticFallbackDNS(ctx context.Context, req DNSEngineSetupRequest, opts DNSEngineSetupOpts) (string, string) {
+	res := dnsEngineSetupResult{
+		Engine: "keenetic",
+		DryRun: req.DryRun,
+		Mode:   "fallback_keenetic",
+	}
+	sysStatus, sysOut, _ := DNSResetProbed(ctx, opts.Exec, DNSResetOpts{
+		DryRun:      req.DryRun,
+		Probe:       opts.Probe,
+		Postcheck:   opts.Postcheck,
+		Now:         opts.Now,
+		KeepHosts:   opts.KeepHosts,
+		SnapshotDir: opts.SnapshotDir,
+	})
+	res.SystemDNSStatus = sysStatus
+	res.SystemDNSOutput = sysOut
+	if sysStatus == "err" {
+		return "err", marshalDNSSetup(res)
+	}
+	res.Changes = append(res.Changes, "reset_system_dns_proxy")
+	return "ok", marshalDNSSetup(res)
 }
 
 func (o DNSEngineSetupOpts) hrNeoDetected(ctx context.Context) bool {
@@ -272,6 +317,12 @@ func setupHRDNSEngine(ctx context.Context, req DNSEngineSetupRequest, opts DNSEn
 		res.Changes = append(res.Changes, "generate_hrdns_conf", "generate_dns_json")
 	}
 
+	if !initExisted && !fileRegularOrExec(initPath) {
+		nextInit = buildFreshHRDNSInit(confPath)
+		initChanged = true
+		res.Changes = append(res.Changes, "generate_hrdns_init")
+	}
+
 	if !hadOverride {
 		res.Changes = append(res.Changes, "enable_opkg_dns_override")
 	}
@@ -329,9 +380,13 @@ func setupHRDNSEngine(ctx context.Context, req DNSEngineSetupRequest, opts DNSEn
 				res.Warnings = append(res.Warnings, fmt.Sprintf("rollback remove %s: %v", dnsJSONPath, err))
 			}
 		}
-		if initChanged && initExisted {
-			if err := writeFileAtomic(initPath, initBackup, 0o755); err != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("rollback restore %s: %v", initPath, err))
+		if initChanged {
+			if initExisted {
+				if err := writeFileAtomic(initPath, initBackup, 0o755); err != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("rollback restore %s: %v", initPath, err))
+				}
+			} else if err := os.Remove(initPath); err != nil && !os.IsNotExist(err) {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("rollback remove %s: %v", initPath, err))
 			}
 		}
 		if !hadOverride {
@@ -358,6 +413,9 @@ func setupHRDNSEngine(ctx context.Context, req DNSEngineSetupRequest, opts DNSEn
 		}
 	}
 	if initChanged {
+		if err := os.MkdirAll(filepath.Dir(initPath), 0o755); err != nil {
+			return rollback(fmt.Sprintf("mkdir %s: %v", filepath.Dir(initPath), err))
+		}
 		if err := writeFileAtomic(initPath, []byte(nextInit), 0o755); err != nil {
 			return rollback(fmt.Sprintf("write %s: %v", initPath, err))
 		}
@@ -375,13 +433,33 @@ func setupHRDNSEngine(ctx context.Context, req DNSEngineSetupRequest, opts DNSEn
 		}
 	}
 
-	if !opts.isHRDNSRunning() {
+	running := false
+	for attempt := 0; attempt < 3; attempt++ {
+		if opts.isHRDNSRunning() {
+			running = true
+			break
+		}
+		if attempt < 2 && !waitOrDone(ctx, opts.startupWait()) {
+			break
+		}
+	}
+	if !running {
 		return rollback("hrdns process is not running after restart")
 	}
 	if opts.Postcheck != nil {
 		for _, host := range []string{"ya.ru", "google.com"} {
-			if err := opts.Postcheck(ctx, host); err != nil {
-				return rollback(fmt.Sprintf("postcheck %s failed: %v", host, err))
+			var perr error
+			for attempt := 0; attempt < 3; attempt++ {
+				perr = opts.Postcheck(ctx, host)
+				if perr == nil {
+					break
+				}
+				if attempt < 2 && !waitOrDone(ctx, opts.startupWait()) {
+					break
+				}
+			}
+			if perr != nil {
+				return rollback(fmt.Sprintf("postcheck %s failed: %v", host, perr))
 			}
 		}
 	}
@@ -398,7 +476,7 @@ func setupFircDNS(ctx context.Context, req DNSEngineSetupRequest, opts DNSEngine
 	if opts.AwgClient == nil {
 		return "err", "dns_engine_setup: awg-manager client required for firc"
 	}
-	if fircStatus == nil || !fircStatus.Installed {
+	if fircStatus == nil || !fircStatus.IsInstalled() {
 		return "err", "dns_engine_setup: AWGM Route (fircd) не установлен на роутере"
 	}
 
@@ -781,11 +859,27 @@ func activeHydraRouteVPNIfaces(ctx context.Context, c *awgmgr.Client) (kernelIfa
 	return kernelIfaces, ndmsNames, nil
 }
 
+func buildFreshHRDNSInit(confPath string) string {
+	return fmt.Sprintf(`#!/bin/sh
+
+ENABLED=yes
+PROCS=hrdns
+ARGS="-c %s -p /var/run/hrdns.pid -R"
+PREARGS=""
+DESC=$PROCS
+PATH=/opt/sbin:/opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+. /opt/etc/init.d/rc.func
+`, confPath)
+}
+
 func buildFreshHRDNSConf(lanIP string, vpnIfaces []string) string {
 	var b strings.Builder
 	b.WriteString("bind [::]:53\n")
 	b.WriteString("bind-tcp [::]:53\n")
-	b.WriteString("ca-file /opt/etc/ssl/certs/ca-certificates.crt\n")
+	if fileRegularOrExec("/opt/etc/ssl/certs/ca-certificates.crt") {
+		b.WriteString("ca-file /opt/etc/ssl/certs/ca-certificates.crt\n")
+	}
 	b.WriteString("log-level warn\n")
 	b.WriteString("log-file /tmp/hrdns.log\n")
 	b.WriteString("log-size 128K\n")
@@ -800,7 +894,9 @@ func buildFreshHRDNSConf(lanIP string, vpnIfaces []string) string {
 	b.WriteString("cache-size 4096\n")
 	b.WriteString("edns-client-subnet-strip yes\n")
 	fmt.Fprintf(&b, "address /my.keenetic.net/%s\n", lanIP)
-	b.WriteString("hosts-socket /var/run/hrweb-hosts.sock\n")
+	if fileRegularOrExec("/opt/etc/init.d/S99hrweb") {
+		b.WriteString("hosts-socket /var/run/hrweb-hosts.sock\n")
+	}
 	b.WriteString("server 77.88.8.8:53 -bootstrap-dns\n")
 	b.WriteString("server 77.88.8.1:53 -bootstrap-dns\n")
 	b.WriteString("server-https https://77.88.8.8:443/dns-query -host-name common.dot.dns.yandex.net -http-host common.dot.dns.yandex.net\n")

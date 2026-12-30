@@ -20,6 +20,9 @@ func TestNullableTime_UnmarshalJSON(t *testing.T) {
 		{"valid RFC3339 with offset", `"2026-05-05T16:23:45+03:00"`, false, false},
 		{"garbage", `"not a date"`, false, true},
 		{"zero year", `"0001-01-01T00:00:00Z"`, true, false},
+		{"relative ago full", `"1 hour, 4 minutes, 3 seconds ago"`, false, false},
+		{"relative ago short", `"42 seconds ago"`, false, false},
+		{"relative ago unknown", `"moments ago"`, true, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
